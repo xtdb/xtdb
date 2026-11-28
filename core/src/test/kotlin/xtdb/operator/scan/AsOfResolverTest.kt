@@ -1,5 +1,6 @@
 package xtdb.operator.scan
 
+import com.carrotsearch.hppc.IntArrayList
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.arbitrary
 import io.kotest.property.arbitrary.bind
@@ -102,7 +103,7 @@ class AsOfResolverTest {
 
         val merge = EntityMerge(pointers)
 
-        return readers.safeMap { RelBuilder.open(al, it, COL_NAMES) }.useAll { builders ->
+        return readers.safeMap { RelBuilder.open(al, it, COL_NAMES, IntArrayList()) }.useAll { builders ->
             val out = BitemporalConsumer(builders)
             while (merge.nextEntity()) resolver.resolveEntity(merge, out)
 

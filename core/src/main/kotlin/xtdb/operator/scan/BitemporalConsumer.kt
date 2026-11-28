@@ -16,16 +16,17 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
 
     class RelBuilder private constructor(
         private val rel: RelationReader, private val contentColNames: List<ColumnName>,
+        private val contentSel: IntArrayList,
         private val validFromVec: VectorWriter?, private val validToVec: VectorWriter?,
         private val systemFromVec: VectorWriter?, private val systemToVec: VectorWriter?
     ) : AutoCloseable {
-        private val contentSel = IntArrayList()
-
         companion object {
             private inline fun <R> unlessNot(condition: Boolean, block: () -> R): R? =
                 if (condition) block() else null
 
-            fun open(al: BufferAllocator, rel: RelationReader, colNames: List<ColumnName>): RelBuilder =
+            fun open(
+                al: BufferAllocator, rel: RelationReader, colNames: List<ColumnName>, contentSel: IntArrayList
+            ): RelBuilder =
                 mutableListOf<VectorWriter>().closeAllOnCatch { temporalVecs ->
                     fun openTemporalVec(name: String, nullable: Boolean): VectorWriter {
                         val vec = al.openVector(maybe(VectorType.INSTANT, nullable))
@@ -34,7 +35,7 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
                     }
 
                     RelBuilder(
-                        rel, colNames.filterNot { it in TEMPORAL_COL_NAMES },
+                        rel, colNames.filterNot { it in TEMPORAL_COL_NAMES }, contentSel,
                         validFromVec = unlessNot("_valid_from" in colNames) { openTemporalVec("_valid_from", false) },
                         validToVec = unlessNot("_valid_to" in colNames) { openTemporalVec("_valid_to", true) },
                         systemFromVec = unlessNot("_system_from" in colNames) { openTemporalVec("_system_from", false) },

@@ -144,6 +144,19 @@
       (t/is (= [live-ids] (batches-holding node live-ids))
             "the live index's one page sits under every task path the flushed file splits into"))))
 
+;; n mod 4 picks the root branch of reversed-uuid's iid, so under a page limit of 16 each set is one page, in ascending path order
+(def ^:private shrinking-page-ids
+  (for [n-range [(range 0 48 4) (range 1 17 4) (range 3 11 4)]]
+    (set (map reversed-uuid n-range))))
+
+(t/deftest later-pages-accepting-fewer-rows-arrive-without-earlier-pages-rows
+  (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:page-limit 16}, :compactor {:threads 0}}))]
+    (let [all-ids (reduce into #{} shrinking-page-ids)]
+      (xt/execute-tx node (for [id all-ids] [:put-docs :docs {:xt/id id}]))
+      (tu/flush-block! node)
+
+      (t/is (= shrinking-page-ids (batches-holding node all-ids))))))
+
 (t/deftest test-metadata
   (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:rows-per-block 20}}))]
     (doseq [batch (->> (for [i (range 100)]

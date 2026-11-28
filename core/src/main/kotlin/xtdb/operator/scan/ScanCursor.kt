@@ -1,5 +1,6 @@
 package xtdb.operator.scan
 
+import com.carrotsearch.hppc.IntArrayList
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -59,8 +60,17 @@ class ScanCursor(
 
     private val contentColPreds = colPreds.entries.filterNot { it.key == "_iid" }.map { it.value }
 
-    private class OpenPage(val loadedRowCount: Int, val rel: RelationReader, val out: RelBuilder) : AutoCloseable {
-        override fun close() = out.close()
+    private val spareContentSels = ArrayDeque<IntArrayList>()
+
+    private inner class OpenPage(val loadedRowCount: Int, val rel: RelationReader) : AutoCloseable {
+        private val contentSel = spareContentSels.poll() ?: IntArrayList()
+        val out = RelBuilder.open(al, rel, colNames, contentSel)
+
+        override fun close() {
+            out.close()
+            contentSel.clear()
+            spareContentSels.push(contentSel)
+        }
     }
 
     private val openPages = IdentityHashMap<Segment.Page<*>, OpenPage>()
@@ -73,7 +83,7 @@ class ScanCursor(
 
         for ((page, rel) in unopened.zip(loaded)) {
             val selected = rel.maybeSelect(colPreds["_iid"], page.path)
-            openPages[page] = OpenPage(rel.rowCount, selected, RelBuilder.open(al, selected, colNames))
+            openPages[page] = OpenPage(rel.rowCount, selected)
         }
 
         return pages.map { openPages.getValue(it) }
