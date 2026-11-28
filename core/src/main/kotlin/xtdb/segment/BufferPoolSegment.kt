@@ -65,7 +65,9 @@ class BufferPoolSegment private constructor(
     // keyed by recency cell: a cell puts at most one page into a merge task, so its pages can share one relation
     private val relPool: IntObjectMap<PooledRelation> = IntObjectHashMap()
 
-    private inner class DataPage(val dataPageIndex: Int, private val recencyCell: Int) : Segment.Page<ArrowHashTrie.Leaf> {
+    private inner class DataPage(
+        override val path: ByteArray, val dataPageIndex: Int, private val recencyCell: Int
+    ) : Segment.Page<ArrowHashTrie.Leaf> {
         override val sameSystemTimeResolved get() = this@BufferPoolSegment.sameSystemTimeResolved
 
         override suspend fun loadDataPage(al: BufferAllocator): RelationReader =
@@ -80,7 +82,7 @@ class BufferPoolSegment private constructor(
 
     private fun dataPage(leaf: ArrowHashTrie.Leaf): DataPage =
         dataPages[leaf.dataPageIndex]
-            ?: DataPage(leaf.dataPageIndex, leaf.recencyCell).also { dataPages[leaf.dataPageIndex] = it }
+            ?: DataPage(leaf.path, leaf.dataPageIndex, leaf.recencyCell).also { dataPages[leaf.dataPageIndex] = it }
 
     inner class Metadata(private val pageMetadata: PageMetadata) : Segment.Metadata<ArrowHashTrie.Leaf> {
 

@@ -18,6 +18,7 @@
            java.util.Arrays
            java.util.Date
            java.util.SortedSet
+           java.util.UUID
            xtdb.arrow.RelationReader
            (xtdb.compactor RecencyPartition)))
 
@@ -111,6 +112,37 @@
     (t/is (= (into #{} (map #(hash-map :xt/id %)) (range 20))
              (set (tu/query-ra '[:scan {:db-name "xtdb", :table #xt/table xt_docs, :columns [_id]}]
                                {:node node}))))))
+
+(defn- reversed-uuid [n] (UUID. (Long/reverse n) 0))
+
+(defn- batches-holding [node ids]
+  (->> (tu/query-ra '[:scan {:db-name "xtdb", :table #xt/table docs, :columns [_id]}]
+                    {:node node, :preserve-pages? true})
+       (map #(into #{} (comp (map :xt/id) (filter ids)) %))
+       (remove empty?)))
+
+(t/deftest a-page-spanning-several-merge-tasks-arrives-in-one-batch
+  (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:page-limit 16}, :compactor {:threads 0}}))]
+    (let [shallow-ids (set (map reversed-uuid [1 2 3]))]
+      (xt/execute-tx node (for [id shallow-ids] [:put-docs :docs {:xt/id id}]))
+      (tu/flush-block! node)
+
+      (xt/execute-tx node (for [n (range 4 44)] [:put-docs :docs {:xt/id (reversed-uuid n)}]))
+      (tu/flush-block! node)
+
+      (t/is (= [shallow-ids] (batches-holding node shallow-ids))
+            "the shallow file's one page sits under every task path the deeper file splits into"))))
+
+(t/deftest a-live-page-spanning-several-merge-tasks-arrives-in-one-batch
+  (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:page-limit 16}, :compactor {:threads 0}}))]
+    (let [live-ids (set (map reversed-uuid [1 2 3]))]
+      (xt/execute-tx node (for [n (range 4 44)] [:put-docs :docs {:xt/id (reversed-uuid n)}]))
+      (tu/flush-block! node)
+
+      (xt/execute-tx node (for [id live-ids] [:put-docs :docs {:xt/id id}]))
+
+      (t/is (= [live-ids] (batches-holding node live-ids))
+            "the live index's one page sits under every task path the flushed file splits into"))))
 
 (t/deftest test-metadata
   (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:rows-per-block 20}}))]
