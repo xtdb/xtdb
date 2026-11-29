@@ -7,7 +7,6 @@ import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.ICursor
 import xtdb.arrow.RelationReader
-import xtdb.arrow.VectorIndirection.Mask
 import xtdb.operator.SelectionSpec
 import xtdb.operator.scan.BitemporalConsumer.RelBuilder
 import xtdb.segment.MergeTask
@@ -48,14 +47,6 @@ class ScanCursor(
             else -> select(iidPred.select(this).toSelection())
         }
 
-    private fun RelationReader.selectMatching(colPreds: List<SelectionSpec>): RelationReader {
-        val mask = colPreds.fold(Mask.all(rowCount)) { acc, colPred ->
-            if (acc.cardinality == 0) acc else colPred.select(this, acc)
-        }
-
-        return if (mask.cardinality == rowCount) this else select(mask)
-    }
-
     private val bufferedRels: Queue<RelationReader> = LinkedList()
 
     private val contentColPreds = colPreds.entries.filterNot { it.key == "_iid" }.map { it.value }
@@ -90,8 +81,7 @@ class ScanCursor(
     }
 
     private fun emitPage(page: OpenPage) {
-        page.out.build()
-            .selectMatching(contentColPreds)
+        page.out.build(contentColPreds)
             .takeIf { it.rowCount > 0 }
             ?.let { bufferedRels.add(it.openSlice(al)) }
     }

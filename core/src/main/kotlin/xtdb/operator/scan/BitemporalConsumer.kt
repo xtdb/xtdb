@@ -4,6 +4,8 @@ import com.carrotsearch.hppc.IntArrayList
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.arrow.*
 import xtdb.arrow.Vector.Companion.openVector
+import xtdb.arrow.VectorIndirection.Mask
+import xtdb.operator.SelectionSpec
 import xtdb.time.TEMPORAL_COL_NAMES
 import xtdb.trie.ColumnName
 import xtdb.arrow.VectorType
@@ -57,9 +59,21 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
             systemToVec?.let { if (systemTo == MAX_LONG) it.writeNull() else it.writeLong(systemTo) }
         }
 
-        fun build(): RelationReader {
-            val selArray = contentSel.toArray()
+        fun build(colPreds: List<SelectionSpec>): RelationReader {
+            val accepted = contentSel.toArray()
+            val all = build(accepted) { it }
 
+            val matching = colPreds.fold(Mask.all(all.rowCount)) { acc, colPred ->
+                if (acc.cardinality == 0) acc else colPred.select(all, acc)
+            }
+
+            if (matching.cardinality == all.rowCount) return all
+
+            val kept = matching.idxs
+            return build(IntArray(kept.size) { accepted[kept[it]] }) { it.select(matching) }
+        }
+
+        private inline fun build(selArray: IntArray, temporal: (VectorReader) -> VectorReader): RelationReader {
             val putReader =
                 // an erase-only leaf writes `put` as an empty struct (see #4577) — treat that as
                 // "no puts here" rather than merging its absent columns in. Checked via the struct's
@@ -76,10 +90,10 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
                     if (colName == "_iid") rel["_iid"].select(selArray)
                     else putReader?.vectorForOrNull(colName) ?: NullVector(true, selArray.size)
 
-            validFromVec?.let { cols["_valid_from"] = it }
-            validToVec?.let { cols["_valid_to"] = it }
-            systemFromVec?.let { cols["_system_from"] = it }
-            systemToVec?.let { cols["_system_to"] = it }
+            validFromVec?.let { cols["_valid_from"] = temporal(it) }
+            validToVec?.let { cols["_valid_to"] = temporal(it) }
+            systemFromVec?.let { cols["_system_from"] = temporal(it) }
+            systemToVec?.let { cols["_system_to"] = temporal(it) }
 
             return RelationReader.from(cols, selArray.size)
         }

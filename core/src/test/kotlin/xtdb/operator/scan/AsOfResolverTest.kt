@@ -107,7 +107,7 @@ class AsOfResolverTest {
             val out = BitemporalConsumer(builders)
             while (merge.nextEntity()) resolver.resolveEntity(merge, out)
 
-            builders.map { it.build() }.flatMapIndexed { pageIdx, rel ->
+            builders.map { it.build(emptyList()) }.flatMapIndexed { pageIdx, rel ->
                 // `_iid` arrives as a ByteArray, which compares by reference, so it's listified
                 rel.asMaps.map { row -> Row(pageIdx, row.mapValues { (_, v) -> if (v is ByteArray) v.toList() else v }) }
             }
