@@ -639,7 +639,7 @@ jobs:
           timeout_detected=false
           timeout_duration=""
           if [ -f "$log_path" ]; then
-            summary="$(./modules/bench/cloud/scripts/tasks summarize-log --format slack "${{ inputs.benchType }}" "$log_path" 2>&1)" || summary=""
+            summary="$(./modules/bench/cloud/scripts/tasks summarize-log --format slack "${{ inputs.benchType }}" "$log_path")" || summary=""
             # Check for timeout in log
             if grep -q "Benchmark exceeded timeout" "$log_path"; then
               timeout_detected=true
@@ -702,14 +702,12 @@ jobs:
             if [ -n "$IMAGE_INFO" ]; then
               echo "$IMAGE_INFO"
             fi
-            # Split summary on delimiter if present (for benchmarks with large output)
-            summary_main="$summary"
-            summary_extra=""
-            if [[ "$summary" == *"---SLACK-SPLIT---"* ]]; then
-              summary_main="${summary%%---SLACK-SPLIT---*}"
-              summary_extra="${summary#*---SLACK-SPLIT---}"
-              # Trim leading/trailing whitespace
-              summary_extra="$(echo "$summary_extra" | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*$//')"
+            # The tables go up as a markdown file, which Slack renders collapsed
+            summary_main=""
+            summary_tables=""
+            if [ -n "$summary" ]; then
+              summary_main="$(jq -r '.text' <<< "$summary")" || summary_main=""
+              summary_tables="$(jq -r '.tables | join("\n\n")' <<< "$summary")" || summary_tables=""
             fi
 
             if [ -n "$summary_main" ]; then
@@ -724,13 +722,11 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-          # Store extra summary for follow-up message
-          if [ -n "$summary_extra" ]; then
-            {
-              echo "msg_extra<<EOF"
-              echo "$summary_extra"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
+          if [ -n "$summary_tables" ]; then
+            tables_file="$RUNNER_TEMP/benchmark-tables.md"
+            printf '%s\n' "$summary_tables" > "$tables_file"
+            echo "tables_file=$tables_file" >> "$GITHUB_OUTPUT"
+            echo "type=$type" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Prepare Slack Message
@@ -750,22 +746,46 @@ jobs:
           token: ${{ secrets.BENCHMARK_SLACK_BOT_TOKEN }}
           payload-file-path: ./slack-message.json
 
-      - name: Post Slack Continuation
-        if: steps.check-deployment.outcome == 'success' && steps.compose.outputs.msg_extra != ''
-        run: |
-          jq -n --arg channel "$SLACK_CHANNEL" --arg text "$SLACK_MESSAGE" \
-            '{channel: $channel, text: $text}' > slack-message-extra.json
+      - name: Post Benchmark Tables to Slack
+        if: steps.check-deployment.outcome == 'success' && steps.compose.outputs.tables_file != ''
         env:
+          SLACK_BOT_TOKEN: ${{ secrets.BENCHMARK_SLACK_BOT_TOKEN }}
           SLACK_CHANNEL: ${{ secrets.BENCHMARK_SLACK_CHANNEL_ID }}
-          SLACK_MESSAGE: ${{ steps.compose.outputs.msg_extra }}
+          TABLES_FILE: ${{ steps.compose.outputs.tables_file }}
+          BENCH_LABEL: ${{ steps.compose.outputs.type }}
+        run: |
+          set -euo pipefail
 
-      - name: Post Slack Continuation Message
-        if: steps.check-deployment.outcome == 'success' && steps.compose.outputs.msg_extra != ''
-        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
-        with:
-          method: chat.postMessage
-          token: ${{ secrets.BENCHMARK_SLACK_BOT_TOKEN }}
-          payload-file-path: ./slack-message-extra.json
+          FILE_NAME="$(basename "$TABLES_FILE")"
+          FILE_SIZE=$(stat -c%s "$TABLES_FILE")
+
+          UPLOAD_RESPONSE=$(curl -s \
+            -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" \
+            --form-string "filename=${FILE_NAME}" \
+            --form-string "length=${FILE_SIZE}" \
+            https://slack.com/api/files.getUploadURLExternal)
+
+          UPLOAD_URL=$(echo "$UPLOAD_RESPONSE" | jq -r '.upload_url')
+          FILE_ID=$(echo "$UPLOAD_RESPONSE" | jq -r '.file_id')
+
+          if [ "$UPLOAD_URL" = "null" ] || [ -z "$UPLOAD_URL" ]; then
+            echo "Failed to get upload URL: $UPLOAD_RESPONSE"
+            exit 1
+          fi
+
+          curl -sf -X POST -F "file=@${TABLES_FILE}" "$UPLOAD_URL"
+
+          FILES_JSON=$(jq -cn --arg id "$FILE_ID" --arg title "${BENCH_LABEL} results" '[{id: $id, title: $title}]')
+          COMPLETE_RESPONSE=$(curl -s \
+            -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" \
+            --form-string "files=${FILES_JSON}" \
+            --form-string "channel_id=${SLACK_CHANNEL}" \
+            https://slack.com/api/files.completeUploadExternal)
+
+          if [ "$(echo "$COMPLETE_RESPONSE" | jq -r '.ok')" != "true" ]; then
+            echo "Failed to complete upload: $COMPLETE_RESPONSE"
+            exit 1
+          fi
 
       - name: Post Benchmark Timeseries Chart to Slack
         if: steps.timeseries-chart.outputs.has_chart == 'true'

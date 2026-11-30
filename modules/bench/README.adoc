@@ -416,7 +416,8 @@ Parse the JSON stage lines and extract relevant stages.
 `summary.clj`::
 * Add a stage-row transformation helper.
 * Add a summary-row builder.
-* Implement three multimethod formats: `summary->table`, `summary->slack`, `summary->github-markdown`.
+* Implement `summary->doc`, returning the summary as `[:text ...]` and `[:table columns rows]` blocks.
+  The table, Slack and GitHub formats all render from it; Slack puts the text in its message and the tables in a markdown file, which Slack renders collapsed.
 
 `tasks.clj`::
 * Add validation in `summarize-log` (check for empty stages).

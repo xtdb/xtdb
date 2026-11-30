@@ -1,6 +1,7 @@
 (ns xtdb.bench.cloud.scripts.summary
   "Summary formatting for benchmark results (table, slack, github)."
-  (:require [clojure.pprint :as pprint]
+  (:require [cheshire.core :as json]
+            [clojure.pprint :as pprint]
             [clojure.string :as str]
             [xtdb.bench.cloud.scripts.util :as util]))
 
@@ -241,300 +242,6 @@
               (util/format-duration :millis drain-ms)
               (/ (* 1000.0 message-count) drain-ms)))))
 
-(defn rows->string [columns rows]
-  (-> (with-out-str
-        (pprint/print-table columns rows))
-      str/trim))
-
-;; summary->table multimethod
-
-(defmulti summary->table :benchmark-type)
-
-(defmethod summary->table "tpch" [summary]
-  (let [{:keys [rows]} (tpch-summary->query-rows summary)]
-    (str (tpch-totals->string summary)
-         "\n\n"
-         (rows->string [:temp :q :query-name :time-taken-ms :duration :percent-of-total] rows))))
-
-(defmethod summary->table "yakbench" [summary]
-  (let [{:keys [rows total-ms]} (yakbench-summary->query-rows summary)]
-    (str (util/totals->string total-ms (:benchmark-total-time-ms summary))
-         "\n\n"
-         (rows->string [:query :n :p50 :p90 :p99 :mean :percent-of-total] rows))))
-
-(defmethod summary->table "auctionmark" [summary]
-  (let [{:keys [benchmark-total-time-ms]} summary]
-    (format "Total benchmark time: %s (%s)"
-            (or (util/format-duration :millis benchmark-total-time-ms) "N/A")
-            (if benchmark-total-time-ms
-              (java.time.Duration/ofMillis benchmark-total-time-ms)
-              "N/A"))))
-
-(defmethod summary->table "clickbench" [summary]
-  (let [{ingest-rows :rows ingest-ms :total-ms} (clickbench-summary->stage-rows summary)
-        {query-rows :rows query-ms :total-ms} (clickbench-summary->query-rows summary)]
-    (cond-> (str (util/totals->string ingest-ms (:benchmark-total-time-ms summary) "ingest")
-                 "\n\n"
-                 (rows->string [:stage :time-taken-ms :duration :percent-of-total] ingest-rows))
-      (seq query-rows)
-      (str "\n\nQueries total: " (util/format-duration :millis query-ms)
-           "\n\n"
-           (rows->string [:q :query-name :time-taken-ms :duration :percent-of-total] query-rows)))))
-
-(defmethod summary->table "ingest-tx-overhead" [summary]
-  (let [{:keys [rows total-ms]} (ingest-tx-overhead-summary->stage-rows summary)]
-    (str (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest")
-         "\n\n"
-         (rows->string [:stage :time-taken-ms :duration :percent-of-total] rows))))
-
-(defmethod summary->table "kafka-source" [summary]
-  (let [{:keys [rows total-ms]} (clickbench-summary->stage-rows summary)]
-    (str (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest")
-         (some->> (kafka-source-drain-rate summary) (str "\n"))
-         "\n\n"
-         (rows->string [:stage :time-taken-ms :duration :percent-of-total] rows))))
-
-(defmethod summary->table "patch" [summary]
-  (let [{:keys [rows total-ms]} (patch-summary->stage-rows summary)]
-    (str (util/totals->string total-ms (:benchmark-total-time-ms summary) "patch")
-         "\n\n"
-         (rows->string [:stage :time-taken-ms :duration :percent-of-total] rows))))
-
-(defmethod summary->table "products" [summary]
-  (let [{:keys [rows total-ms]} (products-summary->stage-rows summary)]
-    (str (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest")
-         "\n\n"
-         (rows->string [:stage :time-taken-ms :duration :percent-of-total] rows))))
-
-(defmethod summary->table "scan-perf" [summary]
-  (let [{:keys [rows total-ms]} (yakbench-summary->query-rows summary)]
-    (str (util/totals->string total-ms (:benchmark-total-time-ms summary))
-         "\n\n"
-         (rows->string [:query :n :rows :p50 :p90 :p99 :mean :percent-of-total] rows))))
-
-;; summary->slack multimethod
-
-(defmulti summary->slack :benchmark-type)
-
-(defmethod summary->slack "tpch" [summary]
-  (let [{:keys [rows]} (tpch-summary->query-rows summary)]
-    (str
-     (tpch-totals->string summary)
-     "\n\n"
-     (util/wrap-slack-code
-      (rows->string [:query :duration] rows)))))
-
-(defmethod summary->slack "yakbench" [summary]
-  (let [{:keys [rows total-ms]} (yakbench-summary->query-rows summary)
-        mid (Math/ceil (/ (count rows) 2))
-        [first-half second-half] (split-at mid rows)]
-    (if (seq second-half)
-      (str
-       (util/totals->string total-ms (:benchmark-total-time-ms summary))
-       "\n\n"
-       (util/wrap-slack-code
-        (rows->string [:query :p50 :p99 :mean] first-half))
-       "\n---SLACK-SPLIT---\n"
-       (util/wrap-slack-code
-        (rows->string [:query :p50 :p99 :mean] second-half)))
-      (str
-       (util/totals->string total-ms (:benchmark-total-time-ms summary))
-       "\n\n"
-       (util/wrap-slack-code
-        (rows->string [:query :p50 :p99 :mean] rows))))))
-
-(defmethod summary->slack "auctionmark" [summary]
-  (let [{:keys [benchmark-total-time-ms]} summary]
-    (format "Total benchmark time: %s (%s)"
-            (or (util/format-duration :millis benchmark-total-time-ms) "N/A")
-            (if benchmark-total-time-ms
-              (java.time.Duration/ofMillis benchmark-total-time-ms)
-              "N/A"))))
-
-(defmethod summary->slack "clickbench" [summary]
-  (let [{ingest-rows :rows ingest-ms :total-ms} (clickbench-summary->stage-rows summary)
-        {query-rows :rows query-ms :total-ms} (clickbench-summary->query-rows summary)]
-    (cond-> (str
-             (util/totals->string ingest-ms (:benchmark-total-time-ms summary) "ingest")
-             "\n\n"
-             (util/wrap-slack-code
-              (rows->string [:stage :duration] ingest-rows)))
-      (seq query-rows)
-      (str "\n---SLACK-SPLIT---\n"
-           "Queries total: " (util/format-duration :millis query-ms)
-           "\n\n"
-           (util/wrap-slack-code
-            (rows->string [:query :duration] query-rows))))))
-
-(defmethod summary->slack "ingest-tx-overhead" [summary]
-  (let [{:keys [rows total-ms]} (ingest-tx-overhead-summary->stage-rows summary)]
-    (str
-     (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest")
-     "\n\n"
-     (util/wrap-slack-code
-      (rows->string [:stage :duration] rows)))))
-
-(defmethod summary->slack "kafka-source" [summary]
-  (let [{:keys [rows total-ms]} (clickbench-summary->stage-rows summary)]
-    (str
-     (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest")
-     (some->> (kafka-source-drain-rate summary) (str "\n"))
-     "\n\n"
-     (util/wrap-slack-code
-      (rows->string [:stage :duration] rows)))))
-
-(defmethod summary->slack "patch" [summary]
-  (let [{:keys [rows total-ms]} (patch-summary->stage-rows summary)]
-    (str
-     (util/totals->string total-ms (:benchmark-total-time-ms summary) "patch")
-     "\n\n"
-     (util/wrap-slack-code
-      (rows->string [:stage :duration] rows)))))
-
-(defmethod summary->slack "products" [summary]
-  (let [{:keys [rows total-ms]} (products-summary->stage-rows summary)]
-    (str
-     (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest")
-     "\n\n"
-     (util/wrap-slack-code
-      (rows->string [:stage :duration] rows)))))
-
-(defmethod summary->slack "scan-perf" [summary]
-  (let [{:keys [rows total-ms]} (yakbench-summary->query-rows summary)
-        columns [:query :rows :p50 :p99 :mean]
-        mid (Math/ceil (/ (count rows) 2))
-        [first-half second-half] (split-at mid rows)]
-    (if (seq second-half)
-      (str
-       (util/totals->string total-ms (:benchmark-total-time-ms summary))
-       "\n\n"
-       (util/wrap-slack-code
-        (rows->string columns first-half))
-       "\n---SLACK-SPLIT---\n"
-       (util/wrap-slack-code
-        (rows->string columns second-half)))
-      (str
-       (util/totals->string total-ms (:benchmark-total-time-ms summary))
-       "\n\n"
-       (util/wrap-slack-code
-        (rows->string columns rows))))))
-
-;; summary->github-markdown multimethod
-
-(defmulti summary->github-markdown :benchmark-type)
-
-(defmethod summary->github-markdown "tpch" [summary]
-  (let [{:keys [rows]} (tpch-summary->query-rows summary)
-        columns [{:key :temp :header "Temp"}
-                 {:key :q :header "Query"}
-                 {:key :query-name :header "Query Name"}
-                 {:key :time-taken-ms :header "Time (ms)"}
-                 {:key :duration :header "Duration"}
-                 {:key :percent-of-total :header "% of total"}]]
-    (str (util/github-table columns rows)
-         "\n\n"
-         (tpch-totals->string summary))))
-
-(defmethod summary->github-markdown "yakbench" [summary]
-  (let [{:keys [rows total-ms]} (yakbench-summary->query-rows summary)
-        columns [{:key :query :header "Query"}
-                 {:key :n :header "N"}
-                 {:key :p50 :header "P50"}
-                 {:key :p90 :header "P90"}
-                 {:key :p99 :header "P99"}
-                 {:key :mean :header "Mean"}
-                 {:key :percent-of-total :header "% of total"}]]
-    (str (util/github-table columns rows)
-         "\n\n"
-         (util/totals->string total-ms (:benchmark-total-time-ms summary)))))
-
-(defmethod summary->github-markdown "auctionmark" [summary]
-  (let [{:keys [benchmark-total-time-ms]} summary]
-    (format "Total benchmark time: %s (%s)"
-            (or (util/format-duration :millis benchmark-total-time-ms) "N/A")
-            (if benchmark-total-time-ms
-              (java.time.Duration/ofMillis benchmark-total-time-ms)
-              "N/A"))))
-
-(defmethod summary->github-markdown "clickbench" [summary]
-  (let [{ingest-rows :rows ingest-ms :total-ms} (clickbench-summary->stage-rows summary)
-        {query-rows :rows query-ms :total-ms} (clickbench-summary->query-rows summary)
-        ingest-columns [{:key :stage :header "Stage"}
-                        {:key :time-taken-ms :header "Time (ms)"}
-                        {:key :duration :header "Duration"}
-                        {:key :percent-of-total :header "% of total"}]
-        query-columns [{:key :q :header "Query"}
-                       {:key :query-name :header "Name"}
-                       {:key :time-taken-ms :header "Time (ms)"}
-                       {:key :duration :header "Duration"}
-                       {:key :percent-of-total :header "% of total"}]]
-    (cond-> (str (util/github-table ingest-columns ingest-rows)
-                 "\n\n"
-                 (util/totals->string ingest-ms (:benchmark-total-time-ms summary) "ingest"))
-      (seq query-rows)
-      (str "\n\n### Queries\n\n"
-           (util/github-table query-columns query-rows)
-           "\n\n"
-           "Queries total: " (util/format-duration :millis query-ms)))))
-
-(defmethod summary->github-markdown "ingest-tx-overhead" [summary]
-  (let [{:keys [rows total-ms]} (ingest-tx-overhead-summary->stage-rows summary)
-        columns [{:key :stage :header "Batch Size"}
-                 {:key :time-taken-ms :header "Time (ms)"}
-                 {:key :duration :header "Duration"}
-                 {:key :percent-of-total :header "% of total"}]]
-    (str (util/github-table columns rows)
-         "\n\n"
-         (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest"))))
-
-(defmethod summary->github-markdown "patch" [summary]
-  (let [{:keys [rows total-ms]} (patch-summary->stage-rows summary)
-        columns [{:key :stage :header "Stage"}
-                 {:key :time-taken-ms :header "Time (ms)"}
-                 {:key :duration :header "Duration"}
-                 {:key :percent-of-total :header "% of total"}]]
-    (str (util/github-table columns rows)
-         "\n\n"
-         (util/totals->string total-ms (:benchmark-total-time-ms summary) "patch"))))
-
-(defmethod summary->github-markdown "products" [summary]
-  (let [{:keys [rows total-ms]} (products-summary->stage-rows summary)
-        columns [{:key :stage :header "Stage"}
-                 {:key :time-taken-ms :header "Time (ms)"}
-                 {:key :duration :header "Duration"}
-                 {:key :percent-of-total :header "% of total"}]]
-    (str (util/github-table columns rows)
-         "\n\n"
-         (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest"))))
-
-(defmethod summary->github-markdown "scan-perf" [summary]
-  (let [{:keys [rows total-ms]} (yakbench-summary->query-rows summary)
-        columns [{:key :query :header "Query"}
-                 {:key :n :header "N"}
-                 {:key :rows :header "Rows"}
-                 {:key :p50 :header "P50"}
-                 {:key :p90 :header "P90"}
-                 {:key :p99 :header "P99"}
-                 {:key :mean :header "Mean"}
-                 {:key :percent-of-total :header "% of total"}]]
-    (str (util/github-table columns rows)
-         "\n\n"
-         (util/totals->string total-ms (:benchmark-total-time-ms summary)))))
-
-;; Render summary
-
-(def supported-formats #{:table :slack :github})
-
-(defn normalize-format
-  [format]
-  (let [fmt (cond
-              (keyword? format) format
-              (string? format) (keyword (str/lower-case format))
-              :else format)
-        fmt (or fmt :table)
-        normalized (if (contains? supported-formats fmt) fmt :table)]
-    normalized))
-
 (defn tsbs-ingest-duration-ms
   [ingest-stages]
   (reduce + 0 (map :time-taken-ms ingest-stages)))
@@ -565,51 +272,151 @@
     {:rows rows-with-percent
      :total-ms total-ms}))
 
-(defmethod summary->table "tsbs-iot" [summary]
-  (let [{:keys [benchmark-total-time-ms ingest-stages]} summary
-        ingest-time-ms (tsbs-ingest-duration-ms ingest-stages)
-        {:keys [rows total-ms]} (tsbs-summary->query-rows summary)]
-    (str (format "Ingest: %s" (util/format-duration :millis ingest-time-ms))
-         "\n"
-         (util/totals->string total-ms benchmark-total-time-ms)
-         "\n\n"
-         (rows->string [:query :n :p50 :p90 :p99 :mean :percent-of-total] rows))))
+;; Columns
 
-(defmethod summary->slack "tsbs-iot" [summary]
-  (let [{:keys [benchmark-total-time-ms ingest-stages]} summary
-        ingest-time-ms (tsbs-ingest-duration-ms ingest-stages)
-        {:keys [rows total-ms]} (tsbs-summary->query-rows summary)]
-    (str
-     (format "Ingest: %s" (util/format-duration :millis ingest-time-ms))
-     "\n"
-     (util/totals->string total-ms benchmark-total-time-ms)
-     "\n\n"
-     (util/wrap-slack-code
-      (rows->string [:query :p50 :p99 :mean] rows)))))
+(def time-taken-columns
+  [{:key :time-taken-ms :header "Time (ms)"}
+   {:key :duration :header "Duration"}
+   {:key :percent-of-total :header "% of total"}])
 
-(defmethod summary->github-markdown "tsbs-iot" [summary]
-  (let [{:keys [benchmark-total-time-ms ingest-stages]} summary
-        ingest-time-ms (tsbs-ingest-duration-ms ingest-stages)
-        {:keys [rows total-ms]} (tsbs-summary->query-rows summary)
-        columns [{:key :query :header "Query"}
-                 {:key :n :header "N"}
-                 {:key :p50 :header "P50"}
-                 {:key :p90 :header "P90"}
-                 {:key :p99 :header "P99"}
-                 {:key :mean :header "Mean"}
-                 {:key :percent-of-total :header "% of total"}]]
-    (str
-     "### TSBS IoT Benchmark\n\n"
-     (format "- **Ingest Time**: %s\n" (util/format-duration :millis ingest-time-ms))
-     "\n"
-     (util/github-table columns rows)
-     "\n\n"
-     (util/totals->string total-ms benchmark-total-time-ms))))
+(def stage-columns
+  (into [{:key :stage :header "Stage"}] time-taken-columns))
+
+(def latency-columns
+  [{:key :p50 :header "P50"}
+   {:key :p90 :header "P90"}
+   {:key :p99 :header "P99"}
+   {:key :mean :header "Mean"}
+   {:key :percent-of-total :header "% of total"}])
+
+(def query-latency-columns
+  (into [{:key :query :header "Query"}
+         {:key :n :header "N"}]
+        latency-columns))
+
+;; summary->doc multimethod
+;;
+;; A summary renders to a document: a vector of blocks, each one of
+;;   [:text "..."]
+;;   [:table columns rows] - columns as `{:key :header}` maps, rows as maps
+
+(defmulti summary->doc :benchmark-type)
+
+(defmethod summary->doc "tpch" [summary]
+  (let [{:keys [rows]} (tpch-summary->query-rows summary)]
+    [[:text (tpch-totals->string summary)]
+     [:table (into [{:key :temp :header "Temp"}
+                    {:key :q :header "Query"}
+                    {:key :query-name :header "Query Name"}]
+                   time-taken-columns)
+      rows]]))
+
+(defmethod summary->doc "yakbench" [summary]
+  (let [{:keys [rows total-ms]} (yakbench-summary->query-rows summary)]
+    [[:text (util/totals->string total-ms (:benchmark-total-time-ms summary))]
+     [:table query-latency-columns rows]]))
+
+(defmethod summary->doc "auctionmark" [{:keys [benchmark-total-time-ms]}]
+  [[:text (util/time-line "Total benchmark" benchmark-total-time-ms)]])
+
+(defmethod summary->doc "clickbench" [summary]
+  (let [{ingest-rows :rows ingest-ms :total-ms} (clickbench-summary->stage-rows summary)
+        {query-rows :rows query-ms :total-ms} (clickbench-summary->query-rows summary)]
+    (cond-> [[:text (util/totals->string ingest-ms (:benchmark-total-time-ms summary) "ingest")]
+             [:table stage-columns ingest-rows]]
+      (seq query-rows)
+      (conj [:text (str "Queries total: " (util/format-duration :millis query-ms))]
+            [:table (into [{:key :q :header "Query"}
+                           {:key :query-name :header "Name"}]
+                          time-taken-columns)
+             query-rows]))))
+
+(defmethod summary->doc "ingest-tx-overhead" [summary]
+  (let [{:keys [rows total-ms]} (ingest-tx-overhead-summary->stage-rows summary)]
+    [[:text (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest")]
+     [:table (into [{:key :stage :header "Batch Size"}] time-taken-columns) rows]]))
+
+(defmethod summary->doc "kafka-source" [summary]
+  (let [{:keys [rows total-ms]} (clickbench-summary->stage-rows summary)]
+    [[:text (str (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest")
+                 (some->> (kafka-source-drain-rate summary) (str "\n")))]
+     [:table stage-columns rows]]))
+
+(defmethod summary->doc "patch" [summary]
+  (let [{:keys [rows total-ms]} (patch-summary->stage-rows summary)]
+    [[:text (util/totals->string total-ms (:benchmark-total-time-ms summary) "patch")]
+     [:table stage-columns rows]]))
+
+(defmethod summary->doc "products" [summary]
+  (let [{:keys [rows total-ms]} (products-summary->stage-rows summary)]
+    [[:text (util/totals->string total-ms (:benchmark-total-time-ms summary) "ingest")]
+     [:table stage-columns rows]]))
+
+(defmethod summary->doc "scan-perf" [summary]
+  (let [{:keys [rows total-ms]} (yakbench-summary->query-rows summary)]
+    [[:text (util/totals->string total-ms (:benchmark-total-time-ms summary))]
+     [:table (into [{:key :query :header "Query"}
+                    {:key :n :header "N"}
+                    {:key :rows :header "Rows"}]
+                   latency-columns)
+      rows]]))
+
+(defmethod summary->doc "tsbs-iot" [{:keys [benchmark-total-time-ms ingest-stages] :as summary}]
+  (let [{:keys [rows total-ms]} (tsbs-summary->query-rows summary)]
+    [[:text (str (format "Ingest: %s" (util/format-duration :millis (tsbs-ingest-duration-ms ingest-stages)))
+                 "\n"
+                 (util/totals->string total-ms benchmark-total-time-ms))]
+     [:table query-latency-columns rows]]))
+
+;; Renderers
+
+(defn text-table [columns rows]
+  (-> (with-out-str
+        (pprint/print-table (map :header columns)
+                            (for [row rows]
+                              (into {} (for [{:keys [key header]} columns]
+                                         [header (get row key)])))))
+      str/trim))
+
+(defn- render-blocks [doc render-table]
+  (->> doc
+       (map (fn [[tag & args]]
+              (case tag
+                :text (first args)
+                :table (apply render-table args))))
+       (str/join "\n\n")))
+
+(defn summary->table [summary]
+  (render-blocks (summary->doc summary) text-table))
+
+(defn summary->github-markdown [summary]
+  (render-blocks (summary->doc summary) util/github-table))
+
+(defn summary->slack
+  "The text blocks make the Slack message; the tables, as markdown, go into a file, which Slack renders collapsed."
+  [summary]
+  (let [{texts :text tables :table} (group-by first (summary->doc summary))]
+    {:text (str/join "\n\n" (map second texts))
+     :tables (mapv (fn [[_ columns rows]] (util/github-table columns rows)) tables)}))
+
+;; Render summary
+
+(def supported-formats #{:table :slack :github})
+
+(defn normalize-format
+  [format]
+  (let [fmt (cond
+              (keyword? format) format
+              (string? format) (keyword (str/lower-case format))
+              :else format)
+        fmt (or fmt :table)
+        normalized (if (contains? supported-formats fmt) fmt :table)]
+    normalized))
 
 (defn render-summary
   [summary {:keys [format]}]
   (let [fmt (normalize-format format)]
     (case fmt
       :table (summary->table summary)
-      :slack (summary->slack summary)
+      :slack (json/generate-string (summary->slack summary))
       :github (summary->github-markdown summary))))

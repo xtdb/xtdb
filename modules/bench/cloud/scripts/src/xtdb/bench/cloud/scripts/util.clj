@@ -54,11 +54,6 @@
               (map format-row)
               (str/join "\n")))))
 
-(defn wrap-slack-code
-  "Wrap strings in Slack code block."
-  [& strings]
-  (str "```\n" (str/join strings) "\n```"))
-
 (defn time-line
   "Format a labelled duration as \"<label> time: <human> (<ISO-8601>)\", N/A for each when ms is nil."
   [label ms]

@@ -8,6 +8,7 @@
             [xtdb.bench.cloud.scripts.azure :as azure]
             [xtdb.bench.cloud.scripts.charts :as charts]
             [babashka.process :as proc]
+            [cheshire.core :as json]
             [clojure.string :as str]))
 
 (deftest parse-benchmark-summary-test
@@ -205,7 +206,7 @@
           result (summary/summary->table test-summary)]
       (is (string? result))
       (is (str/includes? result "profile1/q1"))
-      (is (str/includes? result "percent-of-total"))
+      (is (str/includes? result "% of total"))
       (is (str/includes? result "Total query time"))
       (is (str/includes? result "Total benchmark time"))))
 
@@ -216,48 +217,33 @@
       (is (str/includes? result "Total benchmark time")))))
 
 (deftest summary->slack-tpch-test
-  (testing "tpch slack format wrapped in code blocks"
+  (testing "tpch slack format puts totals in the text and the query table in tables"
     (let [test-summary {:benchmark-type "tpch"
                         :query-stages [{:stage "hot-queries-q1-pricing" :time-taken-ms 1000}]
                         :benchmark-total-time-ms 5000}
-          result (summary/summary->slack test-summary)]
-      (is (str/includes? result "```"))
-      (is (str/ends-with? result "```"))
-      (is (str/includes? result "Hot Q1 Pricing"))
-      (is (str/includes? result "Hot query time"))))
+          {:keys [text tables]} (summary/summary->slack test-summary)]
+      (is (str/includes? text "Hot query time"))
+      (is (= 1 (count tables)))
+      (is (str/includes? (first tables) "| Hot | Q1 | Pricing |"))))
 
   (testing "empty query stages still formats (validation happens earlier)"
     (let [test-summary {:benchmark-type "tpch" :query-stages []}
-          result (summary/summary->slack test-summary)]
-      (is (str/includes? result "```"))
-      (is (str/includes? result "Hot query time")))))
+          {:keys [text]} (summary/summary->slack test-summary)]
+      (is (str/includes? text "Hot query time")))))
 
 (deftest summary->slack-yakbench-test
-  (testing "yakbench slack format with single query (no split)"
-    (let [test-summary {:benchmark-type "yakbench"
-                        :profiles {:profile1 [{:id "q1" :mean 1000000 :p50 900000 :p99 1200000 :n 100 :sum 1000000}]}
-                        :benchmark-total-time-ms 5000}
-          result (summary/summary->slack test-summary)]
-      (is (str/includes? result "```"))
-      (is (str/ends-with? result "```"))
-      (is (str/includes? result "profile1/q1"))
-      (is (str/includes? result "Total query time"))
-      (is (str/includes? result "Total benchmark time"))
-      (is (not (str/includes? result "---SLACK-SPLIT---")))))
-
-  (testing "yakbench slack format splits with multiple queries"
+  (testing "yakbench slack format keeps every query in one table"
     (let [test-summary {:benchmark-type "yakbench"
                         :profiles {:p1 [{:id "q1" :mean 1000000 :p50 900000 :p99 1200000 :n 100 :sum 1000000}
                                         {:id "q2" :mean 2000000 :p50 1800000 :p99 2200000 :n 50 :sum 2000000}
                                         {:id "q3" :mean 3000000 :p50 2700000 :p99 3300000 :n 30 :sum 3000000}
                                         {:id "q4" :mean 4000000 :p50 3600000 :p99 4400000 :n 20 :sum 4000000}]}
                         :benchmark-total-time-ms 10000}
-          result (summary/summary->slack test-summary)
-          [first-part second-part] (str/split result #"---SLACK-SPLIT---")]
-      (is (str/includes? result "---SLACK-SPLIT---"))
-      (is (str/includes? first-part "Total query time"))
-      (is (str/includes? first-part "```"))
-      (is (str/includes? second-part "```")))))
+          {:keys [text tables]} (summary/summary->slack test-summary)]
+      (is (str/includes? text "Total query time"))
+      (is (str/includes? text "Total benchmark time"))
+      (is (= 1 (count tables)))
+      (is (every? #(str/includes? (first tables) (str "p1/" %)) ["q1" "q2" "q3" "q4"])))))
 
 (deftest summary->github-markdown-tpch-test
   (testing "tpch github markdown format"
@@ -313,7 +299,7 @@
                         :query-stages [{:stage "hot-queries-q1-pricing" :time-taken-ms 1000}]
                         :benchmark-total-time-ms 5000}]
       (is (string? (summary/render-summary test-summary {:format :table})))
-      (is (str/includes? (summary/render-summary test-summary {:format :slack}) "```"))
+      (is (contains? (json/parse-string (summary/render-summary test-summary {:format :slack}) true) :tables))
       (is (str/includes? (summary/render-summary test-summary {:format :github}) "|"))))
 
   (testing "default format is table"
@@ -339,8 +325,9 @@
       (try
         (spit temp-file "{\"stage\":\"hot-queries-q1-test\",\"time-taken-ms\":1000}")
         (let [result (tasks/summarize-log ["--format" "slack" "tpch" (.getPath temp-file)])]
-          (is (str/includes? result "```"))
-          (is (str/includes? result "Hot query time")))
+          (let [{:keys [text tables]} (json/parse-string result true)]
+            (is (str/includes? text "Hot query time"))
+            (is (str/includes? (first tables) "| Hot | Q1 |"))))
         (finally
           (.delete temp-file)))))
 
@@ -422,10 +409,10 @@
   (testing "auctionmark slack format"
     (let [test-summary {:benchmark-type "auctionmark"
                         :benchmark-total-time-ms 120000}
-          result (summary/summary->slack test-summary)]
-      (is (string? result))
-      (is (str/includes? result "Total benchmark time"))
-      (is (str/includes? result "2.0m")))))
+          {:keys [text tables]} (summary/summary->slack test-summary)]
+      (is (str/includes? text "Total benchmark time"))
+      (is (str/includes? text "2.0m"))
+      (is (empty? tables)))))
 
 (deftest summary->github-markdown-auctionmark-test
   (testing "auctionmark github markdown format"
