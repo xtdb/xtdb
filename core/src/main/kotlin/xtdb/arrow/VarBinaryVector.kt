@@ -20,8 +20,6 @@ class VarBinaryVector private constructor(
     constructor(al: BufferAllocator, nullable: Boolean) :
             this(al, 0, if (nullable) BitBuffer(al) else null, ExtensibleBuffer(al), ExtensibleBuffer.withMaxCapacity(al, MAX_DATA_BYTES))
 
-    override var lastOffset = if (valueCount == 0) 0 else offsetBuffer.getInt(valueCount)
-
     override val arrowType = VAR_BINARY_TYPE
 
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>) = getByteArray(idx)

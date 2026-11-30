@@ -46,9 +46,10 @@ class FixedSizeBinaryVector private constructor(
 
     override fun writeLongLong(high: Long, low: Long) {
         assertLongLong()
-        dataBuffer.writeLong(reverseBytes(high))
-        dataBuffer.writeLong(reverseBytes(low))
-        writeNotNull()
+        val idx = nextIdx()
+        dataBuffer[idx * 2] = reverseBytes(high)
+        dataBuffer[idx * 2 + 1] = reverseBytes(low)
+        writeNotNull(idx)
     }
 
     override fun writeObject0(value: Any) = when (value) {

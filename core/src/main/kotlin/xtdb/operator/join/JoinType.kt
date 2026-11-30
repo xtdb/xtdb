@@ -107,6 +107,8 @@ interface JoinType {
                 }
             }
 
+            markCol.valueCount = probeRel.rowCount
+
             return RelationReader.from(probeRel.cols + (markColName to markCol), probeRel.rowCount)
         }
 

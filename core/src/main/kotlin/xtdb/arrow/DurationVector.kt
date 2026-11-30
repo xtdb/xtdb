@@ -44,7 +44,6 @@ class DurationVector private constructor(
     override fun setLong(idx: Int, v: Long) = setLong0(idx, v)
 
     fun increment(idx: Int, v: Long) {
-        ensureCapacity(idx + 1)
         setLong(idx, if (isNull(idx)) v else getLong(idx) + v)
     }
 

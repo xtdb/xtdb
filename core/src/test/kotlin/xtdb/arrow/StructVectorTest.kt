@@ -184,6 +184,19 @@ class StructVectorTest {
     }
 
     @Test
+    fun `a struct's ensureCapacity makes its children's rows settable by index`() {
+        StructVector(allocator, false, linkedMapOf<String, Vector>("i64" to LongVector(allocator, false))).use { structVec ->
+            structVec.ensureCapacity(100)
+            structVec.valueCount shouldBe 0
+
+            val child = structVec.vectorFor("i64") as LongVector
+            child.setLong(99, 42)
+            child.valueCount = 100
+            child.getLong(99) shouldBe 42L
+        }
+    }
+
+    @Test
     fun `from null into struct vector`() {
         NullVector().use { nullVector ->
             nullVector.writeNull()

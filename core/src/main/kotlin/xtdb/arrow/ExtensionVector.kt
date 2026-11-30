@@ -30,6 +30,8 @@ sealed class ExtensionVector : MonoVector() {
             inner.valueCount = value
         }
 
+    override fun ensureCapacity(valueCount: Int) = inner.ensureCapacity(valueCount)
+
     override fun isNull(idx: Int) = inner.isNull(idx)
     override fun writeUndefined() = inner.writeUndefined()
     override fun writeNull() = inner.writeNull()

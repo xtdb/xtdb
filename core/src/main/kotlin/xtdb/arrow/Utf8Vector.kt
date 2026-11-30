@@ -21,8 +21,6 @@ class Utf8Vector private constructor(
     constructor(al: BufferAllocator, nullable: Boolean) :
             this(al, 0, if (nullable) BitBuffer(al) else null, ExtensibleBuffer(al), ExtensibleBuffer.withMaxCapacity(al, MAX_DATA_BYTES))
 
-    override var lastOffset = if (valueCount == 0) 0 else offsetBuffer.getInt(valueCount)
-
     override val arrowType: ArrowType = UTF8_TYPE
 
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>): String = getByteArray(idx).toString(Charsets.UTF_8)

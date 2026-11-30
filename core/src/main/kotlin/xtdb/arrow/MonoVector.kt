@@ -13,15 +13,13 @@ sealed class MonoVector : Vector(), VectorReader, VectorWriter {
 
     abstract override var nullable: Boolean
 
-    abstract override var valueCount: Int; internal set
+    abstract override var valueCount: Int
 
     internal abstract val monoType: Mono
     override val type get() = maybe(monoType, nullable)
 
     internal abstract fun getObject0(idx: Int, keyFn: IKeyFn<*>): Any
     override fun getObject(idx: Int, keyFn: IKeyFn<*>) = if (isNull(idx)) null else getObject0(idx, keyFn)
-
-    open fun ensureCapacity(valueCount: Int): Unit = unsupported("ensureCapacity")
 
     open fun setNull(idx: Int): Unit = unsupported("setNull")
     open fun setBoolean(idx: Int, v: Boolean): Unit = unsupported("setBoolean")
@@ -58,12 +56,9 @@ sealed class MonoVector : Vector(), VectorReader, VectorWriter {
         // if it's a NullVector coming in, don't promote - we can just set ourselves to nullable. #4675
         when {
             targetType != arrowType && targetType != NULL_TYPE -> {
-                DenseUnionVector(al, listOf(arrowType.toLeg()), listOf(this), valueCount)
+                DenseUnionVector(al, listOf(arrowType.toLeg()), listOf(this))
                     .apply {
-                        repeat(this.valueCount) { idx ->
-                            typeBuffer.writeByte(0)
-                            offsetBuffer.writeInt(idx)
-                        }
+                        repeat(this@MonoVector.valueCount) { idx -> appendSlot(0, idx) }
 
                         maybePromote(al, targetType, targetNullable)
                     }

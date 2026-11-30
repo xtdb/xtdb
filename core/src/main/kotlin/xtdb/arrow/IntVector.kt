@@ -44,7 +44,6 @@ class IntVector private constructor(
         ensureCapacity(start + n)
         for (i in 0 until n) dataBuffer[start + i] = f(i)
         valueCount = start + n
-        dataBuffer.writerIndex = (start + n).toLong() * Int.SIZE_BYTES
     }
 
     internal inline fun mapInts(f: (idx: Int, v: Int) -> Int) {
@@ -65,7 +64,6 @@ class IntVector private constructor(
     override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getInt(it).toDouble() }
 
     fun increment(idx: Int, v: Int) {
-        ensureCapacity(idx + 1)
         setInt(idx, if (isNull(idx)) v else getInt(idx) + v)
     }
 

@@ -247,4 +247,21 @@ class AggregateTest {
             }
         }
     }
+
+    @Test
+    fun `Count reads 0 for a group introduced by a batch without its column`() {
+        Vector.fromList(allocator, I32, listOf(0)).use { firstMapping ->
+            Vector.fromList(allocator, I32, listOf(10)).use { valuesVec ->
+                Vector.fromList(allocator, I32, listOf(1)).use { secondMapping ->
+                    Count("values", "count", false).build(allocator, RelationReader.DUAL).use { countAgg ->
+                        countAgg.aggregate(RelationReader.from(emptyMap(), 1), firstMapping, Mask.all(1))
+                        countAgg.aggregate(RelationReader.from(mapOf("values" to valuesVec), 1), secondMapping, Mask.all(1))
+                        countAgg.openFinishedVector().use { result ->
+                            assertEquals(listOf(0L, 1L), result.asList)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

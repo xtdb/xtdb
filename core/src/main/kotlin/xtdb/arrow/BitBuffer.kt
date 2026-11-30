@@ -7,23 +7,21 @@ import kotlin.math.max
 
 internal class BitBuffer private constructor(
     private val allocator: BufferAllocator,
-    var buf: ArrowBuf,
-    var writerBitIndex: Int = 0
+    var buf: ArrowBuf
 ) : AutoCloseable {
 
     companion object {
         private fun bufferSize(bitCount: Int) = BitVectorHelper.getValidityBufferSizeFromCount(bitCount).toLong()
     }
 
-    constructor(allocator: BufferAllocator) : this(allocator, allocator.empty, 0)
+    constructor(allocator: BufferAllocator) : this(allocator, allocator.empty)
 
     constructor(
         allocator: BufferAllocator, initialBitCapacity: Int
     ) : this(
         allocator,
         allocator.buffer(bufferSize(initialBitCapacity))
-            .apply { setZero(0, capacity()) },
-        0
+            .apply { setZero(0, capacity()) }
     )
 
     private fun newCapacity(currentCapacity: Long, targetCapacity: Long): Long {
@@ -38,8 +36,6 @@ internal class BitBuffer private constructor(
         val newBuf = allocator.buffer(newCapacity(currentCapacity, targetCapacityBytes)).apply {
             setBytes(0, buf, 0, currentCapacity)
             setZero(currentCapacity, capacity() - currentCapacity)
-            readerIndex(buf.readerIndex())
-            writerIndex(buf.writerIndex())
         }
 
         buf.close()
@@ -49,10 +45,6 @@ internal class BitBuffer private constructor(
     fun ensureCapacity(bitCount: Int) {
         val capacity = bufferSize(bitCount)
         if (buf.capacity() < capacity) realloc(capacity)
-    }
-
-    fun ensureWritable(bitCount: Int) {
-        ensureCapacity(writerBitIndex + bitCount)
     }
 
     fun getBoolean(idx: Int) = BitVectorHelper.get(buf, idx) == 1
@@ -70,101 +62,63 @@ internal class BitBuffer private constructor(
 
     fun setBit(bitIdx: Int, bit: Int) = BitVectorHelper.setValidityBit(buf, bitIdx, bit)
 
-    fun writeBit(bitIdx: Int, bit: Int) {
-        ensureWritable(1)
-        setBit(bitIdx, bit)
-        writerBitIndex = bitIdx + 1
-    }
-
-    fun writeBit(bit: Int) {
-        ensureWritable(1)
-        setBit(writerBitIndex++, bit)
-    }
-
-    fun writeBoolean(bool: Boolean) = writeBit(if (bool) 1 else 0)
-
-    fun writeOnes(len: Int) {
-        ensureWritable(len)
-
+    // Bits past the range in a byte the range enters at its bit 0 are cleared, rather than kept.
+    fun setOnes(startBit: Int, len: Int) {
         var bitsRemaining = len
         val destBuf = buf
-        var writerBitIndex = this.writerBitIndex
+        var bitIdx = startBit
 
-        // Handle partial first byte if not aligned
-        if (writerBitIndex % 8 != 0) {
-            val bitsInFirstByte = minOf(8 - (writerBitIndex % 8), bitsRemaining)
-            var tailByte = destBuf.getByte((writerBitIndex / 8).toLong()).toInt()
+        if (bitIdx % 8 != 0) {
+            val bitsInFirstByte = minOf(8 - (bitIdx % 8), bitsRemaining)
+            var tailByte = destBuf.getByte((bitIdx / 8).toLong()).toInt()
 
             for (i in 0 until bitsInFirstByte) {
-                val bitIdx = (writerBitIndex + i) % 8
-                tailByte = tailByte or (1 shl bitIdx)
+                tailByte = tailByte or (1 shl ((bitIdx + i) % 8))
             }
 
-            destBuf.setByte((writerBitIndex / 8).toLong(), tailByte)
-            writerBitIndex += bitsInFirstByte
+            destBuf.setByte((bitIdx / 8).toLong(), tailByte)
+            bitIdx += bitsInFirstByte
             bitsRemaining -= bitsInFirstByte
         }
 
         val fullBytes = bitsRemaining / 8
         if (fullBytes > 0) {
-            val byteOffset = (writerBitIndex / 8).toLong()
-            destBuf.setOne(byteOffset, fullBytes.toLong())
-            writerBitIndex += fullBytes * 8
+            destBuf.setOne((bitIdx / 8).toLong(), fullBytes.toLong())
+            bitIdx += fullBytes * 8
             bitsRemaining -= fullBytes * 8
         }
 
-        if (bitsRemaining > 0) {
-            var tailByte = 0
-            for (i in 0 until bitsRemaining) {
-                tailByte = tailByte or (1 shl i)
-            }
-            destBuf.setByte((writerBitIndex / 8).toLong(), tailByte)
-            writerBitIndex += bitsRemaining
-        }
-
-        this.writerBitIndex = writerBitIndex
+        if (bitsRemaining > 0)
+            destBuf.setByte((bitIdx / 8).toLong(), (1 shl bitsRemaining) - 1)
     }
 
-    fun writeBits(src: BitBuffer?, sel: IntArray) = writeBits(src, sel.size) { sel[it] }
+    fun setBits(dstStart: Int, src: BitBuffer?, sel: IntArray) = setBits(dstStart, src, sel.size) { sel[it] }
 
-    fun writeBits(src: BitBuffer?, startIdx: Int, len: Int) = writeBits(src, len) { startIdx + it }
+    fun setBits(dstStart: Int, src: BitBuffer?, startIdx: Int, len: Int) = setBits(dstStart, src, len) { startIdx + it }
 
-    private inline fun writeBits(src: BitBuffer?, count: Int, srcIdx: (Int) -> Int) {
-        if (src == null) {
-            writeOnes(count)
-            return
-        }
-
-        ensureWritable(count)
+    private inline fun setBits(dstStart: Int, src: BitBuffer?, count: Int, srcIdx: (Int) -> Int) {
+        if (src == null) return setOnes(dstStart, count)
 
         val srcRdr = src.valueReader()
         val destBuf = buf
 
-        var writerBitIndex = this.writerBitIndex
-
-        destBuf.writerIndex((writerBitIndex / 8).toLong())
-
-        var tailByte = if (writerBitIndex % 8 == 0) 0 else destBuf.getByte(destBuf.writerIndex()).toInt()
+        var bitIdx = dstStart
+        var tailByte = if (bitIdx % 8 == 0) 0 else destBuf.getByte((bitIdx / 8).toLong()).toInt()
 
         for (i in 0 until count) {
-            val bitIdx = writerBitIndex % 8
-            val mask = 1 shl bitIdx
+            val mask = 1 shl (bitIdx % 8)
             srcRdr.pos = srcIdx(i)
 
             tailByte = if (srcRdr.readBoolean()) tailByte or mask else tailByte and mask.inv()
 
-            if (++writerBitIndex % 8 == 0) {
-                destBuf.writeByte(tailByte)
+            if (++bitIdx % 8 == 0) {
+                destBuf.setByte((bitIdx / 8 - 1).toLong(), tailByte)
                 tailByte = 0
             }
         }
 
-        // done - sync any temporary state
-
-        this.writerBitIndex = writerBitIndex
-
-        if (writerBitIndex % 8 != 0)
-            destBuf.writeByte(tailByte)
+        if (bitIdx % 8 != 0)
+            destBuf.setByte((bitIdx / 8).toLong(), tailByte)
     }
 
     fun valueReader() = object : ValueReader {
@@ -222,9 +176,8 @@ internal class BitBuffer private constructor(
         }
     }
 
-    internal fun unloadBuffer(buffers: MutableList<ArrowBuf>) {
-        val writerByteIndex = bufferSize(writerBitIndex)
-        buffers.add(buf.readerIndex(0).writerIndex(writerByteIndex))
+    internal fun unloadBuffer(buffers: MutableList<ArrowBuf>, bitCount: Int) {
+        buffers.add(buf.readerIndex(0).writerIndex(bufferSize(bitCount)))
     }
 
     internal fun loadBuffer(arrowBuf: ArrowBuf, bitCount: Int) {
@@ -234,32 +187,25 @@ internal class BitBuffer private constructor(
             // vectors with no nulls are allowed to specify a zero-length validity buffer
             // at the moment, we allocate one and fill it with ones,
             // but we could optimise this away - i.e. only allocate when we need to write a zero
-            buf = allocator.buffer(bufferSize(bitCount))
+            buf = allocator.buffer(bufferSize(bitCount)).apply { setZero(0, capacity()) }
             oldBuf.close()
-            writerBitIndex = 0
-            writeOnes(bitCount)
+            ensureCapacity(bitCount)
+            setOnes(0, bitCount)
         } else {
-            buf = arrowBuf.writerIndex(bufferSize(bitCount))
-                .let { it.referenceManager.transferOwnership(it, allocator).transferredBuffer }
+            buf = arrowBuf.referenceManager.transferOwnership(arrowBuf, allocator).transferredBuffer
             oldBuf.close()
-
-            writerBitIndex = bitCount
         }
     }
 
     fun openSlice(al: BufferAllocator) =
-        BitBuffer(al, buf.referenceManager.transferOwnership(buf, al).transferredBuffer, writerBitIndex)
+        BitBuffer(al, buf.referenceManager.transferOwnership(buf, al).transferredBuffer)
 
     fun clear() {
         buf.setZero(0, buf.capacity())
-        buf.readerIndex(0)
-        buf.writerIndex(0)
-        writerBitIndex = 0
     }
 
     override fun close() {
         buf.close()
         buf = allocator.empty
-        writerBitIndex = 0
     }
 }

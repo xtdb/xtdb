@@ -22,7 +22,8 @@ class ExtensibleBufferTest {
         every { refMgr.transferOwnership(any(), any()) } throws OutOfMemoryError("Java heap space")
 
         ExtensibleBuffer(al).use { buf ->
-            buf.writeInt(42)
+            buf.ensureCapacity(Int.SIZE_BYTES.toLong())
+            buf[0] = 42
 
             shouldThrow<OutOfMemoryError> { buf.loadBuffer(ArrowBuf(refMgr, null, 8, 0)) }
 
@@ -33,15 +34,16 @@ class ExtensibleBufferTest {
     @Test
     fun `a closed buffer releases its memory and can be loaded again`(al: BufferAllocator) {
         ExtensibleBuffer(al).use { buf ->
-            buf.writeInt(42)
+            buf.ensureCapacity(Int.SIZE_BYTES.toLong())
+            buf[0] = 42
             buf.close()
 
             al.allocatedMemory shouldBe 0
-            buf.writerIndex shouldBe 0
 
             ExtensibleBuffer(al).use { src ->
-                src.writeInt(43)
-                buf.loadBuffer(mutableListOf<ArrowBuf>().also { src.unloadBuffer(it) }.single())
+                src.ensureCapacity(Int.SIZE_BYTES.toLong())
+                src[0] = 43
+                buf.loadBuffer(mutableListOf<ArrowBuf>().also { src.unloadBuffer(it, Int.SIZE_BYTES.toLong()) }.single())
             }
 
             buf.getInt(0) shouldBe 43
@@ -49,7 +51,7 @@ class ExtensibleBufferTest {
     }
 
     @Test
-    fun `writing a ByteBuffer appends its remaining bytes and leaves its position alone`(al: BufferAllocator) {
+    fun `setting a ByteBuffer copies its remaining bytes and leaves its position alone`(al: BufferAllocator) {
         val bytes = ByteArray(300) { it.toByte() }
 
         fun direct() = ByteBuffer.allocateDirect(bytes.size).put(bytes).flip()
@@ -65,17 +67,19 @@ class ExtensibleBufferTest {
 
         for ((desc, src) in srcs) {
             ExtensibleBuffer(al).use { buf ->
-                buf.writeInt(42)
                 val expected = src.duplicate()
+                val len = expected.remaining()
 
-                buf.writeBytes(src)
-                buf.writeByte(43)
+                buf.ensureCapacity(Int.SIZE_BYTES + len + 1L)
+                buf[0] = 42
+                buf.setBytes(Int.SIZE_BYTES.toLong(), src)
+                buf[Int.SIZE_BYTES + len] = 43.toByte()
 
                 withClue(desc) {
                     src.position() shouldBe expected.position()
                     buf.getInt(0) shouldBe 42
-                    (buf.getBytes(Int.SIZE_BYTES, expected.remaining()) == expected) shouldBe true
-                    buf.getBytes(Int.SIZE_BYTES + expected.remaining(), 1).get() shouldBe 43.toByte()
+                    (buf.getBytes(Int.SIZE_BYTES, len) == expected) shouldBe true
+                    buf.getBytes(Int.SIZE_BYTES + len, 1).get() shouldBe 43.toByte()
                 }
             }
         }

@@ -25,6 +25,16 @@ interface VectorWriter : VectorReader, AutoCloseable {
 
     override val nullable: Boolean
 
+    /**
+     * Makes rows `0 until valueCount` settable by index: the `set*` and `increment` writes check no capacity, and move no value count.
+     * A caller that fills rows by index calls this first, then sets [valueCount] to make the filled rows count.
+     *
+     * It sizes this vector's own per-row buffers - validity, offsets, type ids, fixed-width data - as well as a struct's children and a run-end-encoded vector's runs.
+     * A variable-width vector's data, a list's elements and a union's legs still grow on `write*`.
+     * It leaves [valueCount] alone.
+     */
+    fun ensureCapacity(valueCount: Int)
+
     fun writeUndefined()
     fun writeNull()
 

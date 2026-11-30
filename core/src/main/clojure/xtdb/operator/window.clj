@@ -87,8 +87,10 @@
           (aggregate [_ group-mapping sort-mapping _in-rel]
             (let [offset (.getValueCount out-vec)
                   row-count (.getValueCount group-mapping)]
+              (.ensureCapacity out-vec (+ offset row-count))
               (dotimes [idx row-count]
                 (.setLong out-vec (+ offset idx) (.putOrAdd group-to-cnt (.getInt group-mapping (aget sort-mapping idx)) 1 1)))
+              (.setValueCount out-vec (+ offset row-count))
               (.openSlice out-vec al)))
 
           Closeable

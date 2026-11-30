@@ -30,7 +30,7 @@ class ListVector private constructor(
         get() = validityBuffer != null
         set(value) {
             if (value && validityBuffer == null)
-                BitBuffer(al).also { validityBuffer = it }.writeOnes(valueCount)
+                BitBuffer(al, valueCount).also { validityBuffer = it }.setOnes(0, valueCount)
         }
 
     @JvmOverloads
@@ -47,28 +47,27 @@ class ListVector private constructor(
     override val vectors get() = listOf(elVector)
     override val childFields get() = listOf(elVector.toField(LIST_ELS_NAME))
 
-    /** The element index the last list written ends at — seeded as [VariableWidthVector.lastOffset] is. */
-    private var lastOffset = if (valueCount == 0) 0 else offsetBuffer.getInt(valueCount)
-
     override fun isNull(idx: Int) = nullable && !validityBuffer!!.getBoolean(idx)
 
-    private fun writeOffset(newOffset: Int) {
-        if (valueCount == 0) offsetBuffer.writeInt(0)
-        offsetBuffer.writeInt(newOffset)
-        lastOffset = newOffset
+    override fun ensureCapacity(valueCount: Int) {
+        validityBuffer?.ensureCapacity(valueCount)
+        offsetBuffer.ensureCapacity((valueCount + 1L) * Int.SIZE_BYTES)
     }
 
-    override fun writeUndefined() {
-        writeOffset(lastOffset)
-        validityBuffer?.writeBit(valueCount, 0)
-        valueCount++
+    private fun endOffset() = if (valueCount == 0) 0 else offsetBuffer.getInt(valueCount)
+
+    private fun appendList(len: Int, validBit: Int) {
+        val idx = valueCount
+        offsetBuffer.ensureCapacity((idx + 2L) * Int.SIZE_BYTES)
+        if (idx == 0) offsetBuffer[0] = 0
+        offsetBuffer[idx + 1] = offsetBuffer.getInt(idx) + len
+        validityBuffer?.run { ensureCapacity(idx + 1); setBit(idx, validBit) }
+        valueCount = idx + 1
     }
 
-    private fun writeNotNull(len: Int) {
-        writeOffset(lastOffset + len)
-        validityBuffer?.writeBit(valueCount, 1)
-        valueCount++
-    }
+    override fun writeUndefined() = appendList(0, 0)
+
+    private fun writeNotNull(len: Int) = appendList(len, 1)
 
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>): List<*> {
         val start = offsetBuffer.getInt(idx)
@@ -123,7 +122,7 @@ class ListVector private constructor(
             else -> elVector.maybePromote(al, arrowType, nullable).also { elVector = it }
         }
 
-    override fun endList() = writeNotNull(elVector.valueCount - lastOffset)
+    override fun endList() = writeNotNull(elVector.valueCount - endOffset())
 
     override fun getListCount(idx: Int) = getListEndIndex(idx) - getListStartIndex(idx)
     override fun getListStartIndex(idx: Int) = offsetBuffer.getInt(idx)
@@ -160,11 +159,11 @@ class ListVector private constructor(
 
     private fun unloadOwnPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {
         nodes.add(ArrowFieldNode(valueCount.toLong(), if (nullable) -1 else 0))
-        if (nullable) validityBuffer?.unloadBuffer(buffers) else buffers.add(al.empty)
+        if (nullable) validityBuffer?.unloadBuffer(buffers, valueCount) else buffers.add(al.empty)
         // Arrow's ListVector sets an empty list's offset writerIndex to 4 whatever the capacity (apache/arrow-java#1194),
         // which would otherwise land on `al.empty`, shared JVM-wide (#6231).
         if (valueCount == 0) offsetBuffer.ensureCapacity(Int.SIZE_BYTES.toLong())
-        offsetBuffer.unloadBuffer(buffers)
+        offsetBuffer.unloadBuffer(buffers, if (valueCount == 0) 0 else (valueCount + 1L) * Int.SIZE_BYTES)
     }
 
     override fun unloadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {
@@ -188,7 +187,7 @@ class ListVector private constructor(
 
         if (valueCount == 0) {
             // nothing has been written, so there isn't even the leading zero offset to rebase from
-            offsetBuffer.writePage(out)
+            out.writeEmptyBuffer()
             elVector.write(out)
         } else {
             val elStart = offsetBuffer.getInt(startIdx)
@@ -254,7 +253,6 @@ class ListVector private constructor(
         offsetBuffer.clear()
         elVector.clear()
         valueCount = 0
-        lastOffset = 0
     }
 
     override fun close() {
@@ -262,7 +260,6 @@ class ListVector private constructor(
         offsetBuffer.close()
         elVector.close()
         valueCount = 0
-        lastOffset = 0
     }
 
     override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)

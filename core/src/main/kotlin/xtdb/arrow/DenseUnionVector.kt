@@ -188,14 +188,12 @@ class DenseUnionVector private constructor(
         override val mapValues get() = inner.mapValues
 
         private fun writeValueThen(): VectorWriter {
-            if (!nested) {
-                typeBuffer.writeByte(typeId)
-                offsetBuffer.writeInt(inner.valueCount)
-                this@DenseUnionVector.valueCount++
-            }
+            if (!nested) appendSlot(typeId, inner.valueCount)
 
             return inner
         }
+
+        override fun ensureCapacity(valueCount: Int) = inner.ensureCapacity(valueCount)
 
         override fun writeUndefined() = writeValueThen().writeUndefined()
         override fun writeNull() = writeValueThen().writeNull()
@@ -257,11 +255,20 @@ class DenseUnionVector private constructor(
     override fun getAsDouble(idx: Int): Double = leg(idx)!!.getAsDouble(getOffset(idx))
     override fun getBytes(idx: Int): ByteBuffer = leg(idx)!!.getBytes(getOffset(idx))
 
-    override fun writeUndefined() {
-        typeBuffer.writeByte(-1)
-        offsetBuffer.writeInt(0)
-        valueCount++
+    override fun ensureCapacity(valueCount: Int) {
+        typeBuffer.ensureCapacity(valueCount.toLong())
+        offsetBuffer.ensureCapacity(valueCount.toLong() * Int.SIZE_BYTES)
     }
+
+    internal fun appendSlot(typeId: Byte, offset: Int) {
+        val idx = valueCount
+        ensureCapacity(idx + 1)
+        typeBuffer[idx] = typeId
+        offsetBuffer[idx] = offset
+        valueCount = idx + 1
+    }
+
+    override fun writeUndefined() = appendSlot(-1, 0)
 
     override fun writeNull() {
         legWriter(NULL_TYPE, true).writeNull()
@@ -418,22 +425,26 @@ class DenseUnionVector private constructor(
                         val legSelIdxs = IntArray(copiers.size)
                         val destOffsets = IntArray(copiers.size) { copiers[it].dest.inner.valueCount }
 
-                        for (srcIdx in sel) {
+                        val destStart = this@DenseUnionVector.valueCount
+                        ensureCapacity(destStart + sel.size)
+
+                        for ((i, srcIdx) in sel.withIndex()) {
+                            val destIdx = destStart + i
                             val srcTypeId = src.getTypeId(srcIdx).toInt()
                             if (srcTypeId < 0) {
-                                destTypeBuffer.writeByte(-1)
-                                destOffsetBuffer.writeInt(0)
+                                destTypeBuffer[destIdx] = (-1).toByte()
+                                destOffsetBuffer[destIdx] = 0
                             } else {
                                 val legSelIdx = legSelIdxs[srcTypeId]++
-                                destTypeBuffer.writeByte(destTypeIds[srcTypeId])
-                                destOffsetBuffer.writeInt(destOffsets[srcTypeId] + legSelIdx)
+                                destTypeBuffer[destIdx] = destTypeIds[srcTypeId]
+                                destOffsetBuffer[destIdx] = destOffsets[srcTypeId] + legSelIdx
                                 legSels[srcTypeId][legSelIdx] = src.getOffset(srcIdx)
                             }
                         }
 
                         copiers.forEachIndexed { srcTypeId, legCopier -> legCopier.innerCopier.copyRows(legSels[srcTypeId]) }
 
-                        this@DenseUnionVector.valueCount += sel.size
+                        this@DenseUnionVector.valueCount = destStart + sel.size
                     }
 
                     override fun copyRange(startIdx: Int, len: Int) {
@@ -444,15 +455,18 @@ class DenseUnionVector private constructor(
                             val destOffsetBuffer = this@DenseUnionVector.offsetBuffer
                             val destOffsets = IntArray(pairs.size) { pairs[it].second.inner.valueCount }
 
-                            repeat(len) { srcIdx -> 
+                            val destStart = this@DenseUnionVector.valueCount
+                            ensureCapacity(destStart + len)
+
+                            repeat(len) { srcIdx ->
+                                val destIdx = destStart + srcIdx
                                 val srcTypeId = srcTypeBuffer.getByte(srcIdx).toInt()
                                 if (srcTypeId < 0) {
-                                    destTypeBuffer.writeByte(-1)
-                                    destOffsetBuffer.writeInt(0)
+                                    destTypeBuffer[destIdx] = (-1).toByte()
+                                    destOffsetBuffer[destIdx] = 0
                                 } else {
-                                    val destTypeId = destTypeIds[srcTypeId]
-                                    destTypeBuffer.writeByte(destTypeId)
-                                    destOffsetBuffer.writeInt(srcOffsetBuffer.getInt(srcIdx) + destOffsets[srcTypeId])
+                                    destTypeBuffer[destIdx] = destTypeIds[srcTypeId]
+                                    destOffsetBuffer[destIdx] = srcOffsetBuffer.getInt(srcIdx) + destOffsets[srcTypeId]
                                 }
                             }
 
@@ -460,7 +474,7 @@ class DenseUnionVector private constructor(
                                 it.innerCopier.copyRange(0, it.src.valueCount)
                             }
 
-                            this@DenseUnionVector.valueCount += len
+                            this@DenseUnionVector.valueCount = destStart + len
                         } else {
                             copyRows(IntArray(len) { startIdx + it })
                         }
@@ -500,8 +514,8 @@ class DenseUnionVector private constructor(
 
     override fun unloadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {
         nodes.add(ArrowFieldNode(valueCount.toLong(), -1))
-        typeBuffer.unloadBuffer(buffers)
-        offsetBuffer.unloadBuffer(buffers)
+        typeBuffer.unloadBuffer(buffers, valueCount.toLong())
+        offsetBuffer.unloadBuffer(buffers, valueCount.toLong() * Int.SIZE_BYTES)
 
         legVectors.forEach { it.unloadPage(nodes, buffers) }
     }
@@ -515,13 +529,13 @@ class DenseUnionVector private constructor(
 
         unloader.nodes.add(ArrowFieldNode(valueCount.toLong(), -1))
 
-        if (targetLegIdxs == targetLegIdxs.indices.toList()) typeBuffer.unloadBuffer(unloader.buffers)
+        if (targetLegIdxs == targetLegIdxs.indices.toList()) typeBuffer.unloadBuffer(unloader.buffers, valueCount.toLong())
         else unloader.unloadTypeIds(valueCount) { idx ->
             // a negative type-id is an undefined row, which has no leg
             typeBuffer.getByte(idx).let { if (it < 0) it else targetLegIdxs[it.toInt()].toByte() }
         }
 
-        offsetBuffer.unloadBuffer(unloader.buffers)
+        offsetBuffer.unloadBuffer(unloader.buffers, valueCount.toLong() * Int.SIZE_BYTES)
 
         for ((idx, leg) in target.children.withIndex()) {
             val legIdx = targetLegIdxs.indexOf(idx)
@@ -538,7 +552,7 @@ class DenseUnionVector private constructor(
         // the whole vector is every leg's whole self, so it needs none of the scan below - worth the branch
         // because this is the common case and the scan is per-row where the rest of a page is per-buffer
         if (startIdx == 0 && len == valueCount) {
-            offsetBuffer.writePage(out)
+            offsetBuffer.writePage(out, 0, valueCount.toLong() * Int.SIZE_BYTES)
             legVectors.forEach { it.write(out) }
             return
         }
@@ -596,8 +610,8 @@ class DenseUnionVector private constructor(
         require(vec is ArrowDenseUnionVector)
         val vc = vec.valueCount
 
-        typeBuffer.loadBuffer(vec.typeBuffer, vc.toLong())
-        offsetBuffer.loadBuffer(vec.offsetBuffer, vc.toLong() * Int.SIZE_BYTES)
+        typeBuffer.loadBuffer(vec.typeBuffer)
+        offsetBuffer.loadBuffer(vec.offsetBuffer)
 
         legVectors.forEachIndexed { typeId, leg -> leg.loadFromArrow(vec.getChild(names[typeId])) }
 

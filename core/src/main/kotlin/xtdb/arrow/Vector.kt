@@ -57,7 +57,7 @@ sealed class Vector : VectorReader, VectorWriter {
 
     override val childFields: List<Field> get() = emptyList()
 
-    abstract override var valueCount: Int; internal set
+    abstract override var valueCount: Int
 
     abstract override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?)
 

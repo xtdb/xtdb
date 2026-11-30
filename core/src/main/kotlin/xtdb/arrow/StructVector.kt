@@ -35,7 +35,7 @@ class StructVector private constructor(
         get() = validityBuffer != null
         set(value) {
             if (value && validityBuffer == null)
-                BitBuffer(allocator).also { validityBuffer = it }.writeOnes(valueCount)
+                BitBuffer(allocator, valueCount).also { validityBuffer = it }.setOnes(0, valueCount)
         }
 
     @JvmOverloads
@@ -58,9 +58,19 @@ class StructVector private constructor(
 
     override fun isNull(idx: Int) = nullable && !validityBuffer!!.getBoolean(idx)
 
+    override fun ensureCapacity(valueCount: Int) {
+        validityBuffer?.ensureCapacity(valueCount)
+        childWriters.sequencedValues().forEach { it.ensureCapacity(valueCount) }
+    }
+
+    private fun appendValidity(bit: Int) {
+        val idx = valueCount
+        validityBuffer?.run { ensureCapacity(idx + 1); setBit(idx, bit) }
+        valueCount = idx + 1
+    }
+
     override fun writeUndefined() {
-        validityBuffer?.writeBit(valueCount, 0)
-        valueCount++
+        appendValidity(0)
         childWriters.sequencedValues().forEach { it.writeUndefined() }
     }
 
@@ -86,8 +96,7 @@ class StructVector private constructor(
         }!!
 
     override fun endStruct() {
-        validityBuffer?.writeBit(valueCount, 1)
-        valueCount++
+        appendValidity(1)
 
         val valueCount = valueCount
 
@@ -205,22 +214,24 @@ class StructVector private constructor(
             }
 
             override fun copyRows(sel: IntArray) {
-                validityBuffer?.writeBits(src.validityBuffer, sel)
+                val destStart = valueCount
+                validityBuffer?.run { ensureCapacity(destStart + sel.size); setBits(destStart, src.validityBuffer, sel) }
                 childCopiers.forEach { it.copyRows(sel) }
-                valueCount += sel.size
+                valueCount = destStart + sel.size
             }
 
             override fun copyRange(startIdx: Int, len: Int) {
-                validityBuffer?.writeBits(src.validityBuffer, startIdx, len)
+                val destStart = valueCount
+                validityBuffer?.run { ensureCapacity(destStart + len); setBits(destStart, src.validityBuffer, startIdx, len) }
                 childCopiers.forEach { it.copyRange(startIdx, len) }
-                valueCount += len
+                valueCount = destStart + len
             }
         }
     }
 
     private fun unloadOwnPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {
         nodes.add(ArrowFieldNode(valueCount.toLong(), if (nullable) -1 else 0))
-        if (nullable) validityBuffer?.unloadBuffer(buffers) else buffers.add(allocator.empty)
+        if (nullable) validityBuffer?.unloadBuffer(buffers, valueCount) else buffers.add(allocator.empty)
     }
 
     override fun unloadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {

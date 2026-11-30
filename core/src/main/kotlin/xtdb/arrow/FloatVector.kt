@@ -25,8 +25,9 @@ class FloatVector private constructor(
     override fun getFloat(idx: Int) = getFloat0(idx)
 
     override fun writeFloat(v: Float) {
-        writeNotNull()
-        dataBuffer.writeFloat(v)
+        val idx = nextIdx()
+        dataBuffer[idx] = v
+        writeNotNull(idx)
     }
 
     override fun setFloat(idx: Int, v: Float) = setFloat0(idx, v)
@@ -37,7 +38,6 @@ class FloatVector private constructor(
     override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getFloat(it).toDouble() }
 
     fun increment(idx: Int, v: Float) {
-        ensureCapacity(idx + 1)
         setFloat(idx, if (isNull(idx)) v else getFloat(idx) + v)
     }
 
