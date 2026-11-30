@@ -249,6 +249,50 @@ class AggregateTest {
     }
 
     @Test
+    fun `Count and RowCount read 0 for a group the mask excludes entirely`() {
+        val mask = Mask.ofWords(longArrayOf(0b011L), 3)
+        Vector.fromList(allocator, maybe(I32), listOf(10, null, 30)).use { valuesVec ->
+            Vector.fromList(allocator, I32, listOf(0, 0, 1)).use { groupMapping ->
+                val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
+                Count("values", "count", false).build(allocator, RelationReader.DUAL).use { countAgg ->
+                    RowCount("row-count", false).build(allocator, RelationReader.DUAL).use { rowCountAgg ->
+                        countAgg.aggregate(inRel, groupMapping, mask)
+                        rowCountAgg.aggregate(inRel, groupMapping, mask)
+
+                        countAgg.openFinishedVector().use { result ->
+                            assertEquals(listOf(1L, 0L), result.asList)
+                        }
+                        rowCountAgg.openFinishedVector().use { result ->
+                            assertEquals(listOf(2L, 0L), result.asList)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Sum of a selected F64 column accumulates across batches, a group the mask excludes reading NULL`() {
+        Vector.fromList(allocator, maybe(F64), listOf(1.0, 2.0, null, 4.0, 8.0)).use { valuesVec ->
+            Sum("values", "sum", maybe(F64), false).build(allocator, RelationReader.DUAL).use { sumAgg ->
+                Vector.fromList(allocator, I32, listOf(0, 1, 0)).use { groupMapping ->
+                    val inRel = RelationReader.from(mapOf("values" to valuesVec.select(intArrayOf(4, 2, 0))), 3)
+                    sumAgg.aggregate(inRel, groupMapping, Mask.all(3))
+                }
+
+                Vector.fromList(allocator, I32, listOf(1, 2, 0)).use { groupMapping ->
+                    val inRel = RelationReader.from(mapOf("values" to valuesVec.select(intArrayOf(3, 1, 1))), 3)
+                    sumAgg.aggregate(inRel, groupMapping, Mask.ofWords(longArrayOf(0b101L), 3))
+                }
+
+                sumAgg.openFinishedVector().use { result ->
+                    assertEquals(listOf(11.0, 4.0, null), result.asList)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `Count reads 0 for a group introduced by a batch without its column`() {
         Vector.fromList(allocator, I32, listOf(0)).use { firstMapping ->
             Vector.fromList(allocator, I32, listOf(10)).use { valuesVec ->

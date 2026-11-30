@@ -25,15 +25,14 @@ class Count(
             override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) {
                 val inCol = inRel.vectorForOrNull(fromColName) ?: return
 
-                repeat(inRel.rowCount) { idx ->
-                    val groupIdx = groupMapping.getInt(idx)
+                val rowCount = inRel.rowCount
+                val groupCount = groupCount(groupMapping, rowCount)
+                while (outVec.valueCount < groupCount) outVec.writeLong(0L)
 
-                    while (outVec.valueCount <= groupIdx)
-                        outVec.writeLong(0L)
-
+                for (idx in 0 until rowCount) {
                     if (mask.isSet(idx) && !inCol.isNull(idx)) {
-                        val currentCount = if (!outVec.isNull(groupIdx)) outVec.getLong(groupIdx) else 0L
-                        outVec.setLong(groupIdx, currentCount + 1)
+                        val groupIdx = groupMapping.getInt(idx)
+                        outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
                     }
                 }
             }

@@ -25,14 +25,13 @@ class Sum(
 
         override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) {
             val inVec = inRel.vectorForOrNull(fromName) ?: return
+            val rowCount = inRel.rowCount
+            val groupCount = groupCount(groupMapping, rowCount)
+            while (outVec.valueCount < groupCount) outVec.writeNull()
+
             val summer = inVec.sumInto(outVec)
-
-            repeat(inRel.rowCount) { idx ->
-                val groupIdx = groupMapping.getInt(idx)
-                // a group entirely excluded by the filter never reaches `summer.sumRow`
-                while (outVec.valueCount <= groupIdx) outVec.writeNull()
-
-                if (mask.isSet(idx)) summer.sumRow(idx, groupIdx)
+            for (idx in 0 until rowCount) {
+                if (mask.isSet(idx)) summer.sumRow(idx, groupMapping.getInt(idx))
             }
         }
 
