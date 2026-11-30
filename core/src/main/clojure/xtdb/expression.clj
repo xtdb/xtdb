@@ -2682,6 +2682,7 @@
             (project [_ in-rel]
               (let [{:keys [^VectorType return-type !projection-fn]} (emit-for-batch emit-cache emit-projection expr var-syms param-types in-rel)]
                 (util/with-close-on-catch [out-vec (Vector/open al return-type)]
+                  (.ensureCapacity out-vec (.getRowCount in-rel))
                   (rethrowing-anomalies
                     (@!projection-fn in-rel schema args out-vec))
 

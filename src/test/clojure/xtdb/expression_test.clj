@@ -170,6 +170,22 @@
           (t/is (= expected (.getAsList out-vec))
                 (pr-str batch)))))))
 
+(t/deftest a-fixed-width-projection-allocates-its-output-once-per-batch
+  (let [input-types {:var-types '{a #xt/type [:? :i64]}}]
+    (doseq [[form f] {'(+ a 1) inc
+                      '(> a 5000) #(> % 5000)}
+            [batch-name a] {"non-null" (range 10000)
+                            "nullable" (map #(when (odd? %) %) (range 10000))}
+            :let [expr (expr/form->expr form input-types)
+                  msg (str form " " batch-name)]]
+      (with-open [al (.newChildAllocator tu/*allocator* "projection" 0 Long/MAX_VALUE)
+                  projection (-> (expr/->expression-projection-spec expr input-types)
+                                 (.open al {} vw/empty-args))
+                  in-rel (tu/open-rel {:a a})
+                  out-vec (.project projection in-rel)]
+        (t/is (= (map #(some-> % f) a) (.getAsList out-vec)) msg)
+        (t/is (= (.getAllocatedMemory al) (.getPeakMemoryAllocation al)) msg)))))
+
 (t/deftest an-expression-spec-recompiles-only-when-a-column-it-reads-changes-type
   (let [expr (expr/form->expr '(+ a c) {:var-types '{a #xt/type :i64, c #xt/type :i64}})
         var-syms (#'expr/->var-syms expr)
