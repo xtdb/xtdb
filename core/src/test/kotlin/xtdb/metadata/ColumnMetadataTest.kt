@@ -2,15 +2,18 @@ package xtdb.metadata
 
 import io.kotest.matchers.shouldBe
 import org.apache.arrow.memory.BufferAllocator
+import org.apache.arrow.vector.types.pojo.Schema
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.arrow.Relation
+import xtdb.arrow.STRUCT_TYPE
 import xtdb.arrow.StructVector
 import xtdb.arrow.VectorReader
 import xtdb.bloom.bloomContains
 import xtdb.bloom.bloomHashes
 import xtdb.test.AllocatorResolver
 import xtdb.trie.MetadataFileWriter
+import xtdb.trie.Trie
 
 @ExtendWith(AllocatorResolver::class)
 class ColumnMetadataTest {
@@ -79,5 +82,58 @@ class ColumnMetadataTest {
 
             listOf(0, 1, 2).map { bloomContains(bloomVec, idx, bloomHashes(childVec, it)) }
         } shouldBe listOf(true, false, true)
+    }
+
+    private fun Any?.withBytesAsLists(): Any? = when (this) {
+        is ByteArray -> toList()
+        is Map<*, *> -> mapValues { it.value.withBytesAsLists() }
+        is List<*> -> map { it.withBytesAsLists() }
+        else -> this
+    }
+
+    private fun metadata(al: BufferAllocator, cols: Map<String, VectorReader>): List<Any?> =
+        Relation(al, MetadataFileWriter.metaRelSchema(recencyBranches = false)).use { metaRel ->
+            val colsVec = metaRel["nodes"]["leaf"]["columns"].listElements
+            val colMeta = ColumnMetadata(al, colsVec, calculateBlooms = true)
+            cols.forEach { (name, col) -> colMeta.writeMetadata(name, col) }
+            colsVec.asList.map { it.withBytesAsLists() }
+        }
+
+    /**
+     * A page of [events] - a document is a put, a leg name a row of that leg - as it reads loaded from a file,
+     * its buffers sized to its rows.
+     */
+    private fun loadedPage(al: BufferAllocator, events: List<Any>): Relation =
+        Relation(al, Schema(listOf(Trie.dataRelSchema(null).findField("op")))).use { rel ->
+            val opVec = rel["op"]
+            val putVec = opVec.vectorFor("put", STRUCT_TYPE, false)
+
+            for (event in events) {
+                if (event is Map<*, *>) putVec.writeObject(event) else opVec[event as String].writeNull()
+                rel.endRow()
+            }
+
+            Relation.openFromArrowStream(al, rel.asArrowStream)
+        }
+
+    @Test
+    fun `a union leg's columns write the metadata of the leg's own rows, whatever other legs' rows lie between them`(al: BufferAllocator) {
+        val docs = listOf(
+            mapOf("n" to 3L, "s" to "foo", "m" to mapOf("a" to 5L, "inner" to mapOf("b" to "x"))),
+            mapOf("n" to "four", "l" to listOf(1L, 2L)),
+            mapOf("m" to mapOf("a" to 7L), "l" to listOf(3L)),
+            mapOf("n" to 1L, "s" to "bar", "m" to mapOf("a" to 9L, "inner" to mapOf("b" to "y"))),
+        )
+
+        StructVector(al, false).use { puts ->
+            docs.forEach { puts.writeObject(it) }
+
+            loadedPage(al, listOf("delete") + docs.flatMap { listOf(it, "delete", "erase", "delete") }).use { page ->
+                val putLeg = page["op"]["put"]
+
+                metadata(al, putLeg.keyNames!!.associateWith { putLeg[it] }) shouldBe
+                        metadata(al, puts.keyNames.associateWith { puts[it] })
+            }
+        }
     }
 }

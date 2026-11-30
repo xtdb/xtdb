@@ -654,3 +654,22 @@
                                 new-tmp-dirs)]
           (t/is (empty? leftovers)
                 (str "compactor leaked merged-segments-* entries under " new-tmp-dirs ": " leftovers)))))))
+
+(t/deftest compacts-deletes-beside-a-nullable-struct
+  ;; eight deletes, so that the compacted page holds more events than the struct's validity buffer has bits,
+  ;; however many puts are left beside them
+  (xt/execute-tx tu/*node* [(into [:put-docs :docs]
+                                  (for [i (range 16)]
+                                    (cond-> {:xt/id i} (even? i) (assoc :m {:a i}))))])
+  (xt/execute-tx tu/*node* [(into [:delete-docs :docs] (range 8))])
+  (tu/flush-block! tu/*node*)
+  (c/compact-all! tu/*node* #xt/duration "PT1S")
+
+  (t/is (contains? (->> (cat/trie-state (.getTrieCatalog (db/primary-db tu/*node*)) #xt/table docs)
+                        (cat/current-tries)
+                        (into #{} (map :trie-key)))
+                   "l01-rc-b00"))
+
+  (t/is (= #{{:xt/id 8, :m {:a 8}} {:xt/id 9} {:xt/id 10, :m {:a 10}} {:xt/id 11}
+             {:xt/id 12, :m {:a 12}} {:xt/id 13} {:xt/id 14, :m {:a 14}} {:xt/id 15}}
+           (set (xt/q tu/*node* "SELECT _id, m FROM docs")))))
