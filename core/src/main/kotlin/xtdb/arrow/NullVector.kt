@@ -8,7 +8,8 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.*
-import xtdb.arrow.agg.VectorSummer
+import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
@@ -57,10 +58,8 @@ class NullVector(
 
     override fun hashCode0(idx: Int, hasher: Hasher) = error("hashCode0 called on NullVector")
 
-    override fun sumInto(outVec: Vector): VectorSummer {
+    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
         check(outVec is MonoVector)
-
-        return VectorSummer { _, _ -> }
     }
 
     override fun maybePromote(al: BufferAllocator, targetType: ArrowType, targetNullable: Boolean): Vector =

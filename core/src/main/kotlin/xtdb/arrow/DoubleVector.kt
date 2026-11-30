@@ -6,6 +6,7 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.F64
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
@@ -28,6 +29,13 @@ class DoubleVector private constructor(
 
     override fun getAsFloat(idx: Int) = getDouble(idx).toFloat()
     override fun getAsDouble(idx: Int) = getDouble(idx)
+
+    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
+        when (outVec) {
+            is DoubleVector -> sumDoubles(outVec, groupMapping, sel, mask) { getDouble(it) }
+            else -> super.sumInto(outVec, groupMapping, sel, mask)
+        }
+    }
 
     override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getDouble(it) }
 

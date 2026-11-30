@@ -5,7 +5,7 @@ import java.util.function.IntBinaryOperator
 import java.math.BigDecimal
 import com.carrotsearch.hppc.DoubleArrayList
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.agg.VectorSummer
+import xtdb.arrow.agg.GroupMapping
 import xtdb.hash.doubleHashes
 import xtdb.util.Hasher
 
@@ -26,20 +26,36 @@ sealed class NumericVector : FixedWidthVector() {
     final override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) =
         doubleHashes(this, out, sel, hasher) { doublesTo(it, sel) }
 
-    override fun sumInto(outVec: Vector): VectorSummer =
+    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
         when (outVec) {
-            is FloatVector -> VectorSummer { idx, groupIdx ->
-                if (!isNull(idx))
-                    outVec.increment(groupIdx, getAsFloat(idx))
-            }
-
-            is DoubleVector -> VectorSummer { idx, groupIdx ->
-                if (!isNull(idx))
-                    outVec.increment(groupIdx, getAsDouble(idx))
-            }
-
+            is FloatVector -> sumFloats(outVec, groupMapping, sel, mask) { getAsFloat(it) }
+            is DoubleVector -> sumDoubles(outVec, groupMapping, sel, mask) { getAsDouble(it) }
             else -> unsupported("sumInto ${outVec.arrowType}")
         }
+    }
+
+    // inline, so that each concrete vector's override runs its own copy of the loop over its own typed read
+    internal inline fun sumDoubles(
+        outVec: DoubleVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask,
+        get: (Int) -> Double
+    ) {
+        for (i in 0 until mask.rowCount) {
+            if (!mask.isSet(i)) continue
+            val idx = if (sel == null) i else sel[i]
+            if (!isNull(idx)) outVec.increment(groupMapping.getInt(i), get(idx))
+        }
+    }
+
+    internal inline fun sumFloats(
+        outVec: FloatVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask,
+        get: (Int) -> Float
+    ) {
+        for (i in 0 until mask.rowCount) {
+            if (!mask.isSet(i)) continue
+            val idx = if (sel == null) i else sel[i]
+            if (!isNull(idx)) outVec.increment(groupMapping.getInt(i), get(idx))
+        }
+    }
 
     internal open fun getAsBigDecimal(idx: Int): BigDecimal = BigDecimal.valueOf(getAsDouble(idx))
 

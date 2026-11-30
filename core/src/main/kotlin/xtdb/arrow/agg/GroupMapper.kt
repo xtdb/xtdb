@@ -12,6 +12,12 @@ import xtdb.operator.distinct.DistinctRelationMap.Companion.insertedIdx
 
 typealias GroupMapping = VectorReader
 
+internal fun groupCount(groupMapping: GroupMapping, rowCount: Int): Int {
+    var max = -1
+    for (idx in 0 until rowCount) max = maxOf(max, groupMapping.getInt(idx))
+    return max + 1
+}
+
 interface GroupMapper : AutoCloseable {
     fun groupMapping(inRelation: RelationReader): GroupMapping
     fun finish(): RelationReader

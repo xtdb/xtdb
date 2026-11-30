@@ -6,7 +6,8 @@ import org.apache.arrow.vector.types.TimeUnit
 import org.apache.arrow.vector.types.TimeUnit.*
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
-import xtdb.arrow.agg.VectorSummer
+import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.hash.doubleHashes
@@ -73,7 +74,7 @@ class DurationVector private constructor(
         return outVec
     }
 
-    override fun sumInto(outVec: Vector): VectorSummer {
+    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
         check(outVec is DurationVector) { "Cannot sum DurationVector into ${outVec.arrowType}" }
         check(outVec.unit >= unit) {
             "Cannot sum DurationVector with unit $unit into DurationVector with unit ${outVec.unit}"
@@ -81,7 +82,11 @@ class DurationVector private constructor(
 
         val multiplier = outVec.unit.hz / unit.hz
 
-        return VectorSummer { idx, groupIdx -> outVec.increment(groupIdx, getLong(idx) * multiplier) }
+        for (i in 0 until mask.rowCount) {
+            if (!mask.isSet(i)) continue
+            val idx = if (sel == null) i else sel[i]
+            outVec.increment(groupMapping.getInt(i), getLong(idx) * multiplier)
+        }
     }
 
     override fun getMetaDouble(idx: Int) =
