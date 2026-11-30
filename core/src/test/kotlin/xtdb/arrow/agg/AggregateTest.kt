@@ -292,6 +292,61 @@ class AggregateTest {
         }
     }
 
+    private val countRows = intArrayOf(4, 1, 0, 3, 2, 0)
+    private val countGroups = listOf(0, 0, 1, 1, 0, 1)
+    private val allButLastRow = Mask.ofWords(longArrayOf(0b011111L), countRows.size)
+
+    private fun countSelected(valuesVec: VectorReader, count: AggregateSpec) =
+        Vector.fromList(allocator, I32, countGroups).use { groupMapping ->
+            count.aggregate(RelationReader.from(mapOf("values" to valuesVec.select(countRows)), countRows.size), groupMapping, allButLastRow)
+        }
+
+    @Test
+    fun `Count of a selected nullable fixed-width column skips its nulls, across selection and mask indirections`() {
+        Vector.fromList(allocator, maybe(I32), listOf(null, 20, 30, null, 50)).use { valuesVec ->
+            Count("values", "count", false).build(allocator, RelationReader.DUAL).use { countAgg ->
+                countSelected(valuesVec, countAgg)
+
+                Vector.fromList(allocator, I32, listOf(1, 0, 1)).use { groupMapping ->
+                    val inRel = RelationReader.from(mapOf("values" to valuesVec.select(Mask.ofWords(longArrayOf(0b11001L), 5))), 3)
+                    countAgg.aggregate(inRel, groupMapping, Mask.all(3))
+                }
+
+                countAgg.openFinishedVector().use { result ->
+                    assertEquals(listOf(3L, 1L), result.asList)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Count of a selected non-nullable fixed-width column counts every row the mask sets`() {
+        Vector.fromList(allocator, I32, listOf(10, 20, 30, 40, 50)).use { valuesVec ->
+            Count("values", "count", false).build(allocator, RelationReader.DUAL).use { countAgg ->
+                countSelected(valuesVec, countAgg)
+
+                countAgg.openFinishedVector().use { result ->
+                    assertEquals(listOf(3L, 2L), result.asList)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Count of a selected union column skips its nulls`() {
+        DenseUnionVector(allocator).use { valuesVec ->
+            listOf(null, 10L, "a", null, 2.5).forEach { valuesVec.writeObject(it) }
+
+            Count("values", "count", false).build(allocator, RelationReader.DUAL).use { countAgg ->
+                countSelected(valuesVec, countAgg)
+
+                countAgg.openFinishedVector().use { result ->
+                    assertEquals(listOf(3L, 0L), result.asList)
+                }
+            }
+        }
+    }
+
     @Test
     fun `Count reads 0 for a group introduced by a batch without its column`() {
         Vector.fromList(allocator, I32, listOf(0)).use { firstMapping ->

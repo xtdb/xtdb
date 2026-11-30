@@ -29,10 +29,7 @@ class Sum(
             val groupCount = groupCount(groupMapping, rowCount)
             while (outVec.valueCount < groupCount) outVec.writeNull()
 
-            val summer = inVec.sumInto(outVec)
-            for (idx in 0 until rowCount) {
-                if (mask.isSet(idx)) summer.sumRow(idx, groupMapping.getInt(idx))
-            }
+            inVec.sumInto(outVec, groupMapping, null, mask)
         }
 
         override fun openFinishedVector(): Vector {

@@ -29,12 +29,7 @@ class Count(
                 val groupCount = groupCount(groupMapping, rowCount)
                 while (outVec.valueCount < groupCount) outVec.writeLong(0L)
 
-                for (idx in 0 until rowCount) {
-                    if (mask.isSet(idx) && !inCol.isNull(idx)) {
-                        val groupIdx = groupMapping.getInt(idx)
-                        outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
-                    }
-                }
+                inCol.countInto(outVec, groupMapping, null, mask)
             }
 
             override fun openFinishedVector(): Vector {

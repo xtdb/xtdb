@@ -7,7 +7,7 @@ import org.apache.arrow.vector.types.pojo.ArrowType.Decimal
 import xtdb.api.query.IKeyFn
 import xtdb.api.query.IKeyFn.KeyFn.KEBAB_CASE_KEYWORD
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.agg.VectorSummer
+import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.api.error.Unsupported
 import xtdb.hash.addDoubles
@@ -79,11 +79,13 @@ class DecimalVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeObject(v.readObject())
 
-    override fun sumInto(outVec: Vector): VectorSummer {
-        if (outVec !is DecimalVector) return super.sumInto(outVec)
+    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
+        if (outVec !is DecimalVector) return super.sumInto(outVec, groupMapping, sel, mask)
 
-        return VectorSummer { idx, groupIdx ->
-            outVec.increment(groupIdx, if (isNull(idx)) BigDecimal.ZERO else getDecimal(idx))
+        for (i in 0 until mask.rowCount) {
+            if (!mask.isSet(i)) continue
+            val idx = if (sel == null) i else sel[i]
+            outVec.increment(groupMapping.getInt(i), if (isNull(idx)) BigDecimal.ZERO else getDecimal(idx))
         }
     }
 
