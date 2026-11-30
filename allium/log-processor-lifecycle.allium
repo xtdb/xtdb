@@ -169,7 +169,8 @@ contract Election {
     @invariant OneReplicaReaderPerDatabase
         -- One read of the replica log serves whichever role is live; the leader additionally consumes the source log.
         --   So a role change continues from the position that read has reached, and no replica record is skipped across one.
-        --   It outlives every term it drives, a promotion that failed to start one included, so reading ends only with the database's membership.
+        --   It outlives every term it drives, a promotion that failed to start one included, so reading ends only with the database's membership or with the failure of its ingestion.
+        --   Once ingestion has failed, the next record the read reports to the watermarks throws, and the read ends there.
 
     @invariant RoleIsAlwaysBackedByALiveTerm
         -- No record is ever applied through a term that has ended.

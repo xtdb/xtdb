@@ -47,13 +47,8 @@ class Watchers(
 
     private val activeState: Flow<Active> get() = state.map { it.activeOrThrow() }
 
-    private inline fun MutableStateFlow<State>.updateIfActive(block: (Active) -> State) {
-        update {
-            when (it) {
-                is Active -> block(it)
-                is Failed -> it
-            }
-        }
+    private inline fun MutableStateFlow<State>.updateActiveOrThrow(block: (Active) -> State) {
+        update { block(it.activeOrThrow()) }
     }
 
     val latestSourceMsgId: MessageId get() = state.value.latestSourceMsgId
@@ -79,7 +74,7 @@ class Watchers(
     ) {
         val txId = txResult?.txKey?.txId
 
-        state.updateIfActive {
+        state.updateActiveOrThrow {
             if (txId != null) check(txId > it.latestTxId) { "txId $txId <= latestTxId ${it.latestTxId}" }
             // >= not >: the BlockUploaded closing a block can carry the same source msgId as the
             // preceding ResolvedTx, when the block was cut by the row gauge with no FlushBlock in between
@@ -97,14 +92,20 @@ class Watchers(
     }
 
     fun notifyError(exception: Throwable) {
-        state.updateIfActive {
-            LOG.error(exception) { "ingestion stopping" }
-            Failed(
-                latestSourceMsgId = it.latestSourceMsgId,
-                latestTxId = it.latestTxId,
-                externalSourceToken = it.externalSourceToken,
-                exception = exception as? IngestionStoppedException ?: IngestionStoppedException(null, exception),
-            )
+        state.update {
+            when (it) {
+                is Active -> {
+                    LOG.error(exception) { "ingestion stopping" }
+                    Failed(
+                        latestSourceMsgId = it.latestSourceMsgId,
+                        latestTxId = it.latestTxId,
+                        externalSourceToken = it.externalSourceToken,
+                        exception = exception as? IngestionStoppedException ?: IngestionStoppedException(null, exception),
+                    )
+                }
+
+                is Failed -> it
+            }
         }
     }
 
