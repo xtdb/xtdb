@@ -306,6 +306,20 @@ $$
   Re-attaching the same name before cleanup completes returns a transient `xtdb/db-being-detached` conflict — clients should retry.
 - **Read-only mode (v2.2+)**: specify `mode: 'read-only'` in the configuration to attach a database read-only.
   A read-only cluster still indexes transactions locally so it can serve queries, but it won't write blocks to the object store or compact — it pauses at block boundaries and picks up blocks written by another (read-write) cluster on the same database instead.
+- **Critical databases (v2.2+)**: specify `critical: true` in the configuration to have the secondary's health count towards the node's [health checks](/ops/config/monitoring#health-routes).
+  The primary database is always critical; secondaries default to `critical: false`.
+
+  ```sql
+  ATTACH DATABASE my_secondary WITH $$
+    log: !Kafka
+      cluster: 'my-kafka'
+      topic: 'xtdb.my-secondary'
+    storage: !S3
+      bucket: 'my-bucket'
+      path: 'my-secondary'
+    critical: true
+  $$
+  ```
 
 ## Querying multiple databases
 
