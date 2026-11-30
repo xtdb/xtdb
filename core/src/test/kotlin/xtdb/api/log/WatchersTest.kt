@@ -106,4 +106,30 @@ class WatchersTest {
                 .also { assertEquals(ex, it.cause) }
         }
     }
+
+    @Test
+    fun `applying a record after ingestion stopped throws and leaves the watermarks`() {
+        val watchers = Watchers(latestTxId = 3, latestSourceMsgId = 3)
+
+        val ex = Exception("test")
+        watchers.notifyError(ex)
+
+        val res4 = TransactionResult.Committed(TransactionKey(4, Instant.parse("2021-01-01T00:00:00Z")))
+        assertThrows<IngestionStoppedException> { watchers.notifyApplied(4, res4) }
+            .also { assertEquals(ex, it.cause) }
+
+        assertEquals(3, watchers.latestSourceMsgId)
+        assertEquals(3, watchers.latestTxId)
+    }
+
+    @Test
+    fun `a later error keeps the first`() {
+        val watchers = Watchers(latestTxId = 3, latestSourceMsgId = 3)
+
+        val first = Exception("first")
+        watchers.notifyError(first)
+        watchers.notifyError(Exception("second"))
+
+        assertEquals(first, watchers.exception?.cause)
+    }
 }

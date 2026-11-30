@@ -237,6 +237,8 @@ entity Watchers {
     -- A block's covered source position is reported on the ADOPT, by whichever role adopts the block: a node that has not recorded the block claims none of the position it covers, so a caller that flushes a block and then awaits this watermark is told of it once the flush is done.
     --
     -- An ingestion fault puts them into a failed state, and every subsequent await throws (see ProcessingErrorHaltsNode).
+    -- So does every subsequent apply notification, and the watermarks stay where the fault left them.
+    -- A further fault leaves the failed state as it is: the first fault stays the one reported.
     latest_tx_id: MessageId
     latest_source_msg_id: MessageId
     latest_tx_result: TransactionResult?
