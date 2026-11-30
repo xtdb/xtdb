@@ -150,8 +150,9 @@ class BlockGarbageCollector(
             coroutineScope {
                 paths.filter { blockIndexOf(it)?.isGarbage() ?: false }.forEach { path ->
                     deletePermits.acquire()
-                    launch(deleteDispatcher) {
+                    launch(deleteDispatcher, start = CoroutineStart.ATOMIC) {
                         try {
+                            ensureActive()
                             val timer = meterRegistry?.let { Timer.start(it) }
                             bufferPool.deleteIfExists(path)
                             gcTimer?.let { timer?.stop(it) }
@@ -163,8 +164,20 @@ class BlockGarbageCollector(
             }
         }
 
-        supervisorScope {
+        // A supervisorScope child's failure would reach the Database scope's handler and stop ingestion (#6540).
+        fun CoroutineScope.launchSweep(what: String, sweep: suspend () -> Unit) =
             launch(tableDispatcher) {
+                try {
+                    sweep()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LOGGER.warn(e, "Block GC failed for $what")
+                }
+            }
+
+        supervisorScope {
+            launchSweep("blocks") {
                 deleteGarbage(
                     bufferPool.allBlockFiles.asSequence().map { it.key },
                     { it.parseBlockIndex() }, blockDeleteTimer,
@@ -174,7 +187,7 @@ class BlockGarbageCollector(
 
         supervisorScope {
             for (entry in tableCatalog.snap().entries) {
-                launch(tableDispatcher) {
+                launchSweep("blocks of table ${entry.slug}") {
                     deleteGarbage(
                         bufferPool.tableBlocks(entry.slug).asSequence().map { it.key },
                         { it.parseBlockIndex() }, tableBlockDeleteTimer,
@@ -186,7 +199,7 @@ class BlockGarbageCollector(
         // Needs no replica-log companion, for the same reason the block files above don't: a payload
         // outlives every record that can still reach a reader replaying from a block this GC has kept.
         supervisorScope {
-            launch(tableDispatcher) {
+            launchSweep("offloaded payloads") {
                 deleteGarbage(
                     bufferPool.listAllObjects(OversizedMessage.oversizedDir).asSequence().map { it.key },
                     OversizedMessage::blockIndexOf, offloadedPayloadDeleteTimer,

@@ -203,6 +203,8 @@ rule GarbageCollectBlocks {
     -- top-level — a behaviour `BlockGarbageCollectorTest` exercises — and
     -- THEN the check fires before doing the per-table sweep, surfacing the
     -- misconfig.
+    --
+    -- A sweep that fails, listing or deleting, is logged at WARN and left for the next signal; the cycle's awaiters complete as after any other.
     when: GarbageCollectBlocks()
 
     -- If the leader has never produced a block, there's nothing to GC.
