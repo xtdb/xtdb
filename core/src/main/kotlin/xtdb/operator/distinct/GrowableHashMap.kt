@@ -4,7 +4,6 @@ import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.error.Unsupported
 import xtdb.arrow.IntVector
 import xtdb.util.closeOnCatch
-import java.util.function.IntUnaryOperator
 
 private const val INITIAL_CAPACITY = 16
 private const val LOAD_FACTOR = 0.6
@@ -17,7 +16,7 @@ internal class GrowableHashMap(
     private val maxCapacity: Int = MAX_CAPACITY,
 ) : AutoCloseable {
 
-    private class Slots private constructor(private val rowIdxs: IntVector, private val hashes: IntVector) : AutoCloseable {
+    internal class Slots private constructor(private val rowIdxs: IntVector, private val hashes: IntVector) : AutoCloseable {
         val capacity = rowIdxs.valueCount
         private val mask = capacity - 1
 
@@ -52,23 +51,29 @@ internal class GrowableHashMap(
         }
     }
 
-    private var slots = Slots.open(al, INITIAL_CAPACITY)
+    internal var slots = Slots.open(al, INITIAL_CAPACITY)
+        private set
+
     private var rowCount = 0
 
-    fun findOrInsert(hash: Int, newRowIdx: Int, cmp: IntUnaryOperator, insert: Runnable): Int {
+    inline fun findOrInsert(hash: Int, newRowIdx: Int, cmp: (rowIdx: Int) -> Int, insert: () -> Unit): Int {
         var slot = slots.homeSlot(hash)
 
         while (true) {
             val rowIdx = slots.rowIdx(slot)
             if (rowIdx < 0) break
-            if (slots.hash(slot) == hash && cmp.applyAsInt(rowIdx) == 1) return rowIdx
+            if (slots.hash(slot) == hash && cmp(rowIdx) == 1) return rowIdx
             slot = slots.nextSlot(slot)
         }
 
-        insert.run()
-        slots.set(slot, hash, newRowIdx)
-        if (++rowCount > slots.capacity * LOAD_FACTOR) grow()
+        insert()
+        insertAt(slot, hash, newRowIdx)
         return newRowIdx
+    }
+
+    internal fun insertAt(slot: Int, hash: Int, rowIdx: Int) {
+        slots.set(slot, hash, rowIdx)
+        if (++rowCount > slots.capacity * LOAD_FACTOR) grow()
     }
 
     private fun grow() {
