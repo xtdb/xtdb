@@ -14,10 +14,11 @@
             [xtdb.types :as types]
             [xtdb.util :as util]
             [xtdb.vector.writer :as vw])
-  (:import java.time.InstantSource
+  (:import (java.time Duration InstantSource)
            java.util.Arrays
            java.util.Date
            java.util.SortedSet
+           java.util.UUID
            xtdb.arrow.RelationReader
            (xtdb.compactor RecencyPartition)))
 
@@ -111,6 +112,87 @@
     (t/is (= (into #{} (map #(hash-map :xt/id %)) (range 20))
              (set (tu/query-ra '[:scan {:db-name "xtdb", :table #xt/table xt_docs, :columns [_id]}]
                                {:node node}))))))
+
+(defn- reversed-uuid [n] (UUID. (Long/reverse n) 0))
+
+(defn- batches-holding [node ids]
+  (->> (tu/query-ra '[:scan {:db-name "xtdb", :table #xt/table docs, :columns [_id]}]
+                    {:node node, :preserve-pages? true})
+       (map #(into #{} (comp (map :xt/id) (filter ids)) %))
+       (remove empty?)))
+
+(t/deftest a-page-spanning-several-merge-tasks-arrives-in-one-batch
+  (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:page-limit 16}, :compactor {:threads 0}}))]
+    (let [shallow-ids (set (map reversed-uuid [1 2 3]))]
+      (xt/execute-tx node (for [id shallow-ids] [:put-docs :docs {:xt/id id}]))
+      (tu/flush-block! node)
+
+      (xt/execute-tx node (for [n (range 4 44)] [:put-docs :docs {:xt/id (reversed-uuid n)}]))
+      (tu/flush-block! node)
+
+      (t/is (= [shallow-ids] (batches-holding node shallow-ids))
+            "the shallow file's one page sits under every task path the deeper file splits into"))))
+
+(t/deftest a-live-page-spanning-several-merge-tasks-arrives-in-one-batch
+  (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:page-limit 16}, :compactor {:threads 0}}))]
+    (let [live-ids (set (map reversed-uuid [1 2 3]))]
+      (xt/execute-tx node (for [n (range 4 44)] [:put-docs :docs {:xt/id (reversed-uuid n)}]))
+      (tu/flush-block! node)
+
+      (xt/execute-tx node (for [id live-ids] [:put-docs :docs {:xt/id id}]))
+
+      (t/is (= [live-ids] (batches-holding node live-ids))
+            "the live index's one page sits under every task path the flushed file splits into"))))
+
+;; n mod 4 picks the root branch of reversed-uuid's iid, so under a page limit of 16 each set is one page, in ascending path order
+(def ^:private shrinking-page-ids
+  (for [n-range [(range 0 48 4) (range 1 17 4) (range 3 11 4)]]
+    (set (map reversed-uuid n-range))))
+
+(t/deftest later-pages-accepting-fewer-rows-arrive-without-earlier-pages-rows
+  (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:page-limit 16}, :compactor {:threads 0}}))]
+    (let [all-ids (reduce into #{} shrinking-page-ids)]
+      (xt/execute-tx node (for [id all-ids] [:put-docs :docs {:xt/id id}]))
+      (tu/flush-block! node)
+
+      (t/is (= shrinking-page-ids (batches-holding node all-ids))))))
+
+(defn- predicate-filtered-pages [flush?]
+  ;; the live index splits a leaf only as it compacts the leaf's log, so these 20 rows reach the page split a flushed file has
+  (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:page-limit 16, :log-limit 4}, :compactor {:threads 0}}))]
+    (let [page-ns [(range 0 48 4) (range 1 17 4) (range 3 19 4)]
+          kept? (fn [n] (case (mod n 4) 0 (< n 24), 1 true, 3 false))
+          valid-time (fn [n] (.plus (time/->instant #inst "2020") (Duration/ofDays n)))
+          put (fn [n]
+                [:put-docs {:into :docs, :valid-from (valid-time n), :valid-to (valid-time (+ n 100))}
+                 {:xt/id (reversed-uuid n), :n n, :k (if (kept? n) "keep" "drop")}])
+          system-froms (into {}
+                             (for [tx-ns ((juxt filter remove) #(even? (quot % 4)) (apply concat page-ns))
+                                   :let [system-time (.getSystemTime (xt/execute-tx node (map put tx-ns)))]
+                                   n tx-ns]
+                               [n system-time]))]
+      (when flush? (tu/flush-block! node))
+
+      {:expected (vec (for [ns page-ns
+                            :let [rows (set (for [n ns :when (kept? n)]
+                                              {:n n, :k "keep"
+                                               :xt/valid-from (time/->zdt (valid-time n))
+                                               :xt/valid-to (time/->zdt (valid-time (+ n 100)))
+                                               :xt/system-from (time/->zdt (system-froms n))}))]
+                            :when (seq rows)]
+                        rows))
+       :actual (->> (tu/query-ra '[:scan {:db-name "xtdb", :table #xt/table docs
+                                          :for-valid-time :all-time, :for-system-time :all-time
+                                          :columns [n {k (== k "keep")} _valid_from _valid_to _system_from _system_to]}]
+                                 {:node node, :preserve-pages? true})
+                    (mapv set))})))
+
+(t/deftest predicate-filtered-pages-keep-their-matching-rows-with-their-temporal-coordinates
+  (let [{:keys [expected actual]} (predicate-filtered-pages true)]
+    (t/is (= expected actual) "flushed: one page partly matching, one wholly, one not at all"))
+
+  (let [{:keys [expected actual]} (predicate-filtered-pages false)]
+    (t/is (= expected actual) "live: one page partly matching, one wholly, one not at all")))
 
 (t/deftest test-metadata
   (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:rows-per-block 20}}))]

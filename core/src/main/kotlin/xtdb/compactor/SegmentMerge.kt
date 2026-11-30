@@ -291,7 +291,7 @@ private class LocalSegment(
         // so can be excused for the dataLoader being used 'outside its lifetime'
         override fun page(leaf: ArrowHashTrie.Leaf) =
             pageMeta(
-                Segment.Page.page(sameSystemTimeResolved) { al -> dataLoader.loadPage(leaf.dataPageIndex, al) },
+                Segment.Page.page(leaf.path, sameSystemTimeResolved) { al -> dataLoader.loadPage(leaf.dataPageIndex, al) },
                 this, leaf, UNBOUND_TEMPORAL_METADATA, recency
             )
 

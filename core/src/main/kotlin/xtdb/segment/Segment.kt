@@ -31,6 +31,11 @@ interface Segment<L> : AutoCloseable {
     }
 
     interface Page<L> : AutoCloseable {
+        /**
+         * The IID path of the trie leaf this page holds - every row's IID starts with it.
+         */
+        val path: ByteArray
+
         val sameSystemTimeResolved: Boolean
 
         /**
@@ -49,8 +54,9 @@ interface Segment<L> : AutoCloseable {
             /**
              * A page that doesn't own what it loads, so [close] does nothing.
              */
-            fun <L> page(sameSystemTimeResolved: Boolean, load: suspend (BufferAllocator) -> RelationReader) =
+            fun <L> page(path: ByteArray, sameSystemTimeResolved: Boolean, load: suspend (BufferAllocator) -> RelationReader) =
                 object : Page<L> {
+                    override val path = path
                     override val sameSystemTimeResolved = sameSystemTimeResolved
                     override suspend fun loadDataPage(al: BufferAllocator) = load(al)
                     override fun close() = Unit

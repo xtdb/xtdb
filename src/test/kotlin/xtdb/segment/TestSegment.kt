@@ -10,6 +10,7 @@ class TestSegment(val name: String, val trie: TestTrie, private val closeLog: Mu
     override val schema: Schema get() = error("schema")
 
     inner class Page(val name: String, val pageIdx: Int) : Segment.Page<TestTrie.Leaf>, Segment.PageMeta<TestTrie.Leaf> {
+        override val path get() = error("path")
         override val sameSystemTimeResolved = true
         override suspend fun loadDataPage(al: BufferAllocator) = error("loadDataPage")
         override fun close() { closeLog?.add(this) }

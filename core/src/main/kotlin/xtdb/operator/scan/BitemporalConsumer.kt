@@ -4,35 +4,30 @@ import com.carrotsearch.hppc.IntArrayList
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.arrow.*
 import xtdb.arrow.Vector.Companion.openVector
+import xtdb.arrow.VectorIndirection.Mask
+import xtdb.operator.SelectionSpec
 import xtdb.time.TEMPORAL_COL_NAMES
 import xtdb.trie.ColumnName
 import xtdb.arrow.VectorType
 import xtdb.arrow.VectorType.Companion.maybe
 import xtdb.arrow.VectorType.Companion.ofType
-import xtdb.util.closeAll
 import xtdb.util.closeAllOnCatch
-import xtdb.util.safeMap
 import kotlin.Long.Companion.MAX_VALUE as MAX_LONG
 
-class BitemporalConsumer private constructor(
-    private val rels: List<RelBuilder>, private val colNames: List<ColumnName>
-) : AutoCloseable {
+class BitemporalConsumer(private val rels: List<RelBuilder>) {
 
     class RelBuilder private constructor(
         private val rel: RelationReader, private val contentColNames: List<ColumnName>,
+        private val contentSel: IntArrayList,
         private val validFromVec: VectorWriter?, private val validToVec: VectorWriter?,
         private val systemFromVec: VectorWriter?, private val systemToVec: VectorWriter?
     ) : AutoCloseable {
-        private val contentSel = IntArrayList()
-
         companion object {
             private inline fun <R> unlessNot(condition: Boolean, block: () -> R): R? =
                 if (condition) block() else null
 
             fun open(
-                al: BufferAllocator, rel: RelationReader, contentColNames: List<ColumnName>,
-                hasValidFrom: Boolean, hasValidTo: Boolean,
-                hasSystemFrom: Boolean, hasSystemTo: Boolean,
+                al: BufferAllocator, rel: RelationReader, colNames: List<ColumnName>, contentSel: IntArrayList
             ): RelBuilder =
                 mutableListOf<VectorWriter>().closeAllOnCatch { temporalVecs ->
                     fun openTemporalVec(name: String, nullable: Boolean): VectorWriter {
@@ -42,11 +37,11 @@ class BitemporalConsumer private constructor(
                     }
 
                     RelBuilder(
-                        rel, contentColNames,
-                        validFromVec = unlessNot(hasValidFrom) { openTemporalVec("_valid_from", false) },
-                        validToVec = unlessNot(hasValidTo) { openTemporalVec("_valid_to", true) },
-                        systemFromVec = unlessNot(hasSystemFrom) { openTemporalVec("_system_from", false) },
-                        systemToVec = unlessNot(hasSystemTo) { openTemporalVec("_system_to", true) }
+                        rel, colNames.filterNot { it in TEMPORAL_COL_NAMES }, contentSel,
+                        validFromVec = unlessNot("_valid_from" in colNames) { openTemporalVec("_valid_from", false) },
+                        validToVec = unlessNot("_valid_to" in colNames) { openTemporalVec("_valid_to", true) },
+                        systemFromVec = unlessNot("_system_from" in colNames) { openTemporalVec("_system_from", false) },
+                        systemToVec = unlessNot("_system_to" in colNames) { openTemporalVec("_system_to", true) }
                     )
                 }
         }
@@ -64,9 +59,21 @@ class BitemporalConsumer private constructor(
             systemToVec?.let { if (systemTo == MAX_LONG) it.writeNull() else it.writeLong(systemTo) }
         }
 
-        fun build(): RelationReader {
-            val selArray = contentSel.toArray()
+        fun build(colPreds: List<SelectionSpec>): RelationReader {
+            val accepted = contentSel.toArray()
+            val all = build(accepted) { it }
 
+            val matching = colPreds.fold(Mask.all(all.rowCount)) { acc, colPred ->
+                if (acc.cardinality == 0) acc else colPred.select(all, acc)
+            }
+
+            if (matching.cardinality == all.rowCount) return all
+
+            val kept = matching.idxs
+            return build(IntArray(kept.size) { accepted[kept[it]] }) { it.select(matching) }
+        }
+
+        private inline fun build(selArray: IntArray, temporal: (VectorReader) -> VectorReader): RelationReader {
             val putReader =
                 // an erase-only leaf writes `put` as an empty struct (see #4577) — treat that as
                 // "no puts here" rather than merging its absent columns in. Checked via the struct's
@@ -83,10 +90,10 @@ class BitemporalConsumer private constructor(
                     if (colName == "_iid") rel["_iid"].select(selArray)
                     else putReader?.vectorForOrNull(colName) ?: NullVector(true, selArray.size)
 
-            validFromVec?.let { cols["_valid_from"] = it }
-            validToVec?.let { cols["_valid_to"] = it }
-            systemFromVec?.let { cols["_system_from"] = it }
-            systemToVec?.let { cols["_system_to"] = it }
+            validFromVec?.let { cols["_valid_from"] = temporal(it) }
+            validToVec?.let { cols["_valid_to"] = temporal(it) }
+            systemFromVec?.let { cols["_system_from"] = temporal(it) }
+            systemToVec?.let { cols["_system_to"] = temporal(it) }
 
             return RelationReader.from(cols, selArray.size)
         }
@@ -99,40 +106,11 @@ class BitemporalConsumer private constructor(
         }
     }
 
-    companion object {
-        fun open(al: BufferAllocator, rels: List<RelationReader>, colNames: List<ColumnName>): BitemporalConsumer {
-            val hasValidFrom = "_valid_from" in colNames
-            val hasValidTo = "_valid_to" in colNames
-            val hasSystemFrom = "_system_from" in colNames
-            val hasSystemTo = "_system_to" in colNames
-
-            val contentColNames = colNames.filterNot { it in TEMPORAL_COL_NAMES }
-
-            return rels.safeMap { rel ->
-                RelBuilder.open(
-                    al, rel, contentColNames,
-                    hasValidFrom, hasValidTo,
-                    hasSystemFrom, hasSystemTo
-                )
-            }.closeAllOnCatch {
-                BitemporalConsumer(it, colNames)
-            }
-        }
-    }
-
-    private var rowCount = 0
-
     fun accept(
         relIdx: Int, rowIdx: Int,
         validFrom: Long, validTo: Long,
         systemFrom: Long, systemTo: Long
     ) {
         rels[relIdx].accept(rowIdx, validFrom, validTo, systemFrom, systemTo)
-        rowCount++
     }
-
-    fun build() = rels.map { it.build() }
-
-    override fun close() = rels.closeAll()
-
 }
