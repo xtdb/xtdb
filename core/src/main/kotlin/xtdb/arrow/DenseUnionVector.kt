@@ -155,7 +155,32 @@ class DenseUnionVector private constructor(
             LegReader(valueCount, typeSlice, offsetSlice, true, typeId, innerSlice, nested)
         }
 
-        override val metadataFlavours get() = inner.metadataFlavours
+        /**
+         * The leg's flavours read the leg's rows, while this reader's rows are the union's,
+         * so a mask or selection over the union's rows reaches them as the leg rows it selects.
+         */
+        override val metadataFlavours: Collection<MetadataFlavour>
+            get() = inner.metadataFlavours.map { it.translatingRows(::legMask, ::legSel) }
+
+        private fun legSel(sel: IntArray): IntArray {
+            val legRows = IntArray(sel.size)
+            var n = 0
+            for (idx in sel) if (unionTypeId(idx) == typeId) legRows[n++] = getOffset(idx)
+            return legRows.copyOf(n)
+        }
+
+        private fun legMask(mask: Mask): Mask {
+            val legRowCount = inner.valueCount
+            if (mask.cardinality == mask.rowCount) return Mask.all(legRowCount)
+
+            val legRows = BitSet()
+            repeat(mask.rowCount) { idx ->
+                if (mask.isSet(idx) && unionTypeId(idx) == typeId) legRows.set(getOffset(idx))
+            }
+
+            // `toLongArray` drops trailing zero words, so pad back out to the one word per 64 leg rows that `ofWords` requires
+            return Mask.ofWords(legRows.toLongArray().copyOf((legRowCount + 63) ushr 6), legRowCount)
+        }
 
         override fun close() {
             if (closeBuffers) {
@@ -366,28 +391,8 @@ class DenseUnionVector private constructor(
 
     override val metadataFlavours: Collection<MetadataFlavour>
         get() = legVectors.flatMapIndexed { typeId, leg ->
-            leg.metadataFlavours.map { it.translatingRows({ mask -> legMask(typeId, mask) }, { sel -> legSel(typeId, sel) }) }
+            LegVector(typeId.toByte(), leg).metadataFlavours
         }
-
-    private fun legSel(typeId: Int, sel: IntArray): IntArray {
-        val legRows = IntArray(sel.size)
-        var n = 0
-        for (idx in sel) if (getTypeId(idx).toInt() == typeId) legRows[n++] = getOffset(idx)
-        return legRows.copyOf(n)
-    }
-
-    private fun legMask(typeId: Int, mask: Mask): Mask {
-        val legRowCount = legVectors[typeId].valueCount
-        if (mask.cardinality == mask.rowCount) return Mask.all(legRowCount)
-
-        val legRows = BitSet()
-        repeat(valueCount) { idx ->
-            if (mask.isSet(idx) && getTypeId(idx).toInt() == typeId) legRows.set(getOffset(idx))
-        }
-
-        // `toLongArray` drops trailing zero words, so pad back out to the one word per 64 leg rows that `ofWords` requires
-        return Mask.ofWords(legRows.toLongArray().copyOf((legRowCount + 63) ushr 6), legRowCount)
-    }
 
     override fun hashCode(idx: Int, hasher: Hasher) = leg(idx)!!.hashCode(getOffset(idx), hasher)
 
