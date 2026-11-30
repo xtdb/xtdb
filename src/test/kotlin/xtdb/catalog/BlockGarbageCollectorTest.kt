@@ -1,12 +1,26 @@
 package xtdb.catalog
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.apache.arrow.memory.BufferAllocator
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import xtdb.api.log.Watchers
 import xtdb.api.log.ReplicaMessage.OversizedMessage
 import xtdb.api.storage.Storage
 import xtdb.block.proto.Block
@@ -23,9 +37,12 @@ import xtdb.table.TableSlug
 import xtdb.util.StringUtil.asLexHex
 import kotlinx.coroutines.flow.MutableStateFlow
 import xtdb.util.asPath
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Path
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -210,6 +227,150 @@ class BlockGarbageCollectorTest {
                 assertBlockCount(bufferPool, blocksPath, 3)
                 assertBlockCount(bufferPool, tableBlockPath, 3)
                 assertTrue(peak.get() <= 4, "expected at most 4 DELETEs in flight, saw ${peak.get()}")
+            }
+        }
+    }
+
+    @Test
+    fun `a failed sweep leaves the next cycle its full deleteParallelism`(
+        @TempDir tempDir: Path, al: BufferAllocator,
+    ) = runTest {
+        MemoryCache.Factory().open(al).use { memoryCache ->
+            Storage.local(tempDir).open(al, memoryCache, null, "xtdb").use { bufferPool ->
+                writeFiveBlocksOfGarbage(bufferPool)
+
+                val failing = AtomicBoolean(true)
+                val inFlight = AtomicInteger()
+                val peak = AtomicInteger()
+                val deletes = object : BufferPool by bufferPool {
+                    override suspend fun deleteIfExists(key: Path) {
+                        if (failing.get()) throw IOException("503")
+                        peak.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
+                        try {
+                            delay(20)
+                            bufferPool.deleteIfExists(key)
+                        } finally {
+                            inFlight.decrementAndGet()
+                        }
+                    }
+                }
+
+                val gc = BlockGarbageCollector(
+                    deletes, tableCatalogAt(bufferPool.latestBlock),
+                    blocksToKeep = 1, enabled = false,
+                    deleteParallelism = 4,
+                    dispatcher = StandardTestDispatcher(testScheduler),
+                    dbName = "xtdb",
+                )
+
+                gc.garbageCollectBlocks()
+
+                failing.set(false)
+                gc.garbageCollectBlocks()
+
+                Sweep.entries.forEach { assertBlockCount(bufferPool, it.dir, 1) }
+                assertEquals(4, peak.get(), "DELETEs in flight after a failed cycle")
+            }
+        }
+    }
+
+    enum class Sweep(val dir: Path) {
+        TOP_LEVEL_BLOCKS("blocks".asPath),
+        TABLE_BLOCKS(TableSlug.of(TableRef("public", "foo")).tablePath.resolve("blocks")),
+        OFFLOADED_PAYLOADS(OversizedMessage.oversizedDir),
+    }
+
+    private fun writeFiveBlocksOfGarbage(bufferPool: BufferPool) {
+        (1L..5L).forEach { index ->
+            writeBlock(bufferPool, index, listOf("public/foo"), listOf(Sweep.TOP_LEVEL_BLOCKS.dir, Sweep.TABLE_BLOCKS.dir))
+            OversizedMessage(Storage.VERSION, bufferPool.epoch, index, "payload-$index", termId = 1)
+                .path.also { bufferPool.putObjectSync(it, ByteBuffer.wrap(byteArrayOf(1))) }
+        }
+    }
+
+    private fun databaseScope(watchers: Watchers) =
+        CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e -> watchers.notifyError(e) })
+
+    @ParameterizedTest
+    @EnumSource(Sweep::class)
+    fun `a resignation interrupting an object-store DELETE does not stop ingestion`(
+        sweep: Sweep, @TempDir tempDir: Path, al: BufferAllocator,
+    ) = runBlocking {
+        MemoryCache.Factory().open(al).use { memoryCache ->
+            Storage.local(tempDir).open(al, memoryCache, null, "xtdb").use { bufferPool ->
+                writeFiveBlocksOfGarbage(bufferPool)
+
+                val deleteStarted = CompletableDeferred<Unit>()
+
+                val azureDeletes = object : BufferPool by bufferPool {
+                    override suspend fun deleteIfExists(key: Path) =
+                        if (!key.startsWith(sweep.dir)) bufferPool.deleteIfExists(key)
+                        else runInterruptible(Dispatchers.IO) {
+                            deleteStarted.complete(Unit)
+                            // Mocks the Azure SDK: StorageImplUtils.sendRequest blocks on its HTTP call and, when interrupted,
+                            // wraps the InterruptedException in a RuntimeException rather than letting it propagate (#6541).
+                            try {
+                                CountDownLatch(1).await()
+                            } catch (e: InterruptedException) {
+                                throw RuntimeException(e)
+                            }
+                        }
+                }
+
+                val watchers = Watchers(latestTxId = -1, latestSourceMsgId = -1)
+                val gc = BlockGarbageCollector(
+                    azureDeletes, tableCatalogAt(bufferPool.latestBlock),
+                    blocksToKeep = 1, enabled = true, dbName = "xtdb",
+                )
+
+                val term = databaseScope(watchers).launch { gc.run() }
+                gc.signal()
+                deleteStarted.await()
+
+                term.cancelAndJoin()
+
+                assertNull(watchers.exception)
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Sweep::class)
+    fun `a failed sweep leaves its garbage for the next cycle without stopping ingestion`(
+        sweep: Sweep, @TempDir tempDir: Path, al: BufferAllocator,
+    ) = runBlocking {
+        MemoryCache.Factory().open(al).use { memoryCache ->
+            Storage.local(tempDir).open(al, memoryCache, null, "xtdb").use { bufferPool ->
+                writeFiveBlocksOfGarbage(bufferPool)
+
+                val failing = AtomicBoolean(true)
+
+                val flakyDeletes = object : BufferPool by bufferPool {
+                    override suspend fun deleteIfExists(key: Path) {
+                        if (failing.get() && key.startsWith(sweep.dir)) throw IOException("503")
+                        bufferPool.deleteIfExists(key)
+                    }
+                }
+
+                val watchers = Watchers(latestTxId = -1, latestSourceMsgId = -1)
+                val gc = BlockGarbageCollector(
+                    flakyDeletes, tableCatalogAt(bufferPool.latestBlock),
+                    blocksToKeep = 1, enabled = true, dbName = "xtdb",
+                )
+
+                val term = databaseScope(watchers).launch { gc.run() }
+
+                gc.awaitNoGarbage()
+                assertNull(watchers.exception)
+                assertBlockCount(bufferPool, sweep.dir, 5)
+                Sweep.entries.filter { it != sweep }.forEach { assertBlockCount(bufferPool, it.dir, 1) }
+
+                failing.set(false)
+                gc.awaitNoGarbage()
+                assertNull(watchers.exception)
+                Sweep.entries.forEach { assertBlockCount(bufferPool, it.dir, 1) }
+
+                term.cancelAndJoin()
             }
         }
     }
