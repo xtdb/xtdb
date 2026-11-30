@@ -29,7 +29,7 @@ class FixedSizeListVector private constructor(
         get() = validityBuffer != null
         set(value) {
             if (value && validityBuffer == null)
-                BitBuffer(al).also { validityBuffer = it }.writeOnes(valueCount)
+                BitBuffer(al, valueCount).also { validityBuffer = it }.setOnes(0, valueCount)
         }
 
     constructor(
@@ -44,9 +44,14 @@ class FixedSizeListVector private constructor(
 
     override fun isNull(idx: Int) = nullable && !validityBuffer!!.getBoolean(idx)
 
+    private fun appendValidity(bit: Int) {
+        val idx = valueCount
+        validityBuffer?.run { ensureCapacity(idx + 1); setBit(idx, bit) }
+        valueCount = idx + 1
+    }
+
     override fun writeUndefined() {
-        validityBuffer?.writeBit(valueCount, 0)
-        valueCount++
+        appendValidity(0)
         repeat(listSize) { elVector.writeUndefined() }
     }
 
@@ -55,10 +60,7 @@ class FixedSizeListVector private constructor(
         writeUndefined()
     }
 
-    private fun writeNotNull() {
-        validityBuffer?.writeBit(valueCount, 1)
-        valueCount++
-    }
+    private fun writeNotNull() = appendValidity(1)
 
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>): List<*> {
         return (idx * listSize until (idx + 1) * listSize).map { elVector.getObject(it, keyFn) }
@@ -152,7 +154,7 @@ class FixedSizeListVector private constructor(
 
     private fun unloadOwnPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {
         nodes.add(ArrowFieldNode(valueCount.toLong(), if (nullable) -1 else 0))
-        if (nullable) validityBuffer?.unloadBuffer(buffers) else buffers.add(al.empty)
+        if (nullable) validityBuffer?.unloadBuffer(buffers, valueCount) else buffers.add(al.empty)
     }
 
     override fun unloadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {

@@ -58,10 +58,15 @@ internal class ConformingUnloader(private val al: BufferAllocator) : AutoCloseab
     fun notInTarget(name: String, vec: VectorReader, target: Any): Nothing =
         throw Fault("a page's '$name' (${vec.arrowType}) isn't in its declared type $target", "xtdb/page-outside-declared-type")
 
-    private fun unloadBuffer(len: Int, write: ExtensibleBuffer.(Int) -> Unit) =
-        generated(ExtensibleBuffer(al)).apply { repeat(len) { write(it) } }.unloadBuffer(buffers)
+    private fun unloadBuffer(len: Int, byteWidth: Int, set: ExtensibleBuffer.(Int) -> Unit) {
+        val byteLen = len.toLong() * byteWidth
+        generated(ExtensibleBuffer(al)).apply {
+            ensureCapacity(byteLen)
+            repeat(len) { set(it) }
+        }.unloadBuffer(buffers, byteLen)
+    }
 
-    fun unloadTypeIds(len: Int, typeId: (Int) -> Byte) = unloadBuffer(len) { writeByte(typeId(it)) }
+    fun unloadTypeIds(len: Int, typeId: (Int) -> Byte) = unloadBuffer(len, Byte.SIZE_BYTES) { this[it] = typeId(it) }
 
     private fun wrapInUnion(vec: Vector, target: Field) {
         val legIdx = target.children.indexOfFirst { it.name == vec.arrowType.toLeg() }
@@ -71,7 +76,7 @@ internal class ConformingUnloader(private val al: BufferAllocator) : AutoCloseab
 
         nodes.add(ArrowFieldNode(vec.valueCount.toLong(), -1))
         unloadTypeIds(vec.valueCount) { legIdx.toByte() }
-        unloadBuffer(vec.valueCount) { writeInt(it) }
+        unloadBuffer(vec.valueCount, Int.SIZE_BYTES) { this[it] = it }
 
         for ((idx, leg) in target.children.withIndex())
             if (idx == legIdx) unload(vec, leg) else empty(leg)

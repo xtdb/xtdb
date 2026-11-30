@@ -75,12 +75,13 @@ class DecimalVector private constructor(
             }
 
             // HACK, we throw unsupported here, but it should likely be dealt with in the EE if an object doesn't fit
+            val idx = nextIdx()
             try {
-                dataBuffer.writeBigDecimal(value, byteWidth)
+                dataBuffer.setBigDecimal(idx, value, byteWidth)
             } catch (e: UnsupportedOperationException) {
                 throw Unsupported(e.message, DECIMAL_ERROR_KEY, cause = e)
             }
-            writeNotNull()
+            writeNotNull(idx)
         } else throw InvalidWriteObjectException(this, value)
     }
 

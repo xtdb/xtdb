@@ -8,6 +8,7 @@ import io.kotest.property.arbitrary.list
 import io.kotest.property.arbitrary.nonNegativeInt
 import io.kotest.property.checkAll
 import kotlinx.coroutines.test.runTest
+import org.apache.arrow.memory.ArrowBuf
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.AfterEach
@@ -169,6 +170,19 @@ class FixedWidthVectorTest {
 
             vector.setNull(4)
             vector.asList shouldBe listOf(null, null, 42, null, null)
+        }
+    }
+
+    @Test
+    fun `rows a setX adds past the end survive a later append and an unload`(al: BufferAllocator) {
+        LongVector(al, true).use { vector ->
+            vector.setLong(1, 41)
+            vector.writeLong(42)
+            vector.asList shouldBe listOf(null, 41L, 42L)
+
+            val buffers = mutableListOf<ArrowBuf>()
+            vector.unloadPage(mutableListOf(), buffers)
+            buffers.map { it.writerIndex() } shouldBe listOf(1L, 3L * Long.SIZE_BYTES)
         }
     }
 

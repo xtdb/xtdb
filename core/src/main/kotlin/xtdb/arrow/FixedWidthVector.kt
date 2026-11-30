@@ -37,7 +37,7 @@ sealed class FixedWidthVector : MonoVector() {
         get() = validityBuffer != null
         set(value) {
             if (value && validityBuffer == null)
-                BitBuffer(al).also { validityBuffer = it }.writeOnes(valueCount)
+                BitBuffer(al, valueCount).also { validityBuffer = it }.setOnes(0, valueCount)
         }
 
     final override fun isNull(idx: Int) = validityBuffer?.getBoolean(idx) == false
@@ -47,9 +47,10 @@ sealed class FixedWidthVector : MonoVector() {
     override fun notNull(sel: IntArray?, mask: Mask): Mask = notNullBits(validityBuffer, valueCount, sel, mask)
 
     final override fun writeUndefined() {
-        validityBuffer?.writeBit(valueCount, 0)
-        dataBuffer.writeZero(byteWidth)
-        valueCount++
+        val idx = nextIdx()
+        validityBuffer?.setBit(idx, 0)
+        dataBuffer.setZero(idx.toLong() * byteWidth, byteWidth.toLong())
+        valueCount = idx + 1
     }
 
     final override fun writeNull() {
@@ -61,9 +62,15 @@ sealed class FixedWidthVector : MonoVector() {
         validityBuffer?.setBit(idx, 1)
     }
 
-    protected fun writeNotNull() {
-        validityBuffer?.writeBit(valueCount, 1)
-        valueCount++
+    protected fun nextIdx(): Int {
+        val idx = valueCount
+        ensureCapacity(idx + 1)
+        return idx
+    }
+
+    protected fun writeNotNull(idx: Int) {
+        validityBuffer?.setBit(idx, 1)
+        valueCount = idx + 1
     }
 
     protected fun getByte0(idx: Int) =
@@ -71,8 +78,9 @@ sealed class FixedWidthVector : MonoVector() {
         else dataBuffer.getByte(idx)
 
     protected fun writeByte0(value: Byte) {
-        dataBuffer.writeByte(value)
-        writeNotNull()
+        val idx = nextIdx()
+        dataBuffer[idx] = value
+        writeNotNull(idx)
     }
 
     protected fun getShort0(idx: Int) =
@@ -80,8 +88,9 @@ sealed class FixedWidthVector : MonoVector() {
         else dataBuffer.getShort(idx)
 
     protected fun writeShort0(value: Short) {
-        dataBuffer.writeShort(value)
-        writeNotNull()
+        val idx = nextIdx()
+        dataBuffer[idx] = value
+        writeNotNull(idx)
     }
 
     protected fun getInt0(idx: Int) =
@@ -90,7 +99,7 @@ sealed class FixedWidthVector : MonoVector() {
 
     override fun ensureCapacity(valueCount: Int) {
         validityBuffer?.ensureCapacity(valueCount)
-        dataBuffer.ensureCapacity((valueCount * byteWidth).toLong())
+        dataBuffer.ensureCapacity(valueCount.toLong() * byteWidth)
     }
 
     override fun setNull(idx: Int) {
@@ -142,8 +151,9 @@ sealed class FixedWidthVector : MonoVector() {
     }
 
     protected fun writeInt0(value: Int) {
-        dataBuffer.writeInt(value)
-        writeNotNull()
+        val idx = nextIdx()
+        dataBuffer[idx] = value
+        writeNotNull(idx)
     }
 
     protected fun getLong0(idx: Int) =
@@ -151,8 +161,9 @@ sealed class FixedWidthVector : MonoVector() {
         else dataBuffer.getLong(idx)
 
     protected fun writeLong0(value: Long) {
-        dataBuffer.writeLong(value)
-        writeNotNull()
+        val idx = nextIdx()
+        dataBuffer[idx] = value
+        writeNotNull(idx)
     }
 
     protected fun getFloat0(idx: Int) =
@@ -164,8 +175,9 @@ sealed class FixedWidthVector : MonoVector() {
         else dataBuffer.getDouble(idx)
 
     protected fun writeDouble0(value: Double) {
-        dataBuffer.writeDouble(value)
-        writeNotNull()
+        val idx = nextIdx()
+        dataBuffer[idx] = value
+        writeNotNull(idx)
     }
 
     protected fun getBytes0(idx: Int) = dataBuffer.getBytes(idx * byteWidth, byteWidth)
@@ -176,8 +188,9 @@ sealed class FixedWidthVector : MonoVector() {
     }
 
     protected fun writeBytes0(v: ByteBuffer) {
-        dataBuffer.writeBytes(v)
-        writeNotNull()
+        val idx = nextIdx()
+        dataBuffer.setBytes(idx.toLong() * byteWidth, v)
+        writeNotNull(idx)
     }
 
     override fun getPointer(idx: Int, reuse: ArrowBufPointer) =
@@ -202,41 +215,43 @@ sealed class FixedWidthVector : MonoVector() {
             private val destData = this@FixedWidthVector.dataBuffer
             private val byteWidth = this@FixedWidthVector.byteWidth
 
-            private fun ensureWriteable(len: Int) {
-                destData.ensureWritable((len * byteWidth).toLong())
-            }
-
-            private fun unsafeCopyRange(srcIdx: Int, len: Int) {
-                destData.unsafeWriteBytes(srcData, (srcIdx * byteWidth).toLong(), (len * byteWidth).toLong())
+            private fun copyBytes(destIdx: Int, srcIdx: Int, len: Int) {
+                destData.setBytes(
+                    destIdx.toLong() * byteWidth,
+                    srcData, srcIdx.toLong() * byteWidth, len.toLong() * byteWidth
+                )
             }
 
             override fun copyRow(srcIdx: Int) {
-                ensureWriteable(1)
-                destValidity?.writeBoolean(srcValidity?.getBoolean(srcIdx) ?: true)
-                unsafeCopyRange(srcIdx, 1)
-                valueCount++
+                val destIdx = valueCount
+                ensureCapacity(destIdx + 1)
+                destValidity?.setBit(destIdx, if (srcValidity?.getBoolean(srcIdx) == false) 0 else 1)
+                copyBytes(destIdx, srcIdx, 1)
+                valueCount = destIdx + 1
             }
 
             override fun copyRows(sel: IntArray) {
-                ensureWriteable(sel.size)
-                destValidity?.writeBits(srcValidity, sel)
-                for (srcIdx in sel) unsafeCopyRange(srcIdx, 1)
-                valueCount += sel.size
+                val destStart = valueCount
+                ensureCapacity(destStart + sel.size)
+                destValidity?.setBits(destStart, srcValidity, sel)
+                for ((i, srcIdx) in sel.withIndex()) copyBytes(destStart + i, srcIdx, 1)
+                valueCount = destStart + sel.size
             }
 
             override fun copyRange(startIdx: Int, len: Int) {
-                ensureWriteable(len)
-                destValidity?.writeBits(srcValidity, startIdx, len)
-                unsafeCopyRange(startIdx, len)
-                valueCount += len
+                val destStart = valueCount
+                ensureCapacity(destStart + len)
+                destValidity?.setBits(destStart, srcValidity, startIdx, len)
+                copyBytes(destStart, startIdx, len)
+                valueCount = destStart + len
             }
         }
     }
 
     final override fun unloadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {
         nodes.add(ArrowFieldNode(valueCount.toLong(), if (nullable) -1 else 0))
-        if (nullable) validityBuffer?.unloadBuffer(buffers) else buffers.add(al.empty)
-        dataBuffer.unloadBuffer(buffers)
+        if (nullable) validityBuffer?.unloadBuffer(buffers, valueCount) else buffers.add(al.empty)
+        dataBuffer.unloadBuffer(buffers, valueCount.toLong() * byteWidth)
     }
 
     @InternalApi

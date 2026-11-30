@@ -21,7 +21,12 @@ import xtdb.test.AllocatorResolver
 @ExtendWith(AllocatorResolver::class)
 class BitBufferTest {
 
-    private val BitBuffer.asBooleans get() = BooleanArray(writerBitIndex) { getBoolean(it) }
+    private fun BitBuffer.setBooleans(startIdx: Int, bits: List<Boolean>) {
+        ensureCapacity(startIdx + bits.size)
+        bits.forEachIndexed { i, bit -> setBit(startIdx + i, if (bit) 1 else 0) }
+    }
+
+    private fun BitBuffer.booleans(count: Int) = List(count) { getBoolean(it) }
 
     @Test
     fun testOpenSlice(al: BufferAllocator) = runTest {
@@ -34,17 +39,14 @@ class BitBufferTest {
         ) { (srcBits, split) ->
             BitBuffer(al).use { srcBuf ->
                 val preSplit = srcBits.subList(0, split)
-                preSplit.forEach { srcBuf.writeBoolean(it) }
+                srcBuf.setBooleans(0, preSplit)
 
-                srcBuf.asBooleans shouldBe preSplit
+                srcBuf.booleans(split) shouldBe preSplit
 
                 srcBuf.openSlice(al).use { slice ->
-                    val postSplit = srcBits.subList(split, srcBits.size)
-                    postSplit.forEach { slice.writeBoolean(it) }
+                    slice.setBooleans(split, srcBits.subList(split, srcBits.size))
 
-                    srcBuf.writerBitIndex shouldBe split
-                    slice.writerBitIndex shouldBe srcBits.size
-                    slice.asBooleans shouldBe srcBits
+                    slice.booleans(srcBits.size) shouldBe srcBits
                 }
             }
         }
@@ -54,23 +56,23 @@ class BitBufferTest {
     fun testUnloadReload(al: BufferAllocator) = runTest {
         checkAll(Arb.list(Arb.boolean(), 0..128)) { srcBits ->
             BitBuffer(al).use { srcBuf ->
-                srcBits.forEach { srcBuf.writeBoolean(it) }
+                srcBuf.setBooleans(0, srcBits)
 
                 val unloaded = mutableListOf<ArrowBuf>()
-                srcBuf.unloadBuffer(unloaded)
+                srcBuf.unloadBuffer(unloaded, srcBits.size)
                 BitBuffer(al).use { destBuf ->
                     val unloadedBuf = unloaded.first()
                     unloadedBuf.writerIndex() shouldBe divideBy8Ceil(srcBits.size)
                     destBuf.loadBuffer(unloadedBuf, srcBits.size)
 
-                    destBuf.asBooleans shouldBe srcBits
+                    destBuf.booleans(srcBits.size) shouldBe srcBits
                 }
             }
         }
     }
 
     @Test
-    fun testWriteBitsProps(al: BufferAllocator) = runTest {
+    fun testSetBitsProps(al: BufferAllocator) = runTest {
         checkAll(
             arbitrary {
                 val srcBits = Arb.list(Arb.boolean(), 1..128).bind()
@@ -80,25 +82,21 @@ class BitBufferTest {
             }
         ) { (srcBits, selection, destBits) ->
             BitBuffer(al).use { srcBuf ->
-                srcBits.forEach { srcBuf.writeBoolean(it) }
+                srcBuf.setBooleans(0, srcBits)
 
                 BitBuffer(al).use { dest ->
-                    destBits.forEach { dest.writeBoolean(it) }
-                    dest.writeBits(srcBuf, selection)
+                    dest.setBooleans(0, destBits)
+                    dest.ensureCapacity(destBits.size + selection.size)
+                    dest.setBits(destBits.size, srcBuf, selection)
 
-                    BitBuffer(al).use { expected ->
-                        destBits.forEach { expected.writeBoolean(it) }
-                        selection.forEach { idx -> expected.writeBoolean(srcBits[idx]) }
-
-                        dest.asBooleans shouldBe expected.asBooleans
-                    }
+                    dest.booleans(destBits.size + selection.size) shouldBe destBits + selection.map { srcBits[it] }
                 }
             }
         }
     }
 
     @Test
-    fun testWriteBitsRangeProps(al: BufferAllocator) = runTest {
+    fun testSetBitsRangeProps(al: BufferAllocator) = runTest {
         checkAll(
             arbitrary {
                 val srcBits = Arb.list(Arb.boolean(), 1..128).bind()
@@ -109,33 +107,51 @@ class BitBufferTest {
             }
         ) { (srcBits, startIdx, len, destBits) ->
             BitBuffer(al).use { srcBuf ->
-                srcBits.forEach { srcBuf.writeBoolean(it) }
+                srcBuf.setBooleans(0, srcBits)
 
                 BitBuffer(al).use { dest ->
-                    destBits.forEach { dest.writeBoolean(it) }
-                    dest.writeBits(srcBuf, startIdx, len)
+                    dest.setBooleans(0, destBits)
+                    dest.ensureCapacity(destBits.size + len)
+                    dest.setBits(destBits.size, srcBuf, startIdx, len)
 
-                    BitBuffer(al).use { expected ->
-                        destBits.forEach { expected.writeBoolean(it) }
-                        srcBits.subList(startIdx, startIdx + len).forEach { expected.writeBoolean(it) }
-
-                        dest.asBooleans shouldBe expected.asBooleans
-                    }
+                    dest.booleans(destBits.size + len) shouldBe destBits + srcBits.subList(startIdx, startIdx + len)
                 }
             }
         }
     }
 
     @Test
-    fun testWriteOnes(al: BufferAllocator) = runTest {
+    fun testSetOnes(al: BufferAllocator) = runTest {
         checkAll(Arb.list(Arb.boolean(), 0..32), Arb.nonNegativeInt(128)) { prefixBits, onesCount ->
             BitBuffer(al).use { buf ->
-                prefixBits.forEach { buf.writeBoolean(it) }
-                buf.writeOnes(onesCount)
+                buf.setBooleans(0, prefixBits)
+                buf.ensureCapacity(prefixBits.size + onesCount)
+                buf.setOnes(prefixBits.size, onesCount)
 
-                val actual = buf.asBooleans
+                val actual = buf.booleans(prefixBits.size + onesCount)
                 actual.take(prefixBits.size) shouldBe prefixBits
                 actual.drop(prefixBits.size).should { l -> l.all { it } }
+            }
+        }
+    }
+
+    @Test
+    fun `a bulk set clears the bits past it in a byte it enters at bit 0`(al: BufferAllocator) {
+        BitBuffer(al, 16).use { src ->
+            src.setBooleans(0, List(16) { true })
+
+            BitBuffer(al, 16).use { dest ->
+                dest.setBooleans(0, List(16) { true })
+                dest.setOnes(8, 3)
+                dest.booleans(16) shouldBe List(8) { true } + List(3) { true } + List(5) { false }
+
+                dest.setBooleans(0, List(16) { true })
+                dest.setBits(8, src, 0, 3)
+                dest.booleans(16) shouldBe List(8) { true } + List(3) { true } + List(5) { false }
+
+                dest.setBooleans(0, List(16) { true })
+                dest.setOnes(2, 3)
+                dest.booleans(16) shouldBe List(16) { true }
             }
         }
     }
@@ -146,11 +162,11 @@ class BitBufferTest {
         every { refMgr.transferOwnership(any(), any()) } throws OutOfMemoryError("Java heap space")
 
         BitBuffer(al).use { buf ->
-            listOf(true, false, true).forEach { buf.writeBoolean(it) }
+            buf.setBooleans(0, listOf(true, false, true))
 
             shouldThrow<OutOfMemoryError> { buf.loadBuffer(ArrowBuf(refMgr, null, 8, 0), 8) }
 
-            buf.asBooleans shouldBe booleanArrayOf(true, false, true)
+            buf.booleans(3) shouldBe listOf(true, false, true)
         }
     }
 
@@ -174,18 +190,17 @@ class BitBufferTest {
     @Test
     fun `a closed buffer releases its memory and can be loaded again`(al: BufferAllocator) {
         BitBuffer(al).use { buf ->
-            listOf(true, false, true).forEach { buf.writeBoolean(it) }
+            buf.setBooleans(0, listOf(true, false, true))
             buf.close()
 
             al.allocatedMemory shouldBe 0
-            buf.writerBitIndex shouldBe 0
 
             BitBuffer(al).use { src ->
-                listOf(false, true).forEach { src.writeBoolean(it) }
-                buf.loadBuffer(mutableListOf<ArrowBuf>().also { src.unloadBuffer(it) }.single(), 2)
+                src.setBooleans(0, listOf(false, true))
+                buf.loadBuffer(mutableListOf<ArrowBuf>().also { src.unloadBuffer(it, 2) }.single(), 2)
             }
 
-            buf.asBooleans shouldBe booleanArrayOf(false, true)
+            buf.booleans(2) shouldBe listOf(false, true)
         }
     }
 }

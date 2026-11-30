@@ -44,7 +44,6 @@ class IntVector private constructor(
         ensureCapacity(start + n)
         for (i in 0 until n) dataBuffer[start + i] = f(i)
         valueCount = start + n
-        dataBuffer.writerIndex = (start + n).toLong() * Int.SIZE_BYTES
     }
 
     internal inline fun mapInts(f: (idx: Int, v: Int) -> Int) {

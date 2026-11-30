@@ -30,7 +30,7 @@ class BitVector private constructor(
         get() = validityBuffer != null
         set(value) {
             if (value && validityBuffer == null)
-                BitBuffer(al).also { validityBuffer = it }.writeOnes(valueCount)
+                BitBuffer(al, valueCount).also { validityBuffer = it }.setOnes(0, valueCount)
         }
 
     override val arrowType: ArrowType = BIT_TYPE
@@ -45,8 +45,11 @@ class BitVector private constructor(
     override fun isNull(idx: Int) = nullable && validityBuffer?.getBoolean(idx) == false
 
     override fun writeUndefined() {
-        validityBuffer?.writeBit(valueCount, 0)
-        dataBuffer.writeBit(valueCount++, 0)
+        val idx = valueCount
+        ensureCapacity(idx + 1)
+        validityBuffer?.setBit(idx, 0)
+        dataBuffer.setBit(idx, 0)
+        valueCount = idx + 1
     }
 
     override fun setNull(idx: Int) {
@@ -72,8 +75,11 @@ class BitVector private constructor(
     }
 
     override fun writeBoolean(v: Boolean) {
-        validityBuffer?.writeBit(valueCount, 1)
-        dataBuffer.writeBit(valueCount++, if (v) 1 else 0)
+        val idx = valueCount
+        ensureCapacity(idx + 1)
+        validityBuffer?.setBit(idx, 1)
+        dataBuffer.setBit(idx, if (v) 1 else 0)
+        valueCount = idx + 1
     }
 
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>) = getBoolean(idx)
@@ -101,11 +107,11 @@ class BitVector private constructor(
     override fun unloadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {
         nodes.add(ArrowFieldNode(valueCount.toLong(), if (nullable) -1 else 0))
         if (nullable) {
-            validityBuffer?.unloadBuffer(buffers)
+            validityBuffer?.unloadBuffer(buffers, valueCount)
         } else {
             buffers.add(al.empty)
         }
-        dataBuffer.unloadBuffer(buffers)
+        dataBuffer.unloadBuffer(buffers, valueCount)
     }
 
     @InternalApi

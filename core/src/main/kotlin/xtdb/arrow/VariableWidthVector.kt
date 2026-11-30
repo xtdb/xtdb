@@ -31,40 +31,30 @@ sealed class VariableWidthVector : MonoVector() {
         get() = validityBuffer != null
         set(value) {
             if (value && validityBuffer == null)
-                BitBuffer(al).also { validityBuffer = it }.writeOnes(valueCount)
+                BitBuffer(al, valueCount).also { validityBuffer = it }.setOnes(0, valueCount)
         }
-
-    /**
-     * The end offset of the last value written — held rather than read back, because this is the per-value
-     * write path.
-     *
-     * Abstract so that it is seeded where [offsetBuffer] is: a vector constructed over buffers that already
-     * hold values, from [openSlice] or a loaded page, has to continue their offsets, where starting at zero
-     * gives every value it goes on to write an end offset below its own start.
-     */
-    protected abstract var lastOffset: Int
 
     override fun isNull(idx: Int) = nullable && !validityBuffer!!.getBoolean(idx)
 
     final override fun valueReader(): RowValueReader = VariableWidthRows(this)
 
-    private fun writeOffset(newOffset: Int) {
-        if (valueCount == 0) offsetBuffer.writeInt(0)
-        offsetBuffer.writeInt(newOffset)
-        lastOffset = newOffset
+    private fun endOffset() = if (valueCount == 0) 0 else offsetBuffer.getInt(valueCount)
+
+    private inline fun appendValue(len: Int, validBit: Int, setData: (startByte: Long) -> Unit) {
+        val idx = valueCount
+        val start = endOffset()
+        dataBuffer.ensureCapacity(start.toLong() + len)
+        offsetBuffer.ensureCapacity((idx + 2L) * Int.SIZE_BYTES)
+        validityBuffer?.ensureCapacity(idx + 1)
+
+        setData(start.toLong())
+        if (idx == 0) offsetBuffer[0] = 0
+        offsetBuffer[idx + 1] = start + len
+        validityBuffer?.setBit(idx, validBit)
+        valueCount = idx + 1
     }
 
-    override fun writeUndefined() {
-        writeOffset(lastOffset)
-        validityBuffer?.writeBit(valueCount, 0)
-        valueCount++
-    }
-
-    private fun writeNotNull(len: Int) {
-        writeOffset(lastOffset + len)
-        validityBuffer?.writeBit(valueCount, 1)
-        valueCount++
-    }
+    override fun writeUndefined() = appendValue(0, 0) {}
 
     override fun getBytes(idx: Int): ByteBuffer {
         val start = offsetBuffer.getInt(idx)
@@ -72,15 +62,9 @@ sealed class VariableWidthVector : MonoVector() {
         return dataBuffer.getBytes(start, end - start)
     }
 
-    override fun writeBytes(v: ByteBuffer) {
-        dataBuffer.writeBytes(v.duplicate())
-        writeNotNull(v.remaining())
-    }
+    override fun writeBytes(v: ByteBuffer) = appendValue(v.remaining(), 1) { dataBuffer.setBytes(it, v) }
 
-    override fun writeBytes(v: ByteArray) {
-        dataBuffer.writeBytes(v)
-        writeNotNull(v.size)
-    }
+    override fun writeBytes(v: ByteArray) = appendValue(v.size, 1) { dataBuffer.setBytes(it, v) }
 
     override fun writeValue0(v: ValueReader) = writeBytes(v.readBytes())
 
@@ -113,38 +97,36 @@ sealed class VariableWidthVector : MonoVector() {
             private val destOffset = this@VariableWidthVector.offsetBuffer
             private val destData = this@VariableWidthVector.dataBuffer
 
-            private fun ensureWriteable(len: Int, dataBytes: Long) {
-                destValidity?.ensureWritable(len)
-                destOffset.ensureWritable(((len + 1) * Integer.BYTES).toLong())
-                destData.ensureWritable(dataBytes)
+            private fun ensureRoomFor(len: Int, dataBytes: Long) {
+                destValidity?.ensureCapacity(valueCount + len)
+                destOffset.ensureCapacity((valueCount + len + 1L) * Int.SIZE_BYTES)
+                destData.ensureCapacity(endOffset() + dataBytes)
             }
 
-            private fun unsafeCopyRange(startIdx: Int, len: Int) {
-                // offsets
-                if (valueCount == 0) destOffset.unsafeWriteInt(0)
+            private fun copyValues(startIdx: Int, len: Int) {
+                val destIdx = valueCount
+                if (destIdx == 0) destOffset[0] = 0
 
                 val srcStartOffset = srcOffset.getInt(startIdx)
                 val srcEndOffset = srcOffset.getInt(startIdx + len)
-                val offsetDelta = lastOffset - srcStartOffset
+                val destStartOffset = destOffset.getInt(destIdx)
+                val offsetDelta = destStartOffset - srcStartOffset
 
                 repeat(len) {
-                    val offset = srcOffset.getInt(startIdx + it + 1) + offsetDelta
-                    destOffset.unsafeWriteInt(offset)
+                    destOffset[destIdx + it + 1] = srcOffset.getInt(startIdx + it + 1) + offsetDelta
                 }
 
-                // data
                 val dataLen = srcEndOffset - srcStartOffset
-                destData.unsafeWriteBytes(srcData, srcStartOffset.toLong(), dataLen.toLong())
-                lastOffset += dataLen
+                destData.setBytes(destStartOffset.toLong(), srcData, srcStartOffset.toLong(), dataLen.toLong())
 
-                valueCount += len
+                valueCount = destIdx + len
             }
 
             override fun copyRow(srcIdx: Int) {
-                ensureWriteable(1, (srcOffset.getInt(srcIdx + 1) - srcOffset.getInt(srcIdx)).toLong())
-                destValidity?.writeBits(srcValidity, srcIdx, 1)
+                ensureRoomFor(1, (srcOffset.getInt(srcIdx + 1) - srcOffset.getInt(srcIdx)).toLong())
+                destValidity?.setBits(valueCount, srcValidity, srcIdx, 1)
 
-                unsafeCopyRange(srcIdx, 1)
+                copyValues(srcIdx, 1)
             }
 
             override fun copyRows(sel: IntArray) {
@@ -155,12 +137,12 @@ sealed class VariableWidthVector : MonoVector() {
                     totalDataBytes += endOffset - startOffset
                 }
 
-                ensureWriteable(sel.size, totalDataBytes)
+                ensureRoomFor(sel.size, totalDataBytes)
 
-                destValidity?.writeBits(srcValidity, sel)
+                destValidity?.setBits(valueCount, srcValidity, sel)
 
                 for (srcIdx in sel)
-                    unsafeCopyRange(srcIdx, 1)
+                    copyValues(srcIdx, 1)
             }
 
             override fun copyRange(startIdx: Int, len: Int) {
@@ -168,20 +150,20 @@ sealed class VariableWidthVector : MonoVector() {
 
                 val totalDataBytes = (srcOffset.getInt(startIdx + len) - srcOffset.getInt(startIdx)).toLong()
 
-                ensureWriteable(len, totalDataBytes)
+                ensureRoomFor(len, totalDataBytes)
 
-                destValidity?.writeBits(srcValidity, startIdx, len)
+                destValidity?.setBits(valueCount, srcValidity, startIdx, len)
 
-                unsafeCopyRange(startIdx, len)
+                copyValues(startIdx, len)
             }
         }
     }
 
     override fun unloadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {
         nodes.add(ArrowFieldNode(valueCount.toLong(), if (nullable) -1 else 0))
-        if (nullable) validityBuffer?.unloadBuffer(buffers) else buffers.add(al.empty)
-        offsetBuffer.unloadBuffer(buffers)
-        dataBuffer.unloadBuffer(buffers)
+        if (nullable) validityBuffer?.unloadBuffer(buffers, valueCount) else buffers.add(al.empty)
+        offsetBuffer.unloadBuffer(buffers, if (valueCount == 0) 0 else (valueCount + 1L) * Int.SIZE_BYTES)
+        dataBuffer.unloadBuffer(buffers, endOffset().toLong())
     }
 
     @InternalApi
@@ -191,8 +173,8 @@ sealed class VariableWidthVector : MonoVector() {
 
         if (valueCount == 0) {
             // nothing has been written, so there isn't even the leading zero offset to rebase from
-            offsetBuffer.writePage(out)
-            dataBuffer.writePage(out)
+            out.writeEmptyBuffer()
+            out.writeEmptyBuffer()
         } else {
             val dataStart = offsetBuffer.getInt(startIdx)
             val dataLen = offsetBuffer.getInt(startIdx + len) - dataStart
@@ -226,7 +208,6 @@ sealed class VariableWidthVector : MonoVector() {
         offsetBuffer.clear()
         dataBuffer.clear()
         valueCount = 0
-        lastOffset = 0
     }
 
     override fun compare(op: CmpOp, rhs: ByteArray, sel: IntArray?, mask: Mask): Mask? {
