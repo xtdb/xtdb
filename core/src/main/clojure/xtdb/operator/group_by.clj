@@ -579,10 +579,10 @@
         (let [input-types {:var-types vec-types, :param-types param-types}
               agg-infos (for [[_ agg] aggs]
                           (let [[to-column agg-form] (first agg)
-                                [factory-opts filter-form]
+                                [factory-opts filter-opts]
                                 (zmatch agg-form
                                   [:nullary agg-opts]
-                                  [(select-keys agg-opts [:f]) (:filter (:opts agg-opts))]
+                                  [(select-keys agg-opts [:f]) (:opts agg-opts)]
 
                                   [:unary agg-opts]
                                   (let [{:keys [f from-column opts]} agg-opts
@@ -594,7 +594,7 @@
                                       :order-specs order-specs
                                       :order-col-types (->> (distinct (map first order-specs))
                                                             (mapv (juxt identity #(get vec-types % #xt/type :null))))}
-                                     (:filter opts)])
+                                     opts])
 
                                   [:ordered-set agg-opts]
                                   (let [{:keys [f fraction sort-spec], filter-opts :opts} agg-opts
@@ -605,11 +605,11 @@
                                       :from-type from-type
                                       :fraction fraction
                                       :sort-opts opts}
-                                     (:filter filter-opts)]))]
+                                     filter-opts]))]
                             {:factory (->aggregate-factory (into {:to-name to-column
                                                                   :zero-row? (empty? group-cols)}
                                                                  factory-opts))
-                             :mask-spec (when filter-form
+                             :mask-spec (when-let [[_ filter-form] (find filter-opts :filter)]
                                           (expr/->expression-selection-spec (expr/form->expr filter-form input-types)
                                                                             input-types))}))
               out-vec-types (into (->> group-cols

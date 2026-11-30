@@ -1006,7 +1006,8 @@
         row-number-sym (gen-row-number)
         columns (remove-unused-correlated-columns columns dependent-relation)
         post-group-by-projection (remove symbol? post-group-by-projection)
-        count-star? (seq (filter #(= '(row-count) (val (first %))) group-by-columns))
+        row-count? #(and (seq? %) (= 'row-count (first %)))
+        count-star? (seq (filter (comp row-count? val first) group-by-columns))
         dep-countable-sym (symbol (str "_" (*gensym* "dep_countable")))]
     (cond->> [:group-by {:columns (vec
                                    (concat
@@ -1014,9 +1015,11 @@
                                     [row-number-sym]
                                     (w/postwalk-replace smap
                                                         (if count-star?
-                                                          (map #(if (= '(row-count) (val (first %)))
-                                                                  {(key (first %)) (list 'count dep-countable-sym)}
-                                                                  %) group-by-columns)
+                                                          (map #(let [[col agg] (first %)]
+                                                                  (if (row-count? agg)
+                                                                    {col (list* 'count dep-countable-sym (rest agg))}
+                                                                    %))
+                                                               group-by-columns)
                                                           group-by-columns))))}
               [:apply (->apply-opts {:mode apply-mode, :columns columns})
                [:map {:projections [{row-number-sym '(row-number)}]}

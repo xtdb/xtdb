@@ -1316,8 +1316,8 @@
 
 (defn- plan-agg-filter [this scope ctx]
   (when-let [filter-ctx (.aggregateFilterClause ctx)]
-    (-> (.expr filter-ctx)
-        (.accept (assoc this :!aggs nil, :scope (assoc scope :!implied-gicrs nil))))))
+    {:filter (-> (.expr filter-ctx)
+                 (.accept (assoc this :!aggs nil, :scope (assoc scope :!implied-gicrs nil))))}))
 
 (defn- ->param-idx-visitor
   "Resolves a `parameterSpecification` to its index into the args relation.
@@ -2079,9 +2079,9 @@
   (visitCountStarFunction [{{:keys [!id-count]} :env, :keys [^Map !aggs], :as this} ctx]
     (let [agg-sym (-> (->col-sym (str "_row_count_" (swap! !id-count inc)))
                       (vary-meta assoc :agg-out-sym? true))
-          filter-expr (plan-agg-filter this scope ctx)]
+          filter-opts (plan-agg-filter this scope ctx)]
       (.put !aggs agg-sym {:agg-expr (apply list (cond-> ['row-count]
-                                                   filter-expr (conj {:filter filter-expr})))})
+                                                   filter-opts (conj filter-opts)))})
       agg-sym))
 
   (visitArrayAggFunction [{{:keys [!id-count]} :env, :keys [^Map !aggs], :as this} ctx]
@@ -2095,7 +2095,7 @@
                                            (vary-meta assoc :agg-in-sym? true))]
                             [in-sym (->ProjectedCol {in-sym expr} in-sym)])))
           expr (-> (.expr ctx) (.accept agg-visitor))
-          filter-expr (plan-agg-filter this scope ctx)
+          filter-opts (plan-agg-filter this scope ctx)
           [in-sym in-projection] (->agg-input expr "_array_agg_in")
           sort-inputs (->> (some-> (.sortSpecificationList ctx) (.sortSpecification))
                            (mapv (fn [^Sql$SortSpecificationContext sort-spec-ctx]
@@ -2104,7 +2104,7 @@
                                      {:order-spec [sort-sym (->sort-opts sort-spec-ctx)]
                                       :in-projection sort-projection}))))
           agg-opts (cond-> {}
-                     filter-expr (assoc :filter filter-expr)
+                     filter-opts (merge filter-opts)
                      (seq sort-inputs) (assoc :order-specs (mapv :order-spec sort-inputs)))]
       (.put !aggs agg-sym
             {:agg-expr (apply list (cond-> ['array-agg in-sym]
@@ -2121,16 +2121,16 @@
                       (vary-meta assoc :agg-out-sym? true))
           expr (-> (.expr ctx)
                    (.accept (assoc this :!aggs nil, :scope (assoc scope :!implied-gicrs nil))))
-          filter-expr (plan-agg-filter this scope ctx)]
+          filter-opts (plan-agg-filter this scope ctx)]
       (.put !aggs agg-sym
             (if (:column? (meta expr))
               {:agg-expr (apply list (cond-> [set-fn expr]
-                                       filter-expr (conj {:filter filter-expr})))}
+                                       filter-opts (conj filter-opts)))}
 
               (let [in-sym (-> (->col-sym (str "_" set-fn "_in_" (swap! !id-count inc)))
                                (vary-meta assoc :agg-in-sym? true))]
                 {:agg-expr (apply list (cond-> [set-fn in-sym]
-                                         filter-expr (conj {:filter filter-expr})))
+                                         filter-opts (conj filter-opts)))
                  :in-projections [(->ProjectedCol {in-sym expr} in-sym)]})))
 
       agg-sym))
@@ -2157,11 +2157,11 @@
                              (vary-meta assoc :agg-in-sym? true))]
               [in-sym {in-sym sort-expr}]))
 
-          filter-expr (plan-agg-filter this scope ctx)]
+          filter-opts (plan-agg-filter this scope ctx)]
 
       (.put !aggs agg-sym
             (cond-> {:agg-expr (apply list (cond-> [set-fn fraction-expr [sort-sym sort-opts]]
-                                             filter-expr (conj {:filter filter-expr})))}
+                                             filter-opts (conj filter-opts)))}
               sort-in (assoc :in-projections [(->ProjectedCol sort-in (first (keys sort-in)))])))
 
       agg-sym))

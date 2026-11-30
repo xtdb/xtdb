@@ -1190,6 +1190,31 @@
     (t/is (= [{:total 5, :active 2}]
              (xt/q tu/*node* "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'active') AS active FROM docs"))))
 
+  (t/is (= [{:n 0, :f 0, :t 5}]
+           (xt/q tu/*node* "SELECT COUNT(*) FILTER (WHERE NULL) AS n,
+                                   COUNT(*) FILTER (WHERE false) AS f,
+                                   COUNT(*) FILTER (WHERE true) AS t,
+                                   SUM(salary) FILTER (WHERE NULL) AS sn,
+                                   SUM(salary) FILTER (WHERE false) AS sf,
+                                   ARRAY_AGG(salary) FILTER (WHERE NULL) AS an,
+                                   PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY salary)
+                                     FILTER (WHERE false) AS pf
+                            FROM docs"))
+        "a literal NULL or false predicate selects no rows, and a literal true every row")
+
+  (xt/execute-tx tu/*node* [[:sql "INSERT INTO depts RECORDS {_id: 'a'}, {_id: 'b'}, {_id: 'c'}"]])
+
+  (t/is (= #{{:id "a", :c 3, :t 3, :n 0, :sn 0}
+             {:id "b", :c 2, :t 2, :n 0, :sn 0}
+             {:id "c", :c 0, :t 0, :n 0, :sn 0}}
+           (set (xt/q tu/*node* "SELECT d._id AS id,
+                                        (SELECT COUNT(*) FROM docs WHERE docs.dept = d._id) AS c,
+                                        (SELECT COUNT(*) FILTER (WHERE true) FROM docs WHERE docs.dept = d._id) AS t,
+                                        (SELECT COUNT(*) FILTER (WHERE NULL) FROM docs WHERE docs.dept = d._id) AS n,
+                                        (SELECT COUNT(*) FILTER (WHERE docs.status IS NULL) FROM docs WHERE docs.dept = d._id) AS sn
+                                 FROM depts d")))
+        "a filtered COUNT(*) in a correlated subquery counts 0 for an outer row with no matches")
+
   (t/testing "filter predicate over a column not otherwise selected"
     (t/is (= [{:activesum 40}]
              (xt/q tu/*node* "SELECT SUM(salary) FILTER (WHERE status = 'active') AS activesum FROM docs"))))
