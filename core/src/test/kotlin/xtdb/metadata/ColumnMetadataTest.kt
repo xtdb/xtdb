@@ -1,14 +1,19 @@
 package xtdb.metadata
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.Schema
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import xtdb.arrow.IntVector
 import xtdb.arrow.Relation
 import xtdb.arrow.STRUCT_TYPE
 import xtdb.arrow.StructVector
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorReader
+import xtdb.arrow.metadata.DoubleMinMax
+import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.bloom.bloomContains
 import xtdb.bloom.bloomHashes
 import xtdb.test.AllocatorResolver
@@ -46,6 +51,21 @@ class ColumnMetadataTest {
                 numbers?.takeUnless { it.isNull(idx) }?.let { it["max"].getDouble(idx) },
             )
         }
+
+    @Test
+    fun `a metadata fold refuses a mask over a different number of rows than its vector`(al: BufferAllocator) {
+        IntVector.open(al, false).use { intVec ->
+            repeat(3) { intVec.writeInt(it) }
+            val numeric = intVec.metadataFlavours.single() as MetadataFlavour.Numeric
+            shouldThrow<IllegalStateException> { numeric.minMaxInto(DoubleMinMax(), Mask.all(4)) }
+        }
+
+        StructVector(al, true).use { structVec ->
+            repeat(3) { structVec.writeObject(mapOf("a" to it.toLong())) }
+            val struct = structVec.metadataFlavours.single() as MetadataFlavour.Struct
+            shouldThrow<IllegalStateException> { struct.childMask(Mask.all(4)) }
+        }
+    }
 
     @Test
     fun `a struct child's metadata leaves out the rows where the struct is null`(al: BufferAllocator) {

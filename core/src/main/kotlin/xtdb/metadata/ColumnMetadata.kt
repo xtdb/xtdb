@@ -71,6 +71,7 @@ class ColumnMetadata(
     }
 
     private fun writeMetadata(name: String, col: VectorReader, rootCol: Boolean, mask: Mask): RowIndex {
+        check(mask.rowCount == col.valueCount) { "mask is over ${mask.rowCount} rows, '$name' over ${col.valueCount}" }
         val withBloom = calculateBlooms || (name == "_iid" && rootCol)
 
         val childRefWrites = mutableListOf<() -> Unit>()

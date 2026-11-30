@@ -18,8 +18,10 @@ sealed interface MetadataFlavour {
     sealed interface Numeric : MetadataFlavour {
         fun getMetaDouble(idx: Int): Double
 
-        fun minMaxInto(minMax: DoubleMinMax, mask: Mask) =
+        fun minMaxInto(minMax: DoubleMinMax, mask: Mask) {
+            check(mask.rowCount == valueCount) { "mask is over ${mask.rowCount} rows, this over $valueCount" }
             repeat(valueCount) { if (mask.isSet(it) && !isNull(it)) minMax.applyMinMax(getMetaDouble(it)) }
+        }
     }
 
     interface Presence : MetadataFlavour
@@ -54,11 +56,13 @@ sealed interface MetadataFlavour {
          * The mask over the rows of [children] that their metadata is taken under, given [mask] over this struct's rows:
          * the rows [mask] selects where this struct isn't null.
          */
-        fun childMask(mask: Mask): Mask =
-            if (!nullable) mask
+        fun childMask(mask: Mask): Mask {
+            check(mask.rowCount == valueCount) { "mask is over ${mask.rowCount} rows, this over $valueCount" }
+            return if (!nullable) mask
             else Mask.Builder(mask.rowCount).also { rows ->
                 for (idx in 0 until mask.rowCount) if (mask.isSet(idx) && !isNull(idx)) rows.add(idx)
             }.build()
+        }
     }
 
     companion object {
