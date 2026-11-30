@@ -18,6 +18,7 @@ import org.apache.arrow.flight.Location
 import org.apache.arrow.flight.sql.FlightSqlClient
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
+import org.apache.arrow.vector.types.pojo.Field
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -150,6 +151,27 @@ class FlightSqlAuthnTest {
 
         val ex = assertThrows<AdbcException> { adbc("alice", "alice-pw").update("GRANT analyst TO bob") }
         assertTrue("Only a superuser" in ex.message!!, ex.message)
+    }
+
+    @Test
+    fun `a prepared GRANT and REVOKE prepare with no parameters and execute`() {
+        openNode()
+        val root = adbc("xtdb", "root-pw")
+        val membership = "SELECT 1 FROM xt.role_membership WHERE \"user\" = 'alice' AND role = 'analyst'"
+
+        fun prepareAndExecute(sql: String) =
+            root.createStatement().use { stmt ->
+                stmt.setSqlQuery(sql)
+                stmt.prepare()
+                assertEquals(emptyList<Field>(), stmt.parameterSchema.fields)
+                stmt.executeUpdate()
+            }
+
+        prepareAndExecute("GRANT analyst TO alice")
+        assertEquals(1, root.rowCount(membership))
+
+        prepareAndExecute("REVOKE analyst FROM alice")
+        assertEquals(0, root.rowCount(membership))
     }
 
     @Test
