@@ -14,7 +14,9 @@ import xtdb.arrow.VectorType.Companion.F64
 import xtdb.arrow.VectorType.Companion.I32
 import xtdb.arrow.VectorType.Companion.maybe
 import xtdb.arrow.VectorType.Companion.scalar
+import org.apache.arrow.vector.types.TimeUnit
 import java.math.BigDecimal
+import java.time.Duration
 import kotlin.use
 
 class AggregateTest {
@@ -184,6 +186,38 @@ class AggregateTest {
                         assertEquals(2, result.valueCount)
                         assertEquals(BigDecimal("30.75"), result.getObject(0))
                         assertEquals(BigDecimal("70.75"), result.getObject(1))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Sum of a decimal column skips its nulls, and an all-NULL group sums to NULL`() {
+        val decimalType = maybe(scalar(ArrowType.Decimal(10, 2, 128)))
+        Vector.fromList(allocator, decimalType, listOf(null, BigDecimal("1.50"), null)).use { valuesVec ->
+            Vector.fromList(allocator, I32, listOf(0, 0, 1)).use { groupMapping ->
+                val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
+                Sum("values", "sum", decimalType, false).build(allocator, RelationReader.DUAL).use { sumAgg ->
+                    sumAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    sumAgg.openFinishedVector().use { result ->
+                        assertEquals(listOf(BigDecimal("1.50"), null), result.asList)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Sum of a duration column skips its nulls, and an all-NULL group sums to NULL`() {
+        val durationType = maybe(scalar(ArrowType.Duration(TimeUnit.MICROSECOND)))
+        Vector.fromList(allocator, durationType, listOf(null, Duration.ofSeconds(10), null)).use { valuesVec ->
+            Vector.fromList(allocator, I32, listOf(0, 0, 1)).use { groupMapping ->
+                val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
+                Sum("values", "sum", durationType, false).build(allocator, RelationReader.DUAL).use { sumAgg ->
+                    sumAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    sumAgg.openFinishedVector().use { result ->
+                        assertEquals(listOf(Duration.ofSeconds(10), null), result.asList)
                     }
                 }
             }

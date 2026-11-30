@@ -85,7 +85,7 @@ class DecimalVector private constructor(
         for (i in 0 until mask.rowCount) {
             if (!mask.isSet(i)) continue
             val idx = if (sel == null) i else sel[i]
-            outVec.increment(groupMapping.getInt(i), if (isNull(idx)) BigDecimal.ZERO else getDecimal(idx))
+            if (!isNull(idx)) outVec.increment(groupMapping.getInt(i), getDecimal(idx))
         }
     }
 

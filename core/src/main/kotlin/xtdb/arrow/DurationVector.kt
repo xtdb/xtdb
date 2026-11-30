@@ -85,7 +85,7 @@ class DurationVector private constructor(
         for (i in 0 until mask.rowCount) {
             if (!mask.isSet(i)) continue
             val idx = if (sel == null) i else sel[i]
-            outVec.increment(groupMapping.getInt(i), getLong(idx) * multiplier)
+            if (!isNull(idx)) outVec.increment(groupMapping.getInt(i), getLong(idx) * multiplier)
         }
     }
 
