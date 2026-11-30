@@ -28,7 +28,7 @@ class Count(
                 repeat(inRel.rowCount) { idx ->
                     val groupIdx = groupMapping.getInt(idx)
 
-                    if (outVec.valueCount == groupIdx)
+                    while (outVec.valueCount <= groupIdx)
                         outVec.writeLong(0L)
 
                     if (mask.isSet(idx) && !inCol.isNull(idx)) {

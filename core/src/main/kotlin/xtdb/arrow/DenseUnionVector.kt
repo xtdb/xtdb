@@ -193,6 +193,8 @@ class DenseUnionVector private constructor(
             return inner
         }
 
+        override fun ensureCapacity(valueCount: Int) = inner.ensureCapacity(valueCount)
+
         override fun writeUndefined() = writeValueThen().writeUndefined()
         override fun writeNull() = writeValueThen().writeNull()
 
@@ -253,14 +255,14 @@ class DenseUnionVector private constructor(
     override fun getAsDouble(idx: Int): Double = leg(idx)!!.getAsDouble(getOffset(idx))
     override fun getBytes(idx: Int): ByteBuffer = leg(idx)!!.getBytes(getOffset(idx))
 
-    private fun ensureSlots(slotCount: Int) {
-        typeBuffer.ensureCapacity(slotCount.toLong())
-        offsetBuffer.ensureCapacity(slotCount.toLong() * Int.SIZE_BYTES)
+    override fun ensureCapacity(valueCount: Int) {
+        typeBuffer.ensureCapacity(valueCount.toLong())
+        offsetBuffer.ensureCapacity(valueCount.toLong() * Int.SIZE_BYTES)
     }
 
     internal fun appendSlot(typeId: Byte, offset: Int) {
         val idx = valueCount
-        ensureSlots(idx + 1)
+        ensureCapacity(idx + 1)
         typeBuffer[idx] = typeId
         offsetBuffer[idx] = offset
         valueCount = idx + 1
@@ -424,7 +426,7 @@ class DenseUnionVector private constructor(
                         val destOffsets = IntArray(copiers.size) { copiers[it].dest.inner.valueCount }
 
                         val destStart = this@DenseUnionVector.valueCount
-                        ensureSlots(destStart + sel.size)
+                        ensureCapacity(destStart + sel.size)
 
                         for ((i, srcIdx) in sel.withIndex()) {
                             val destIdx = destStart + i
@@ -454,7 +456,7 @@ class DenseUnionVector private constructor(
                             val destOffsets = IntArray(pairs.size) { pairs[it].second.inner.valueCount }
 
                             val destStart = this@DenseUnionVector.valueCount
-                            ensureSlots(destStart + len)
+                            ensureCapacity(destStart + len)
 
                             repeat(len) { srcIdx ->
                                 val destIdx = destStart + srcIdx

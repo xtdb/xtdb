@@ -40,9 +40,7 @@ class NullVector(
 
     override fun ensureCapacity(valueCount: Int) = Unit
 
-    override fun setNull(idx: Int) {
-        valueCount = valueCount.coerceAtLeast(idx + 1)
-    }
+    override fun setNull(idx: Int) = Unit
 
     override fun writeNull() {
         if (!nullable) nullable = true

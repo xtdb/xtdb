@@ -13,15 +13,13 @@ sealed class MonoVector : Vector(), VectorReader, VectorWriter {
 
     abstract override var nullable: Boolean
 
-    abstract override var valueCount: Int; internal set
+    abstract override var valueCount: Int
 
     internal abstract val monoType: Mono
     override val type get() = maybe(monoType, nullable)
 
     internal abstract fun getObject0(idx: Int, keyFn: IKeyFn<*>): Any
     override fun getObject(idx: Int, keyFn: IKeyFn<*>) = if (isNull(idx)) null else getObject0(idx, keyFn)
-
-    open fun ensureCapacity(valueCount: Int): Unit = unsupported("ensureCapacity")
 
     open fun setNull(idx: Int): Unit = unsupported("setNull")
     open fun setBoolean(idx: Int, v: Boolean): Unit = unsupported("setBoolean")

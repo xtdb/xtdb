@@ -44,6 +44,10 @@ class FixedSizeListVector private constructor(
 
     override fun isNull(idx: Int) = nullable && !validityBuffer!!.getBoolean(idx)
 
+    override fun ensureCapacity(valueCount: Int) {
+        validityBuffer?.ensureCapacity(valueCount)
+    }
+
     private fun appendValidity(bit: Int) {
         val idx = valueCount
         validityBuffer?.run { ensureCapacity(idx + 1); setBit(idx, bit) }

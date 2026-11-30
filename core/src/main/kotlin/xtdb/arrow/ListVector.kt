@@ -49,6 +49,11 @@ class ListVector private constructor(
 
     override fun isNull(idx: Int) = nullable && !validityBuffer!!.getBoolean(idx)
 
+    override fun ensureCapacity(valueCount: Int) {
+        validityBuffer?.ensureCapacity(valueCount)
+        offsetBuffer.ensureCapacity((valueCount + 1L) * Int.SIZE_BYTES)
+    }
+
     private fun endOffset() = if (valueCount == 0) 0 else offsetBuffer.getInt(valueCount)
 
     private fun appendList(len: Int, validBit: Int) {

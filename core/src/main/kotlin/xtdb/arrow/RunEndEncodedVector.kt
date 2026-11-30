@@ -64,6 +64,11 @@ class RunEndEncodedVector private constructor(
     override fun toField(name: String) =
         Field(name, fieldType, listOf(runEndsVector.toField(REE_RUN_ENDS_NAME), valuesVector.toField(REE_VALUES_NAME)))
 
+    override fun ensureCapacity(valueCount: Int) {
+        runEndsVector.ensureCapacity(valueCount)
+        valuesVector.ensureCapacity(valueCount)
+    }
+
     val runEnds: VectorReader get() = runEndsVector
 
     /** One value per run, indexed by run rather than by logical row. */

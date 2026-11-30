@@ -64,7 +64,6 @@ class IntVector private constructor(
     override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getInt(it).toDouble() }
 
     fun increment(idx: Int, v: Int) {
-        ensureCapacity(idx + 1)
         setInt(idx, if (isNull(idx)) v else getInt(idx) + v)
     }
 

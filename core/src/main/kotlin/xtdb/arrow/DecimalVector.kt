@@ -52,19 +52,11 @@ class DecimalVector private constructor(
     override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask): Mask? = null
 
     override fun setBigDecimal(idx: Int, v: BigDecimal) {
-        ensureCapacity(idx + 1)
         setNotNull(idx)
         dataBuffer.setBigDecimal(idx, v, byteWidth)
-        valueCount = maxOf(valueCount, idx + 1)
     }
 
-    fun increment(idx: Int, v: BigDecimal) {
-        ensureCapacity(idx + 1)
-        setNotNull(idx)
-        val result = if (isNull(idx)) v else getDecimal(idx).add(v)
-        dataBuffer.setBigDecimal(idx, result, byteWidth)
-        valueCount = maxOf(valueCount, idx + 1)
-    }
+    fun increment(idx: Int, v: BigDecimal) = setBigDecimal(idx, if (isNull(idx)) v else getDecimal(idx).add(v))
 
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>): BigDecimal = getDecimal(idx)
 

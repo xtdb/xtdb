@@ -53,9 +53,7 @@ class BitVector private constructor(
     }
 
     override fun setNull(idx: Int) {
-        ensureCapacity(idx + 1)
         validityBuffer?.setBit(idx, 0)
-        valueCount = maxOf(valueCount, idx + 1)
     }
 
     override fun writeNull() {
@@ -67,11 +65,8 @@ class BitVector private constructor(
         if (NULL_CHECKS && isNull(idx)) throw NullPointerException("null at index $idx") else dataBuffer.getBoolean(idx)
 
     override fun setBoolean(idx: Int, v: Boolean) {
-        ensureCapacity(idx + 1)
-
         validityBuffer?.setBit(idx, 1)
         dataBuffer.setBit(idx, if (v) 1 else 0)
-        valueCount = maxOf(valueCount, idx + 1)
     }
 
     override fun writeBoolean(v: Boolean) {

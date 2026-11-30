@@ -33,6 +33,8 @@ class MapVector(private val listVector: ListVector, private val keysSorted: Bool
             listVector.valueCount = value
         }
 
+    override fun ensureCapacity(valueCount: Int) = listVector.ensureCapacity(valueCount)
+
     override fun isNull(idx: Int) = listVector.isNull(idx)
     override fun writeUndefined() = listVector.writeUndefined()
     override fun writeNull() = listVector.writeNull()

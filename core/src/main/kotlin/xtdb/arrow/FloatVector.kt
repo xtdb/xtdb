@@ -38,7 +38,6 @@ class FloatVector private constructor(
     override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getFloat(it).toDouble() }
 
     fun increment(idx: Int, v: Float) {
-        ensureCapacity(idx + 1)
         setFloat(idx, if (isNull(idx)) v else getFloat(idx) + v)
     }
 

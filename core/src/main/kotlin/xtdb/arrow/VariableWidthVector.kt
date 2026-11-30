@@ -38,6 +38,11 @@ sealed class VariableWidthVector : MonoVector() {
 
     final override fun valueReader(): RowValueReader = VariableWidthRows(this)
 
+    override fun ensureCapacity(valueCount: Int) {
+        validityBuffer?.ensureCapacity(valueCount)
+        offsetBuffer.ensureCapacity((valueCount + 1L) * Int.SIZE_BYTES)
+    }
+
     private fun endOffset() = if (valueCount == 0) 0 else offsetBuffer.getInt(valueCount)
 
     private inline fun appendValue(len: Int, validBit: Int, setData: (startByte: Long) -> Unit) {

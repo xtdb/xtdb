@@ -9,11 +9,13 @@ import io.kotest.property.arbitrary.nonNegativeInt
 import io.kotest.property.checkAll
 import kotlinx.coroutines.test.runTest
 import org.apache.arrow.memory.ArrowBuf
+import org.apache.arrow.memory.BoundsChecking
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -82,8 +84,10 @@ class FixedWidthVectorTest {
     @Test
     fun `a vector's setX is supported only for its own storage type`(al: BufferAllocator) {
         IntVector.open(al, false).use { vec ->
+            vec.ensureCapacity(2)
             vec.setInt(0, 42)
             vec[1] = 43
+            vec.valueCount = 2
             vec.asList shouldBe listOf(42, 43)
             assertThrows<UnsupportedOperationException> { vec.setLong(2, 44L) }
             assertThrows<UnsupportedOperationException> { vec.setFloat(2, 4.5f) }
@@ -91,33 +95,43 @@ class FixedWidthVectorTest {
         }
 
         LongVector(al, false).use { vec ->
+            vec.ensureCapacity(1)
             vec.setLong(0, 42L)
+            vec.valueCount = 1
             vec.asList shouldBe listOf(42L)
             assertThrows<UnsupportedOperationException> { vec.setInt(1, 43) }
             assertThrows<UnsupportedOperationException> { vec.setDouble(1, 4.5) }
         }
 
         FloatVector(al, false).use { vec ->
+            vec.ensureCapacity(1)
             vec.setFloat(0, 4.5f)
+            vec.valueCount = 1
             vec.asList shouldBe listOf(4.5f)
             assertThrows<UnsupportedOperationException> { vec.setDouble(1, 4.5) }
         }
 
         DoubleVector(al, false).use { vec ->
+            vec.ensureCapacity(1)
             vec.setDouble(0, 4.5)
+            vec.valueCount = 1
             vec.asList shouldBe listOf(4.5)
             assertThrows<UnsupportedOperationException> { vec.setFloat(1, 4.5f) }
             assertThrows<UnsupportedOperationException> { vec.setLong(1, 42L) }
         }
 
         ShortVector(al, false).use { vec ->
+            vec.ensureCapacity(1)
             vec.setShort(0, 42)
+            vec.valueCount = 1
             vec.asList shouldBe listOf<Short>(42)
             assertThrows<UnsupportedOperationException> { vec.setInt(1, 42) }
         }
 
         ByteVector(al, false).use { vec ->
+            vec.ensureCapacity(1)
             vec.setByte(0, 42)
+            vec.valueCount = 1
             vec.asList shouldBe listOf<Byte>(42)
             assertThrows<UnsupportedOperationException> { vec.setShort(1, 42) }
         }
@@ -160,23 +174,41 @@ class FixedWidthVectorTest {
     }
 
     @Test
-    fun `reserving capacity leaves the value count alone, setting past the end extends it with nulls`(al: BufferAllocator) {
+    fun `rows set by index count once the value count covers them, and unset rows read null`(al: BufferAllocator) {
         IntVector.open(al, true).use { vector ->
             vector.ensureCapacity(8)
             vector.valueCount shouldBe 0
 
             vector.setInt(2, 42)
+            vector.valueCount shouldBe 0
+
+            vector.valueCount = 3
             vector.asList shouldBe listOf(null, null, 42)
 
-            vector.setNull(4)
-            vector.asList shouldBe listOf(null, null, 42, null, null)
+            vector.setNull(2)
+            vector.setInt(4, 43)
+            vector.valueCount = 5
+            vector.asList shouldBe listOf(null, null, null, null, 43)
         }
     }
 
     @Test
-    fun `rows a setX adds past the end survive a later append and an unload`(al: BufferAllocator) {
+    fun `a setX past the ensured capacity is out of bounds`(al: BufferAllocator) {
+        assumeTrue(BoundsChecking.BOUNDS_CHECKING_ENABLED)
+
         LongVector(al, true).use { vector ->
+            vector.ensureCapacity(4)
+            assertThrows<IndexOutOfBoundsException> { vector.setLong(1000, 41) }
+            vector.valueCount shouldBe 0
+        }
+    }
+
+    @Test
+    fun `rows set by index survive a later append and an unload`(al: BufferAllocator) {
+        LongVector(al, true).use { vector ->
+            vector.ensureCapacity(2)
             vector.setLong(1, 41)
+            vector.valueCount = 2
             vector.writeLong(42)
             vector.asList shouldBe listOf(null, 41L, 42L)
 

@@ -103,51 +103,37 @@ sealed class FixedWidthVector : MonoVector() {
     }
 
     override fun setNull(idx: Int) {
-        ensureCapacity(idx + 1)
         validityBuffer?.setBit(idx, 0)
-        valueCount = maxOf(valueCount, idx + 1)
     }
 
     protected fun setByte0(idx: Int, v: Byte) {
-        ensureCapacity(idx + 1)
         setNotNull(idx)
         dataBuffer[idx] = v
-        valueCount = maxOf(valueCount, idx + 1)
     }
 
     protected fun setShort0(idx: Int, v: Short) {
-        ensureCapacity(idx + 1)
         setNotNull(idx)
         dataBuffer[idx] = v
-        valueCount = maxOf(valueCount, idx + 1)
     }
 
     protected fun setInt0(idx: Int, v: Int) {
-        ensureCapacity(idx + 1)
         setNotNull(idx)
         dataBuffer[idx] = v
-        valueCount = maxOf(valueCount, idx + 1)
     }
 
     protected fun setLong0(idx: Int, v: Long) {
-        ensureCapacity(idx + 1)
         setNotNull(idx)
         dataBuffer[idx] = v
-        valueCount = maxOf(valueCount, idx + 1)
     }
 
     protected fun setFloat0(idx: Int, v: Float) {
-        ensureCapacity(idx + 1)
         setNotNull(idx)
         dataBuffer[idx] = v
-        valueCount = maxOf(valueCount, idx + 1)
     }
 
     protected fun setDouble0(idx: Int, v: Double) {
-        ensureCapacity(idx + 1)
         setNotNull(idx)
         dataBuffer[idx] = v
-        valueCount = maxOf(valueCount, idx + 1)
     }
 
     protected fun writeInt0(value: Int) {
