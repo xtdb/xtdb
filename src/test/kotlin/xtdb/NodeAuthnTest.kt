@@ -2,6 +2,7 @@ package xtdb
 
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
@@ -83,6 +84,25 @@ class NodeAuthnTest {
                 "Only a superuser may GRANT/REVOKE role membership.",
                 assertThrows<Incorrect> { conn.executeUpdate("GRANT analyst TO bob") }.message
             )
+        }
+    }
+
+    @Test
+    fun `a GRANT sent as a query is rejected, not run`() {
+        val node = openNode(UserList(users))
+
+        node.connect("xtdb", node.authenticateWithPassword("xtdb", "root-pw")).use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.setSqlQuery("GRANT analyst TO alice")
+                assertThrows<Incorrect> { stmt.executeQuery() }
+            }
+
+            conn.createStatement().use { stmt ->
+                stmt.setSqlQuery("SELECT 1 FROM xt.role_membership WHERE \"user\" = 'alice'")
+                stmt.executeQuery().reader.use { rdr ->
+                    assertFalse(rdr.loadNextBatch() && rdr.vectorSchemaRoot.rowCount > 0, "alice was not granted analyst")
+                }
+            }
         }
     }
 

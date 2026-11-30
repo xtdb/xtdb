@@ -1,5 +1,6 @@
 package xtdb
 
+import clojure.lang.Keyword
 import org.apache.arrow.adbc.core.AdbcConnection.GetObjectsDepth
 import org.apache.arrow.adbc.core.AdbcInfoCode
 import org.apache.arrow.adbc.core.AdbcStatement
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test
 import xtdb.api.Xtdb
 import xtdb.util.XtdbVersion
 import xtdb.api.query.IKeyFn.KeyFn.SNAKE_CASE_STRING
+import xtdb.api.query.QueryOpts
 import xtdb.arrow.Relation
 import xtdb.arrow.VectorType
 import xtdb.arrow.VectorType.Companion.I64
@@ -246,6 +248,24 @@ class InProcessAdbcTest {
 
     private fun Xtdb.Connection.update(sql: String) =
         createStatement().use { stmt -> stmt.setSqlQuery(sql); stmt.executeUpdate() }
+
+    @Test
+    fun `a write sent through a query entry point is rejected, not run`() {
+        val notAQuery = Keyword.intern("xtdb", "not-a-query")
+        insertData("INSERT INTO foo RECORDS {_id: 0}")
+
+        xtdb.connect().use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.setSqlQuery("INSERT INTO foo RECORDS {_id: 1}")
+                listOf<() -> Unit>({ stmt.executeQuery() }, { stmt.openQuery(QueryOpts()) }).forEach { open ->
+                    val ex = assertThrows(Incorrect::class.java) { open() }
+                    assertEquals(notAQuery, ex.data.valAt(Keyword.intern("xtdb.error", "code")))
+                }
+            }
+
+            assertEquals(listOf(mapOf("_id" to 0L)), conn.select("SELECT _id FROM foo"))
+        }
+    }
 
     @Test
     fun `commit and rollback are illegal in autocommit mode`() {
