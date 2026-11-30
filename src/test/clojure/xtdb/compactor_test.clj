@@ -273,9 +273,10 @@
                 (util/with-open [seg (BufferPoolSegment/openSync tu/*allocator* bp meta-mgr slug trie-key nil)
                                  seg-meta (.openMetadataSync seg)]
                   (doseq [leaf (.getLeaves (.getTrie seg-meta))
-                          :let [page (.page seg-meta leaf)
-                                rel (.loadDataPage (.getPage page) tu/*allocator*)]]
-                    (t/is (pos? (.getRowCount rel)))))))))))))
+                          :let [page (.getPage (.page seg-meta leaf))]]
+                    (try
+                      (t/is (pos? (.getRowCount (.loadDataPage page tu/*allocator*))))
+                      (finally (.close page)))))))))))))
 
 (t/deftest test-l2-compaction-badly-distributed
   (let [node-dir (util/->path "target/compactor/test-l2-compaction-badly-distributed")]

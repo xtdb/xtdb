@@ -33,6 +33,10 @@ interface Segment<L> : AutoCloseable {
     interface Page<L> : AutoCloseable {
         val sameSystemTimeResolved: Boolean
 
+        /**
+         * A segment may load several of its pages into one relation,
+         * so a page mustn't load while another sharing it is still open - closing each page as [close] says ensures that.
+         */
         suspend fun loadDataPage(al: BufferAllocator): RelationReader
 
         /**

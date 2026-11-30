@@ -24,7 +24,7 @@ class ArrowHashTrie @JvmOverloads constructor(
 
     sealed interface Node : HashTrie.Node<Leaf>
 
-    inner class IidBranch(override val path: ByteArray, branchVecIdx: Int) : Node, HashTrie.IidBranch<Leaf> {
+    inner class IidBranch(override val path: ByteArray, branchVecIdx: Int, private val recencyCell: Int) : Node, HashTrie.IidBranch<Leaf> {
         private val startIdx = iidBranchVec.getListStartIndex(branchVecIdx)
         private val count = iidBranchVec.getListCount(branchVecIdx)
 
@@ -34,7 +34,7 @@ class ArrowHashTrie @JvmOverloads constructor(
                 if (iidBranchElVec.isNull(childIdx))
                     null
                 else
-                    forIndex(conjPath(path, childBucket.toByte()), iidBranchElVec.getInt(childIdx))
+                    forIndex(conjPath(path, childBucket.toByte()), iidBranchElVec.getInt(childIdx), recencyCell)
             }
     }
 
@@ -49,23 +49,31 @@ class ArrowHashTrie @JvmOverloads constructor(
         override val buckets: List<HashTrie.RecencyBranch.Bucket<Leaf>>
             get() = List(count) { bucket ->
                 val elIdx = startIdx + bucket
-                HashTrie.RecencyBranch.Bucket(maxRecencyVec.getLong(elIdx), forIndex(path, childIdxVec.getInt(elIdx))!!)
+                val childIdx = childIdxVec.getInt(elIdx)
+                HashTrie.RecencyBranch.Bucket(maxRecencyVec.getLong(elIdx), forIndex(path, childIdx, recencyCell = childIdx)!!)
             }
     }
 
-    class Leaf(override val path: ByteArray, val dataPageIndex: Int) : Node, HashTrie.Leaf<Leaf>
+    /**
+     * @property recencyCell the node index of the root of the recency cell this leaf sits in:
+     * the trie's root, or the nearest recency bucket above it.
+     * The leaves of one cell don't overlap.
+     */
+    class Leaf(override val path: ByteArray, val dataPageIndex: Int, val recencyCell: Int) : Node, HashTrie.Leaf<Leaf>
 
-    private fun forIndex(path: ByteArray, idx: Int): Node? =
+    private fun forIndex(path: ByteArray, idx: Int, recencyCell: Int): Node? =
         when (nodesVec.getLeg(idx)) {
             NIL -> null
-            BRANCH_IID -> IidBranch(path, idx)
+            BRANCH_IID -> IidBranch(path, idx, recencyCell)
             BRANCH_RECENCY -> RecencyBranch(path, recencyBranchVec!!, idx)
-            LEAF -> Leaf(path, dataPageIdxVec.getInt(idx))
+            LEAF -> Leaf(path, dataPageIdxVec.getInt(idx), recencyCell)
             else -> error("unknown leg: ${nodesVec.getLeg(idx)}")
         }
 
     override val rootNode
-        get() = if (nodesVec.valueCount == 0) null else forIndex(ByteArray(0), nodesVec.valueCount - 1)
+        get() =
+            if (nodesVec.valueCount == 0) null
+            else (nodesVec.valueCount - 1).let { rootIdx -> forIndex(ByteArray(0), rootIdx, recencyCell = rootIdx) }
 
     override fun close() {
         if (closeNodesVec) nodesVec.close()

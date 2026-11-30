@@ -1,5 +1,6 @@
 package xtdb.util
 
+import com.carrotsearch.hppc.IntObjectAssociativeContainer
 import java.nio.channels.ClosedByInterruptException
 import java.nio.channels.FileChannel
 import java.nio.channels.WritableByteChannel
@@ -51,6 +52,10 @@ fun <T : AutoCloseable> Lazy<T>.close() {
 
 fun <K, V : AutoCloseable?> Map<K, V>.closeAll() {
     values.closeAll()
+}
+
+fun <V : AutoCloseable?> IntObjectAssociativeContainer<V>.closeAll() {
+    values().map { it.value }.closeAll()
 }
 
 @OptIn(ExperimentalContracts::class)

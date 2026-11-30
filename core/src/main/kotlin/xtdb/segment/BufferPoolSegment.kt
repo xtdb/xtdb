@@ -1,5 +1,7 @@
 package xtdb.segment
 
+import com.carrotsearch.hppc.IntObjectHashMap
+import com.carrotsearch.hppc.IntObjectMap
 import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.ipc.message.ArrowFooter
@@ -36,24 +38,49 @@ class BufferPoolSegment private constructor(
 
     override val schema: Schema = footer.schema
 
-    private inner class DataPage(private val dataPageIndex: Int) : Segment.Page<ArrowHashTrie.Leaf> {
-        private var rel: Relation? = null
+    private inner class PooledRelation : AutoCloseable {
+        private val rel = Relation(al, schema)
 
+        private var loadedPage: DataPage? = null
+
+        suspend fun load(page: DataPage): RelationReader {
+            if (loadedPage === page) return rel
+
+            rel.closeOnCatch { rel ->
+                bp.getRecordBatch(dataFilePath, page.dataPageIndex).use { rb -> rel.load(rb) }
+            }
+            loadedPage = page
+            return rel
+        }
+
+        fun release(page: DataPage) {
+            if (loadedPage !== page) return
+            rel.close()
+            loadedPage = null
+        }
+
+        override fun close() = rel.close()
+    }
+
+    // keyed by recency cell: a cell puts at most one page into a merge task, so its pages can share one relation
+    private val relPool: IntObjectMap<PooledRelation> = IntObjectHashMap()
+
+    private inner class DataPage(val dataPageIndex: Int, private val recencyCell: Int) : Segment.Page<ArrowHashTrie.Leaf> {
         override val sameSystemTimeResolved get() = this@BufferPoolSegment.sameSystemTimeResolved
 
         override suspend fun loadDataPage(al: BufferAllocator): RelationReader =
-            rel ?: Relation(this@BufferPoolSegment.al, schema).closeOnCatch { rel ->
-                bp.getRecordBatch(dataFilePath, dataPageIndex).use { rb -> rel.load(rb) }
-                rel
-            }.also { rel = it }
+            (relPool.get(recencyCell) ?: PooledRelation().also { relPool.put(recencyCell, it) }).load(this)
 
         override fun close() {
-            rel?.close()
-            rel = null
+            relPool.get(recencyCell)?.release(this)
         }
     }
 
-    private val dataPages = List(footer.recordBatches.size) { DataPage(it) }
+    private val dataPages = arrayOfNulls<DataPage>(footer.recordBatches.size)
+
+    private fun dataPage(leaf: ArrowHashTrie.Leaf): DataPage =
+        dataPages[leaf.dataPageIndex]
+            ?: DataPage(leaf.dataPageIndex, leaf.recencyCell).also { dataPages[leaf.dataPageIndex] = it }
 
     inner class Metadata(private val pageMetadata: PageMetadata) : Segment.Metadata<ArrowHashTrie.Leaf> {
 
@@ -68,7 +95,7 @@ class BufferPoolSegment private constructor(
 
             return pages[dataPageIndex]
                 ?: pageMeta(
-                    dataPages[dataPageIndex], this, leaf,
+                    dataPage(leaf), this, leaf,
                     pageMetadata.temporalMetadata(dataPageIndex),
                     minOf(recency, pageMetadata.maxRecency(dataPageIndex) ?: Long.MAX_VALUE)
                 ).also { pages[dataPageIndex] = it }
@@ -82,7 +109,7 @@ class BufferPoolSegment private constructor(
     override suspend fun openMetadata(): Metadata = Metadata(mm.openPageMetadata(slug.metaFilePath(trieKey)))
 
     override fun close() {
-        dataPages.closeAll()
+        relPool.closeAll()
     }
 
     companion object {
