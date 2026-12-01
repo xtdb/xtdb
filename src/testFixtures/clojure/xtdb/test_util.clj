@@ -35,7 +35,7 @@
            (xtdb.api ICursor TransactionKey Xtdb)
            (xtdb.test.log RecordingLog$Factory)
            xtdb.api.query.IKeyFn
-           (xtdb.arrow Relation RelationReader Vector VectorReader VectorType)
+           (xtdb.arrow DenseUnionVector Relation RelationReader Vector VectorReader VectorType)
            [xtdb.database Database Database$Catalog]
            xtdb.database.Database$Catalog
            (xtdb.api.tx OpenTx)
@@ -421,7 +421,8 @@
    `system-from` (micros) is stamped on every row. A nil :doc writes an empty put struct."
   ^Relation [^BufferAllocator allocator ^long system-from puts]
   (util/with-close-on-catch [^Relation rel (Trie/openLogDataWriter allocator (Trie/dataRelSchema nil))]
-    (let [^Vector put-wtr (.vectorFor ^Vector (.vectorFor rel "op") "put" ArrowType$Struct/INSTANCE false)
+    (let [^DenseUnionVector op-wtr (.vectorFor rel "op")
+          put-wtr (.getInner (.vectorFor op-wtr "put" ArrowType$Struct/INSTANCE false))
           ^Vector iid-wtr (.vectorFor rel "_iid")
           ^Vector sys-from-wtr (.vectorFor rel "_system_from")
           ^Vector valid-from-wtr (.vectorFor rel "_valid_from")
@@ -434,6 +435,7 @@
         (if (some? doc)
           (.writeObject put-wtr doc)
           (.endStruct put-wtr))
+        (.endLeg op-wtr put-wtr)
         (.endRow rel))
       rel)))
 

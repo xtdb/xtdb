@@ -98,6 +98,9 @@ interface VectorReader : ILookup, AutoCloseable {
      */
     fun getTypeId(idx: Int): Byte = unsupported("getTypeId")
 
+    /** For a union, the row at [idx] within the rows of the leg [getTypeId] names. */
+    fun getLegOffset(idx: Int): Int = unsupported("getLegOffset")
+
     /**
      * Reads this vector's rows: set [ValueReader.pos] to read a row, or iterate to walk them in order.
      * Starts before row 0.

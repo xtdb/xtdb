@@ -102,12 +102,12 @@ private fun rowPairs(l: VectorReader, r: VectorReader, leaf: (Vector, Vector) ->
 
         l is DenseUnionVector -> {
             val legs = UnionLegs(l) { rowPairs(it, r, leaf) }
-            IntBinaryOperator { lIdx, rIdx -> legs[l.getTypeId(lIdx).toInt()].applyAsInt(l.getOffset(lIdx), rIdx) }
+            IntBinaryOperator { lIdx, rIdx -> legs[l.getTypeId(lIdx).toInt()].applyAsInt(l.getLegOffset(lIdx), rIdx) }
         }
 
         r is DenseUnionVector -> {
             val legs = UnionLegs(r) { rowPairs(l, it, leaf) }
-            IntBinaryOperator { lIdx, rIdx -> legs[r.getTypeId(rIdx).toInt()].applyAsInt(lIdx, r.getOffset(rIdx)) }
+            IntBinaryOperator { lIdx, rIdx -> legs[r.getTypeId(rIdx).toInt()].applyAsInt(lIdx, r.getLegOffset(rIdx)) }
         }
 
         l is Vector && r is Vector -> leaf(l, r)
