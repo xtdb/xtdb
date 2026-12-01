@@ -517,16 +517,16 @@ class DenseUnionVector private constructor(
 
     override fun rowCopier(dest: VectorWriter) =
         when {
-            legVectors.size == 1 -> LegVector(0, legVectors.first()).rowCopier(dest)
+            legVectors.size == 1 -> {
+                val copier = legVectors.first().rowCopier(dest)
+                RowCopier { srcIdx -> copier.copyRow(getOffset(srcIdx)) }
+            }
 
             legVectors.size == 2 && legVectors.filter { it.arrowType == NULL_TYPE }.size == 1 -> {
-                val copier = legVectors
-                    .mapIndexed { i, v -> Pair(i, v) }
-                    .first { it.second.arrowType != NULL_TYPE }
-                    .let { (i, v) -> LegVector(i.toByte(), v).rowCopier(dest) }
+                val copier = legVectors.first { it.arrowType != NULL_TYPE }.rowCopier(dest)
 
                 RowCopier { srcIdx ->
-                    if (isNull(srcIdx)) dest.writeNull() else copier.copyRow(srcIdx)
+                    if (isNull(srcIdx)) dest.writeNull() else copier.copyRow(getOffset(srcIdx))
                 }
             }
 
@@ -594,7 +594,7 @@ class DenseUnionVector private constructor(
             return
         }
 
-        // every write to a leg appends to it (`LegVector.writeValueThen`), so a leg's offsets ascend by one
+        // every write to a leg appends to it, so a leg's offsets ascend by one
         // each time it appears, and its rows within a row range are themselves a row range of that leg
         val legStarts = IntArray(legVectors.size) { -1 }
         val legLens = IntArray(legVectors.size)
