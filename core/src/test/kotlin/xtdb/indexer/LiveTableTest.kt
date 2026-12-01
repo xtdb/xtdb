@@ -4,9 +4,9 @@ import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import xtdb.arrow.STRUCT_TYPE
-import xtdb.arrow.VectorType.Companion.I64
+import xtdb.TaggedValue
 import xtdb.indexer.LiveTable.Companion.logRelTypes
+import xtdb.kw
 import xtdb.storage.MemoryStorage
 import xtdb.api.TableRef
 import xtdb.table.TableSlug
@@ -30,18 +30,14 @@ class LiveTableTest {
                     sourceRel["_system_from"].writeLong(1000L)
                     sourceRel["_valid_from"].writeLong(1000L)
                     sourceRel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    sourceRel["op"].vectorFor("put", STRUCT_TYPE, false)
-                        .vectorFor("foo", I64.arrowType, false)
-                        .writeLong(42)
+                    sourceRel["op"].writeObject(TaggedValue("put".kw, mapOf("foo" to 42L)))
                     sourceRel.endRow()
 
                     sourceRel["_iid"].writeBytes(ByteBuffer.wrap(ByteArray(16) { 1 }))
                     sourceRel["_system_from"].writeLong(1000L)
                     sourceRel["_valid_from"].writeLong(2000L)
                     sourceRel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    sourceRel["op"].vectorFor("put", STRUCT_TYPE, false)
-                        .vectorFor("foo", I64.arrowType, false)
-                        .writeLong(99)
+                    sourceRel["op"].writeObject(TaggedValue("put".kw, mapOf("foo" to 99L)))
                     sourceRel.endRow()
 
                     base.importData(1000L, sourceRel)
@@ -69,9 +65,7 @@ class LiveTableTest {
                     rel["_system_from"].writeLong(1000L)
                     rel["_valid_from"].writeLong(1000L)
                     rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    rel["op"].vectorFor("put", STRUCT_TYPE, false)
-                        .vectorFor("x", I64.arrowType, false)
-                        .writeLong(1)
+                    rel["op"].writeObject(TaggedValue("put".kw, mapOf("x" to 1L)))
                     rel.endRow()
                     base.importData(1000L, rel)
                 }.use { afterFirst ->
@@ -82,9 +76,7 @@ class LiveTableTest {
                         rel["_system_from"].writeLong(3000L)
                         rel["_valid_from"].writeLong(3000L)
                         rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                        rel["op"].vectorFor("put", STRUCT_TYPE, false)
-                            .vectorFor("x", I64.arrowType, false)
-                            .writeLong(2)
+                        rel["op"].writeObject(TaggedValue("put".kw, mapOf("x" to 2L)))
                         rel.endRow()
                         afterFirst.importData(3000L, rel)
                     }.use { afterSecond ->
@@ -109,7 +101,7 @@ class LiveTableTest {
         rel["_system_from"].writeLong(systemFrom)
         rel["_valid_from"].writeLong(validFrom)
         rel["_valid_to"].writeLong(validTo)
-        rel["op"].vectorFor("put", STRUCT_TYPE, false).endStruct()
+        rel["op"].writeObject(TaggedValue("put".kw, emptyMap<String, Any>()))
         rel.endRow()
     }
 
@@ -196,7 +188,7 @@ class LiveTableTest {
         iidVec.writeBytes(iid)
         validFromVec.writeLong(0)
         validToVec.writeLong(Long.MAX_VALUE)
-        opVec.vectorFor("put", STRUCT_TYPE, false).vectorFor("foo", I64.arrowType, false).writeLong(foo)
+        opVec.writeObject(TaggedValue("put".kw, mapOf("foo" to foo)))
         endOps(1)
     }
 

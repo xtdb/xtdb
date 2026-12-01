@@ -310,7 +310,12 @@ class DenseUnionVector private constructor(
     }
 
     override fun writeObject(obj: Any?) =
-        legWriter(obj.toArrowType(), false).writeObject(obj)
+        if (obj is TaggedValue) {
+            val value = obj.value
+            vectorFor(obj.tag.sym.toString(), value.toArrowType(), value == null).writeObject(value)
+        } else {
+            legWriter(obj.toArrowType(), false).writeObject(obj)
+        }
 
     // DUV overrides the nullable one because DUVs themselves can't be null.
     override fun writeValue(v: ValueReader) {

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import xtdb.TaggedValue
 import xtdb.api.error.Fault
 import xtdb.arrow.Encoding
 import xtdb.arrow.NULL_TYPE
@@ -17,6 +18,7 @@ import xtdb.arrow.RunEndEncodedVector
 import xtdb.arrow.RunEndWidth
 import xtdb.arrow.STRUCT_TYPE
 import xtdb.arrow.VectorType.Companion.I64
+import xtdb.kw
 import xtdb.trie.EventOp.DELETE
 import xtdb.trie.EventOp.ERASE
 import xtdb.trie.EventOp.PUT
@@ -38,8 +40,7 @@ class EventRowPointerTest {
             this["_valid_from"].writeLong(0)
             this["_valid_to"].writeLong(10)
 
-            if (op == PUT) this["op"].vectorFor("put", STRUCT_TYPE, false).writeObject(mapOf("x" to 0L))
-            else this["op"][op.name.lowercase()].writeNull()
+            this["op"].writeObject(TaggedValue(op.name.lowercase().kw, if (op == PUT) mapOf("x" to 0L) else null))
 
             endRow()
         }
@@ -98,7 +99,7 @@ class EventRowPointerTest {
                 rel["_system_from"].writeLong(0)
                 rel["_valid_from"].writeLong(0)
                 rel["_valid_to"].writeLong(10)
-                rel["op"].vectorFor("bogus", NULL_TYPE, true).writeNull()
+                rel["op"].writeObject(TaggedValue("bogus".kw, null))
                 rel.endRow()
 
                 val ex = assertThrows<Fault> { opsOf(rel) }
@@ -127,7 +128,7 @@ class EventRowPointerTest {
                 rel["_system_from"].writeLong((iids.size - idx).toLong())
                 rel["_valid_from"].writeLong(0)
                 rel["_valid_to"].writeLong(10)
-                rel["op"].vectorFor("put", STRUCT_TYPE, false).writeObject(mapOf("x" to 0L))
+                rel["op"].writeObject(TaggedValue("put".kw, mapOf("x" to 0L)))
                 rel.endRow()
             }
         }

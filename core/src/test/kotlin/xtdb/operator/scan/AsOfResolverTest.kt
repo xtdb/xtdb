@@ -19,9 +19,10 @@ import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import xtdb.TaggedValue
 import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
-import xtdb.arrow.STRUCT_TYPE
+import xtdb.kw
 import xtdb.operator.scan.BitemporalConsumer.RelBuilder
 import xtdb.trie.EventRowPointer
 import xtdb.trie.LeafPointer
@@ -73,10 +74,7 @@ class AsOfResolverTest {
         this["_valid_from"].writeLong(ev.validFrom)
         this["_valid_to"].writeLong(ev.validTo)
 
-        // `writeObject` rather than writing the struct's child directly: writing the grandchild leaves the
-        // struct row unfinished, so the union's leg is never set and `op` doesn't read back as "put"
-        if (ev.op == "put") this["op"].vectorFor("put", STRUCT_TYPE, false).writeObject(mapOf("x" to ev.x))
-        else this["op"][ev.op].writeNull()
+        this["op"].writeObject(TaggedValue(ev.op.kw, if (ev.op == "put") mapOf("x" to ev.x) else null))
 
         endRow()
     }
