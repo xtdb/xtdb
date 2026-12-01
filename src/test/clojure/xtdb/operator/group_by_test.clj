@@ -619,6 +619,27 @@
                           (tu/query-ra '[:group-by {:columns [{min (min a)}]}
                                          [:table {:rows [{:a 32} {:a "foo"}]}]]))))
 
+(t/deftest test-min-max-refuses-an-unordered-type
+  (doseq [agg '[min max]]
+    (t/is (anomalous? [:unsupported :xtdb.group-by/unsupported-min-max-type #"Unsupported type in min/max aggregate"]
+                      (tu/query-ra [:group-by {:columns [{'n (list agg 'a)}]}
+                                    '[::tu/pages {a #xt/type :bool} [[{:a true} {:a false}]]]]))
+          (str agg))))
+
+(t/deftest test-min-max-f64-nan-and-signed-zero
+  (t/is (= #{["nan-first" "NaN" "NaN"]
+             ["nan-later" "1.0" "3.0"]
+             ["neg-zero-first" "-0.0" "-0.0"]
+             ["pos-zero-first" "0.0" "0.0"]}
+           (->> (tu/query-ra '[:group-by {:columns [g {mn (min v)} {mx (max v)}]}
+                               [::tu/pages {g #xt/type :utf8, v #xt/type :f64}
+                                [[{:g "nan-first" :v ##NaN} {:g "nan-first" :v 3.0}
+                                  {:g "nan-later" :v 3.0} {:g "nan-later" :v ##NaN} {:g "nan-later" :v 1.0}
+                                  {:g "neg-zero-first" :v -0.0} {:g "neg-zero-first" :v 0.0}
+                                  {:g "pos-zero-first" :v 0.0} {:g "pos-zero-first" :v -0.0}]]]])
+                ;; compared as strings: `=` equates -0.0 with 0.0, and never NaN with itself
+                (into #{} (map (fn [{:keys [g mn mx]}] [g (str mn) (str mx)])))))))
+
 (t/deftest test-min-max-strings
   (t/is (= [{:mn "apple" :mx "cherry"}]
            (tu/query-ra '[:group-by {:columns [{mn (min a)} {mx (max a)}]}
