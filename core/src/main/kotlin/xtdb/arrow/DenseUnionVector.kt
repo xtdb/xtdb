@@ -394,24 +394,26 @@ class DenseUnionVector private constructor(
     override fun rowCopier0(src: VectorReader): RowCopier =
         when {
             src is DenseUnionVector -> {
-                class LegCopier(val src: VectorReader, val dest: LegVector) {
-                    // TODO cut down on double rowCopiers here
-                    val copier = this.src.rowCopier(this.dest)
-                    val innerCopier = this.src.rowCopier(this.dest.inner)
+                class LegCopier(val src: VectorReader, val dest: Vector) {
+                    val innerCopier = this.src.rowCopier(this.dest)
                 }
 
                 object : RowCopier {
-                    val pairs = src.legVectors.mapIndexed { typeId, leg -> 
-                        val destTypeId = legTypeId(src.names[typeId], leg.arrowType, leg.nullable)
-                        leg to LegVector(destTypeId.toByte(), legVectors[destTypeId])
+                    val pairs = src.legVectors.mapIndexed { typeId, leg ->
+                        leg to legTypeId(src.names[typeId], leg.arrowType, leg.nullable)
                     }
-                    val destTypeIds = ByteArray(pairs.size) { pairs[it].second.typeId }
-                    val copiers = pairs.map { (srcLeg, destLeg) -> LegCopier(srcLeg, destLeg) }
+                    val destTypeIds = ByteArray(pairs.size) { pairs[it].second.toByte() }
+                    val copiers = pairs.map { (srcLeg, destTypeId) -> LegCopier(srcLeg, legVectors[destTypeId]) }
 
                     override fun copyRow(srcIdx: Int) {
                         val typeId = src.getTypeId(srcIdx).toInt()
-
-                        if (typeId < 0) writeUndefined() else copiers[typeId].copier.copyRow(src.getOffset(srcIdx))
+                        if (typeId < 0) {
+                            writeUndefined()
+                        } else {
+                            val legCopier = copiers[typeId]
+                            appendSlot(destTypeIds[typeId], legCopier.dest.valueCount)
+                            legCopier.innerCopier.copyRow(src.getOffset(srcIdx))
+                        }
                     }
 
                     override fun copyRows(sel: IntArray) {
@@ -426,7 +428,7 @@ class DenseUnionVector private constructor(
 
                         val legSels = Array(copiers.size) { IntArray(legSelSizes[it]) }
                         val legSelIdxs = IntArray(copiers.size)
-                        val destOffsets = IntArray(copiers.size) { copiers[it].dest.inner.valueCount }
+                        val destOffsets = IntArray(copiers.size) { copiers[it].dest.valueCount }
 
                         val destStart = this@DenseUnionVector.valueCount
                         ensureCapacity(destStart + sel.size)
@@ -456,7 +458,7 @@ class DenseUnionVector private constructor(
                             val destTypeBuffer = this@DenseUnionVector.typeBuffer
                             val srcOffsetBuffer = src.offsetBuffer
                             val destOffsetBuffer = this@DenseUnionVector.offsetBuffer
-                            val destOffsets = IntArray(pairs.size) { pairs[it].second.inner.valueCount }
+                            val destOffsets = IntArray(copiers.size) { copiers[it].dest.valueCount }
 
                             val destStart = this@DenseUnionVector.valueCount
                             ensureCapacity(destStart + len)
@@ -486,8 +488,30 @@ class DenseUnionVector private constructor(
             
 
             else -> {
-                val typeId = legTypeId(src.arrowType.toLeg(), src.arrowType, src.nullable)
-                src.rowCopier(LegVector(typeId.toByte(), legVectors[typeId]))
+                val typeId = legTypeId(src.arrowType.toLeg(), src.arrowType, src.nullable).toByte()
+                val leg = legVectors[typeId.toInt()]
+                val legCopier = src.rowCopier(leg)
+
+                object : RowCopier {
+                    private inline fun copyThenAppendSlots(n: Int, copyToLeg: () -> Unit) {
+                        val destStart = valueCount
+                        val legStart = leg.valueCount
+                        copyToLeg()
+                        ensureCapacity(destStart + n)
+                        repeat(n) { i ->
+                            typeBuffer[destStart + i] = typeId
+                            offsetBuffer[destStart + i] = legStart + i
+                        }
+                        valueCount = destStart + n
+                    }
+
+                    override fun copyRow(srcIdx: Int) = copyThenAppendSlots(1) { legCopier.copyRow(srcIdx) }
+
+                    override fun copyRows(sel: IntArray) = copyThenAppendSlots(sel.size) { legCopier.copyRows(sel) }
+
+                    override fun copyRange(startIdx: Int, len: Int) =
+                        copyThenAppendSlots(len) { legCopier.copyRange(startIdx, len) }
+                }
             }
         }
 
