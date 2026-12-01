@@ -209,6 +209,17 @@ class DenseUnionVectorTest {
     }
 
     @Test
+    fun `list count and start index read each row's own leg`() {
+        openDuv(listOf(listOf(1L, 2L), "x", listOf(3L, 4L, 5L), Undefined, setOf(6L))).use { duv ->
+            val rows = intArrayOf(0, 2, 4)
+
+            assertEquals(listOf("list", "list", "set"), rows.map { duv.getLeg(it) })
+            assertEquals(listOf(2, 3, 1), rows.map { duv.getListCount(it) })
+            assertEquals(listOf(0, 2, 0), rows.map { duv.getListStartIndex(it) })
+        }
+    }
+
+    @Test
     fun `scalar into DUV #3609`() {
         IntVector.open(allocator, false).use { myIntVec ->
             myIntVec.writeInt(32)

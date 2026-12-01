@@ -260,6 +260,9 @@ class DenseUnionVector private constructor(
     override fun getAsDouble(idx: Int): Double = leg(idx)!!.getAsDouble(getOffset(idx))
     override fun getBytes(idx: Int): ByteBuffer = leg(idx)!!.getBytes(getOffset(idx))
 
+    override fun getListCount(idx: Int) = leg(idx)!!.getListCount(getOffset(idx))
+    override fun getListStartIndex(idx: Int) = leg(idx)!!.getListStartIndex(getOffset(idx))
+
     override fun ensureCapacity(valueCount: Int) {
         typeBuffer.ensureCapacity(valueCount.toLong())
         offsetBuffer.ensureCapacity(valueCount.toLong() * Int.SIZE_BYTES)
