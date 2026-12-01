@@ -5,13 +5,15 @@
             [clojure.test.check.generators :as tcg]
             [clojure.test.check.properties :as tcp]
             [clojure.tools.logging :as log]
+            [xtdb.error :as err]
             [xtdb.expression :as expr]
             [xtdb.test-util :as tu]
             [xtdb.time :as time]
             [xtdb.types :as types]
             [xtdb.vector.reader :as vr]
             [xtdb.vector.writer :as vw])
-  (:import (java.nio ByteBuffer)
+  (:import (java.math BigDecimal RoundingMode)
+           (java.nio ByteBuffer)
            (java.time Duration Instant InstantSource LocalDate LocalDateTime LocalTime Period ZoneId ZonedDateTime)
            (java.time.temporal ChronoUnit)
            org.apache.arrow.vector.types.TimeUnit
@@ -1657,16 +1659,33 @@
                  (run-mod (map ->x [7.5 -7.5 7.5 -7.5]) [2 2 -2 -2]))
               (str res-type))))
 
-    (t/testing "a zero divisor raises"
-      (doseq [[x y] [[(int 7) (int 0)] [7 0]]]
+    (t/testing "a zero divisor raises division-by-zero, whatever the dividend"
+      (doseq [[x y] [[(int 7) (int 0)] [7 0]
+                     [7.5 0.0] [7.5 -0.0] [(float 7.5) (float 0.0)] [7.5 0] [7 0.0]
+                     [0.0 0.0] [##NaN 0.0] [##Inf 0.0] [##-Inf -0.0]]]
         (t/is (anomalous? [:incorrect ::expr/division-by-zero]
                           (run-mod [x] [y]))
-              (pr-str [x y])))
-
-      (doseq [[x y] [[7.5 0.0] [(float 7.5) (float 0.0)] [7.5 0] [7 0.0]]]
-        (t/is (anomalous? [:incorrect nil]
-                          (run-mod [x] [y]))
               (pr-str [x y]))))
+
+    (letfn [(->bits [xs] (mapv #(Double/doubleToLongBits (double %)) xs))
+            (res-bits [x y] (->bits (:res (run-mod x y))))]
+      (t/testing "a NaN argument, or an infinite dividend, gives NaN"
+        (doseq [[x y] [[##NaN 2.0] [7.0 ##NaN] [##NaN ##Inf] [##Inf 2.0] [##-Inf -2.0] [##Inf ##Inf]
+                       [(unchecked-float ##NaN) (float 2.0)] [(unchecked-float ##Inf) (float 2.0)]]]
+          (t/is (= (->bits [##NaN]) (res-bits [x] [y]))
+                (pr-str [x y]))))
+
+      (t/is (= (->bits [7.0 ##Inf ##-Inf -7.0 0.0 -0.0])
+               (res-bits [7.0 -7.0 7.0 -7.0 0.0 0.0] [##Inf ##Inf ##-Inf ##-Inf ##Inf ##-Inf]))
+            "a finite dividend over an infinite divisor takes the floored result")
+
+      (t/is (= {:res [Float/POSITIVE_INFINITY], :res-type #xt/type :f32}
+               (run-mod [(float -7.0)] [(unchecked-float ##Inf)]))
+            "an infinite f32 result")
+
+      (t/is (= (->bits [0.0 -0.0 0.0 -0.0])
+               (res-bits [-4.0 4.0 -0.0 0.0] [2.0 -2.0 2.0 -2.0]))
+            "a zero result takes the divisor's sign"))
 
     (t/testing "a mod result feeds a comparison"
       (doseq [x [(int 7) 7 (float 7.5) 7.5]]
@@ -1675,14 +1694,30 @@
                    (run-projection rel '(> (mod x 2) 0)))
                 (pr-str x)))))))
 
+(defn- floored-mod-ref
+  "Python's float `%`: the exact floored remainder, rounded once, a zero taking the divisor's sign."
+  ^double [^double x ^double y]
+  (cond
+    (zero? y) (throw (err/incorrect ::expr/division-by-zero "division by zero"))
+    (or (Double/isNaN x) (Double/isNaN y) (Double/isInfinite x)) Double/NaN
+    (Double/isInfinite y) (cond (zero? x) (Math/copySign 0.0 y)
+                                (= (pos? x) (pos? y)) x
+                                :else y)
+    :else (let [bx (BigDecimal. x)
+                by (BigDecimal. y)
+                r (.subtract bx (.multiply by (.divide bx by 0 RoundingMode/FLOOR)))]
+            (if (zero? (.signum r))
+              (Math/copySign 0.0 y)
+              (.doubleValue r)))))
+
 (defn- double-outcome [f x y]
   (try
     (Double/doubleToLongBits (f x y))
-    (catch Exception e (class e))))
+    (catch Incorrect e (::err/code (ex-data e)))))
 
-(tct/defspec mod-double-is-equiv-to-core-mod-prop
+(tct/defspec mod-double-is-the-floored-remainder-prop
   (tcp/for-all [x tcg/double, y tcg/double]
-    (= (double-outcome mod x y)
+    (= (double-outcome floored-mod-ref x y)
        (double-outcome #(expr/mod-double %1 %2) x y))))
 
 (defn- int-arg-gen [->int lo hi]
@@ -1698,7 +1733,7 @@
    [:f32 (tcg/fmap unchecked-float tcg/double)]
    [:f64 tcg/double]])
 
-(tct/defspec mod-is-equiv-to-core-mod-cast-to-lub-prop
+(tct/defspec mod-is-equiv-to-its-reference-cast-to-lub-prop
   (tcp/for-all [[x-idx y-idx x y] (tcg/let [x-idx (tcg/choose 0 5)
                                             y-idx (tcg/choose 0 5)
                                             x (second (nth mod-arg-types x-idx))
@@ -1712,17 +1747,18 @@
           expected (try
                      {:res (->bits (case lub-k
                                      (:i8 :i16 :i32 :i64) (mod (long x) (long y))
-                                     :f32 (float (mod (double x) (double y)))
-                                     :f64 (mod (double x) (double y))))
+                                     :f32 (unchecked-float (floored-mod-ref (double x) (double y)))
+                                     :f64 (floored-mod-ref (double x) (double y))))
                       :res-type (case lub-k
                                   :i8 #xt/type :i8, :i16 #xt/type :i16, :i32 #xt/type :i32
                                   :i64 #xt/type :i64, :f32 #xt/type :f32, :f64 #xt/type :f64)}
-                     (catch Exception _ ::throws))
+                     (catch ArithmeticException _ ::expr/division-by-zero)
+                     (catch Incorrect e (::err/code (ex-data e))))
           actual (try
                    (with-open [rel (tu/open-rel {:x [x], :y [y]})]
                      (-> (run-projection rel '(mod x y))
                          (update :res (comp ->bits first))))
-                   (catch Incorrect _ ::throws))]
+                   (catch Incorrect e (::err/code (ex-data e))))]
       (= expected actual))))
 
 (t/deftest test-polymorphic-columns

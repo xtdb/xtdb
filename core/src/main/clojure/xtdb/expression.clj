@@ -1065,12 +1065,18 @@
                     (list (type->cast return-col-type)
                           `(Math/floorMod ~@(with-math-integer-cast return-col-type emitted-args))))}))
 
-;; `clojure.core/mod` over primitive doubles - `mod` has no primitive arity, so calling it boxes
+(defn throw-div-0 []
+  (throw (err/incorrect ::division-by-zero "data exception - division by zero")))
+
 (defn mod-double ^double [^double x ^double y]
-  (let [m (rem x y)]
-    (if (or (zero? m) (= (pos? x) (pos? y)))
-      m
-      (+ m y))))
+  (when (zero? y)
+    (throw-div-0))
+
+  (let [r (Math/IEEEremainder x y)]
+    (cond
+      (zero? r) (Math/copySign 0.0 y)
+      (= (pos? r) (pos? y)) r
+      :else (+ r y))))
 
 (defmethod codegen-call [:mod :num :num] [{:keys [arg-types]}]
   (let [return-type (types/least-upper-bound arg-types)
@@ -1078,12 +1084,9 @@
     {:return-type return-type
      :->call-code (if (isa? types/col-type-hierarchy (types/col-type-head return-col-type) :float)
                     (fn [[x y]]
-                      (list (type->cast return-col-type)
+                      (list (type->unchecked-cast return-col-type)
                             `(mod-double (double ~x) (double ~y))))
                     #(do `(mod ~@%)))}))
-
-(defn throw-div-0 []
-  (throw (err/incorrect ::division-by-zero "data exception - division by zero")))
 
 (defmethod codegen-call [:/ :int :int] [{:keys [arg-types]}]
   (let [return-type (types/least-upper-bound arg-types)]
