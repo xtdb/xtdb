@@ -523,6 +523,74 @@ class DenseUnionVectorTest {
         }
     }
 
+    private fun openLongs(nullable: Boolean, values: List<Long?>) =
+        LongVector(allocator, nullable).apply { values.forEach { writeObject(it) } }
+
+    private val arbLongs: Arb<Pair<Boolean, List<Long?>>> = arbitrary {
+        val nullable = Arb.boolean().bind()
+        val value = Arb.long(-3L..3L).let { if (nullable) it.orNull() else it }
+        nullable to Arb.list(value, 1..40).bind()
+    }
+
+    private fun checkMonoCopySameAsCopyRow(
+        src: LongVector, destRows: List<Any?>, sel: IntArray, copy: (RowCopier) -> Unit
+    ) {
+        openDuv(destRows).use { perRow ->
+            openDuv(destRows).use { batched ->
+                val perRowCopier = src.rowCopier(perRow)
+                sel.forEach { perRowCopier.copyRow(it) }
+
+                copy(src.rowCopier(batched))
+
+                batched.rows.drop(destRows.size) shouldBe sel.map { src.getObject(it) }
+                batched.rows shouldBe perRow.rows
+                batched.legNames shouldBe perRow.legNames
+                batched.typeIds() shouldBe perRow.typeIds()
+                batched.offsets() shouldBe perRow.offsets()
+                batched.legAt(batched.legNames.indexOf("i64")).nullable shouldBe src.nullable
+            }
+        }
+    }
+
+    @Test
+    fun `copyRows from a mono source lays out the same slots and values as copyRow`() = runTest {
+        checkAll(arbitrary {
+            val (nullable, values) = arbLongs.bind()
+            val destRows = Arb.list(arbRow, 0..4).bind()
+            val sel = Arb.list(Arb.int(values.indices), 0..48).bind().toIntArray()
+            val split = Arb.int(0..sel.size).bind()
+            Triple(nullable to values, destRows, sel to split)
+        }) { (src, destRows, selSplit) ->
+            val (sel, split) = selSplit
+
+            openLongs(src.first, src.second).use { srcVec ->
+                checkMonoCopySameAsCopyRow(srcVec, destRows, sel) { copier ->
+                    copier.copyRows(sel.copyOfRange(0, split))
+                    copier.copyRows(sel.copyOfRange(split, sel.size))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `copyRange from a mono source lays out the same slots and values as copyRow`() = runTest {
+        checkAll(arbitrary {
+            val (nullable, values) = arbLongs.bind()
+            val destRows = Arb.list(arbRow, 0..4).bind()
+            val start = Arb.int(0..values.size).bind()
+            val len = Arb.int(0..values.size - start).bind()
+            Triple(nullable to values, destRows, start to len)
+        }) { (src, destRows, range) ->
+            val (start, len) = range
+
+            openLongs(src.first, src.second).use { srcVec ->
+                checkMonoCopySameAsCopyRow(srcVec, destRows, IntArray(len) { start + it }) { copier ->
+                    copier.copyRange(start, len)
+                }
+            }
+        }
+    }
+
     @Test
     fun `getAsLong and readAsLong read each row through its own integer leg`() {
         DenseUnionVector(
