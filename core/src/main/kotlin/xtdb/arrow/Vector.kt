@@ -108,7 +108,6 @@ sealed class Vector : VectorReader, VectorWriter {
     }
 
     override fun rowCopier(dest: VectorWriter): RowCopier {
-        if (dest is DenseUnionVector.LegVector) return dest.rowCopierFrom(this)
         if (dest is DenseUnionVector) return dest.rowCopier0(this)
 
         check(dest is Vector) { "can only copy to another Vector, got ${dest::class}" }

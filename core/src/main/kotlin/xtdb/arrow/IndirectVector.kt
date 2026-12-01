@@ -37,7 +37,9 @@ class IndirectVector(internal val inner: VectorReader, internal val sel: VectorI
 
     override val keyNames get() = inner.keyNames
     override val legNames get() = inner.legNames
-    override fun vectorForOrNull(name: String) = inner.vectorForOrNull(name)?.let { IndirectVector(it, sel) }
+    /** A union's leg is in the leg's own rows, which this selection doesn't address, so it comes back unselected: see [getLegOffset]. */
+    override fun vectorForOrNull(name: String): VectorReader? =
+        inner.vectorForOrNull(name)?.let { if (inner.arrowType is ArrowType.Union) it else IndirectVector(it, sel) }
 
     override fun getLeg(idx: Int) = inner.getLeg(sel[idx])
     override fun getTypeId(idx: Int) = inner.getTypeId(sel[idx])

@@ -15,8 +15,11 @@ fun computeHlls(opRdr: VectorReader, fromIdx: Int, toIdx: Int): Map<ColumnName, 
     return putRdr.keyNames.orEmpty().associateWith { col ->
         val rdr = putRdr.vectorFor(col)
         createHLL().also { hll ->
-            for (i in fromIdx..<toIdx)
-                if (opRdr.getLeg(i) == "put" && !rdr.isNull(i)) hll.add(rdr, i)
+            for (i in fromIdx..<toIdx) {
+                if (opRdr.getLeg(i) != "put") continue
+                val putIdx = opRdr.getLegOffset(i)
+                if (!rdr.isNull(putIdx)) hll.add(rdr, putIdx)
+            }
         }
     }
 }

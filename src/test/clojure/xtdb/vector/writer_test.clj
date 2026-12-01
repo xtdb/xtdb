@@ -219,11 +219,10 @@
   (with-open [rel (tu/open-rel)]
     (let [some-nested-structs [{:foo {:bibble true} :bar {:baz -4113466} :flib {:true false}}
                                {:foo {:bibble true}  :bar {:baz 1001}}]
-          col-writer (.vectorFor rel "my-column" #xt.arrow/type :union false)
-          struct-wtr (.vectorFor col-writer "struct" #xt.arrow/type :struct false)]
-      (.writeObject struct-wtr (first some-nested-structs))
+          col-writer (.vectorFor rel "my-column" #xt.arrow/type :union false)]
+      (.writeObject col-writer (first some-nested-structs))
       (.endRow rel)
-      (.writeObject struct-wtr (second some-nested-structs))
+      (.writeObject col-writer (second some-nested-structs))
       (.endRow rel)
 
       (t/is (= [{:my-column {:flib {:true false}, :foo {:bibble true}, :bar {:baz -4113466}}}

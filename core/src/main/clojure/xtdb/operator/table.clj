@@ -14,7 +14,7 @@
            (org.apache.arrow.memory BufferAllocator)
            (org.apache.arrow.vector.types.pojo ArrowType$Union)
            (xtdb.api ICursor)
-           (xtdb.arrow ListExpression Relation RelationReader RelationWriter Vector VectorType VectorWriter)))
+           (xtdb.arrow ListExpression Relation RelationReader RelationWriter Vector VectorReader VectorType VectorWriter)))
 
 (s/def ::output-cols (s/coll-of ::lp/column :kind vector?))
 (s/def ::rows (s/coll-of (s/or :map (s/map-of simple-ident? any?)
@@ -182,15 +182,26 @@
                   (let [vec-rdr (.vectorForOrNull args (str (symbol param)))
                         list-rdr (cond-> vec-rdr
                                    (instance? ArrowType$Union (.getArrowType vec-rdr)) (.vectorFor "list"))
-                        el-rdr (some-> list-rdr (.getListElements))
-                        el-struct-rdr (cond-> el-rdr
-                                              (instance? ArrowType$Union (.getArrowType el-rdr)) (.vectorFor "struct"))]
+                        ^VectorReader el-rdr (some-> list-rdr (.getListElements))
+                        el-union? (instance? ArrowType$Union (.getArrowType el-rdr))
+                        ^VectorReader el-struct-rdr (cond-> el-rdr el-union? (.vectorFor "struct"))
+                        el-count (.getValueCount el-rdr)]
 
                     (util/with-close-on-catch [slices (java.util.LinkedHashMap.)]
                       (doseq [k (.getKeyNames el-struct-rdr)
-                              :when (contains? vec-types (symbol k))]
-                        (.put slices k (.openSlice (.vectorFor el-struct-rdr k) allocator)))
-                      (vr/keyed-rel-reader slices (.getValueCount el-rdr)))))}))
+                              :when (contains? vec-types (symbol k))
+                              :let [col (.vectorFor el-struct-rdr k)]]
+                        (if el-union?
+                          (let [out-col (Vector/open allocator (VectorType/maybe (.getType col)))
+                                _ (.put slices k out-col)
+                                copier (.rowCopier col out-col)]
+                            (dotimes [idx el-count]
+                              (if (= "struct" (.getLeg el-rdr idx))
+                                (.copyRow copier (.getLegOffset el-rdr idx))
+                                (.writeNull out-col))))
+
+                          (.put slices k (.openSlice col allocator))))
+                      (vr/keyed-rel-reader slices el-count))))}))
 
 (defmethod lp/emit-expr :table [{:keys [opts]} emit-opts]
   (let [{:keys [rows column param]} opts

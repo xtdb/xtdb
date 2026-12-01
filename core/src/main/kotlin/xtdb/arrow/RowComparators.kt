@@ -91,13 +91,9 @@ private class UnionLegs(private val union: DenseUnionVector, private val build: 
 private fun rowPairs(l: VectorReader, r: VectorReader, leaf: (Vector, Vector) -> IntBinaryOperator): IntBinaryOperator =
     when {
         l is IndirectVector -> rowPairs(l.inner, r, leaf).mapLeft(l.sel::getIndex)
-        l is DenseUnionVector.LegReader -> rowPairs(l.inner, r, leaf).mapLeft(l::getOffset)
-        l is DenseUnionVector.LegVector -> rowPairs(l.reader, r, leaf)
         l is RunEndEncodedVector -> rowPairs(l.runValues, r, leaf).mapLeft(l::runIdx)
 
         r is IndirectVector -> rowPairs(l, r.inner, leaf).mapRight(r.sel::getIndex)
-        r is DenseUnionVector.LegReader -> rowPairs(l, r.inner, leaf).mapRight(r::getOffset)
-        r is DenseUnionVector.LegVector -> rowPairs(l, r.reader, leaf)
         r is RunEndEncodedVector -> rowPairs(l, r.runValues, leaf).mapRight(r::runIdx)
 
         l is DenseUnionVector -> {

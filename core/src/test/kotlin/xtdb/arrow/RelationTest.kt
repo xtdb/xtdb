@@ -170,10 +170,15 @@ class RelationTest {
         val utf8Leg = duv.vectorFor("utf8")
 
         i32Leg.writeInt(12)
+        duv.endLeg(i32Leg)
         utf8Leg.writeObject("hello")
+        duv.endLeg(utf8Leg)
         utf8Leg.writeObject("world!")
+        duv.endLeg(utf8Leg)
         i32Leg.writeInt(34)
+        duv.endLeg(i32Leg)
         utf8Leg.writeNull()
+        duv.endLeg(utf8Leg)
 
         val duvValues = listOf(12, "hello", "world!", 34, null)
 

@@ -461,9 +461,9 @@ class OpenTx
         private val validFromVec = tx.validFromVec
         private val validToVec = tx.validToVec
         private val opVec = tx.opVec
-        private val putLeg by lazy(LazyThreadSafetyMode.NONE) { opVec.vectorFor("put", STRUCT_TYPE, false).inner }
-        private val deleteLeg = opVec["delete"].inner
-        private val eraseLeg = opVec["erase"].inner
+        private val putLeg by lazy(LazyThreadSafetyMode.NONE) { opVec.vectorFor("put", STRUCT_TYPE, false) }
+        private val deleteLeg = opVec["delete"]
+        private val eraseLeg = opVec["erase"]
 
         /** The document-column sink for a put: write the doc's columns here, between the id/valid-time writes and [endPut]. */
         val putDocWriter: VectorWriter by lazy(LazyThreadSafetyMode.NONE) { putLeg }
