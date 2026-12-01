@@ -11,7 +11,6 @@ import org.apache.arrow.vector.types.pojo.FieldType
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import xtdb.util.safelyOpening
 import java.nio.ByteBuffer
@@ -350,6 +349,4 @@ class RunEndEncodedVector private constructor(
         valueCount = 0
         runIdxHint = 0
     }
-
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
 }

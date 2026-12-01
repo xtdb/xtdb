@@ -11,6 +11,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.api.query.IKeyFn.KeyFn.SNAKE_CASE_STRING
 import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.hash.hashTo
 import xtdb.test.AllocatorResolver
 import xtdb.util.Hasher
 

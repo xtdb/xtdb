@@ -7,6 +7,7 @@ import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.metadata.DoubleMinMax
 import xtdb.bloom.RoaringSerializer
 import xtdb.bloom.bloomPositions
+import xtdb.hash.hashTo
 import xtdb.trie.RowIndex
 import xtdb.util.Hasher
 import java.nio.ByteBuffer

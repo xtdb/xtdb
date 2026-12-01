@@ -10,7 +10,6 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.BOOL
-import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import org.apache.arrow.vector.BitVector as ArrowBitVector
 import org.apache.arrow.vector.types.pojo.ArrowType.Bool.INSTANCE as BIT_TYPE
@@ -143,8 +142,6 @@ class BitVector private constructor(
 
     override fun openSlice(al: BufferAllocator) =
         BitVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
-
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other is BitVector) IntBinaryOperator { l, r -> b3(getBoolean(l) == other.getBoolean(r)) } else null
     override fun compareRows(other: Vector, zone: ZoneId) = if (other is BitVector) IntBinaryOperator { l, r -> getBoolean(l).compareTo(other.getBoolean(r)) } else null

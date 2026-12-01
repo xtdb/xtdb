@@ -11,7 +11,6 @@ import org.apache.arrow.vector.types.pojo.Field
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Listy
-import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import xtdb.util.closeOnCatch
 import org.apache.arrow.vector.complex.FixedSizeListVector as ArrowFixedSizeListVector
@@ -212,8 +211,6 @@ class FixedSizeListVector private constructor(
                 FixedSizeListVector(al, listSize, validityBuffer, elVector, valueCount)
             }
         }
-
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other is ListVector || other is FixedSizeListVector) equiLists(this, other, zone) else null
 }

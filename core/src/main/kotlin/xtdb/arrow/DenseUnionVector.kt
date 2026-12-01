@@ -14,7 +14,6 @@ import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Companion.fromLegs
 import xtdb.arrow.agg.GroupMapping
 import xtdb.api.error.Unsupported
-import xtdb.hash.perRowHashes
 import xtdb.kw
 import xtdb.util.Hasher
 import xtdb.util.safeMap
@@ -532,6 +531,4 @@ class DenseUnionVector private constructor(
         repeat(nextOffsets.size()) { nextOffsets[it] = 0 }
         valueCount = 0
     }
-
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
 }

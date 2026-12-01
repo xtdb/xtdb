@@ -4,6 +4,7 @@ import org.apache.arrow.memory.util.hash.MurmurHasher.combineHashCode
 import xtdb.arrow.IntVector
 import xtdb.arrow.RelationReader
 import xtdb.arrow.VectorReader
+import xtdb.hash.hashTo
 import xtdb.trie.ColumnName
 import xtdb.util.Hasher
 

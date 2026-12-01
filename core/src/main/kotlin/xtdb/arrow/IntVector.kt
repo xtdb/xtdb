@@ -1,13 +1,11 @@
 package xtdb.arrow
 
-import com.carrotsearch.hppc.DoubleArrayList
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.I32
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.hash.addDoubles
 import xtdb.util.Hasher
 import xtdb.util.closeOnCatch
 
@@ -103,6 +101,4 @@ class IntVector private constructor(
                 IntVector(al, valueCount, validityBuffer, dataBuffer)
             }
         }
-
-    override fun doublesTo(out: DoubleArrayList, sel: IntArray?) = out.addDoubles(valueCount, sel) { dataBuffer.getInt(it).toDouble() }
 }

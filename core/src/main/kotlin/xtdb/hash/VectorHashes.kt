@@ -1,11 +1,79 @@
 package xtdb.hash
 
-import com.carrotsearch.hppc.DoubleArrayList
 import org.apache.arrow.memory.util.ArrowBufPointer.NULL_HASH_CODE
 import xtdb.arrow.*
 import xtdb.util.Hasher
 
-internal fun perRowHashes(vec: VectorReader, out: IntVector, sel: IntArray?, hasher: Hasher) {
+/**
+ * Appends `hashCode(row, hasher)` to [out] for each row of [sel] in order, or else for each row of this vector.
+ * [out] must be non-nullable.
+ */
+fun VectorReader.hashTo(out: IntVector, hasher: Hasher, sel: IntArray? = null) = readerHashes(this, out, hasher, sel)
+
+private fun readerHashes(rdr: VectorReader, out: IntVector, hasher: Hasher, sel: IntArray?) {
+    when (rdr) {
+        is Vector -> vectorHashes(rdr, out, hasher, sel)
+
+        is IndirectVector -> readerHashes(rdr.inner, out, hasher, if (sel != null) rdr.sel.select(sel) else rdr.sel.idxs)
+
+        else -> perRowHashes(rdr, out, sel, hasher)
+    }
+}
+
+private fun vectorHashes(vec: Vector, out: IntVector, hasher: Hasher, sel: IntArray?) {
+    when (vec) {
+        is MonoVector -> monoHashes(vec, out, hasher, sel)
+        is DenseUnionVector, is RunEndEncodedVector -> perRowHashes(vec, out, sel, hasher)
+    }
+}
+
+private fun monoHashes(vec: MonoVector, out: IntVector, hasher: Hasher, sel: IntArray?) {
+    when (vec) {
+        is FixedWidthVector -> fixedWidthHashes(vec, out, hasher, sel)
+        is VariableWidthVector -> variableWidthHashes(vec, out, sel, hasher)
+
+        is ExtensionVector -> when (vec) {
+            is KeywordVector, is UriVector, is UuidVector, is TransitVector,
+            is OidVector, is RegClassVector, is RegProcVector,
+            is IntervalMonthDayMicroVector, is TsTzRangeVector -> readerHashes(vec.inner, out, hasher, sel)
+
+            is SetVector -> perRowHashes(vec, out, sel, hasher)
+        }
+
+        is BitVector, is NullVector, is ListVector, is FixedSizeListVector, is StructVector, is MapVector ->
+            perRowHashes(vec, out, sel, hasher)
+    }
+}
+
+private fun fixedWidthHashes(vec: FixedWidthVector, out: IntVector, hasher: Hasher, sel: IntArray?) {
+    when (vec) {
+        is NumericVector -> numericHashes(vec, out, hasher, sel)
+
+        is DateDayVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+        is DateMilliVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+        is TimestampLocalVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+        is TimestampTzVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+        is DurationVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+
+        is FixedSizeBinaryVector, is Time32Vector, is Time64Vector,
+        is IntervalYearMonthVector, is IntervalDayTimeVector, is IntervalMonthDayNanoVector ->
+            rawBytesHashes(vec, out, sel, hasher)
+    }
+}
+
+private fun numericHashes(vec: NumericVector, out: IntVector, hasher: Hasher, sel: IntArray?) {
+    when (vec) {
+        is ByteVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+        is ShortVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+        is IntVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+        is LongVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+        is FloatVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+        is DoubleVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+        is DecimalVector -> out.writeHashes(vec, sel) { vec.hashCode0(it, hasher) }
+    }
+}
+
+private fun perRowHashes(vec: VectorReader, out: IntVector, sel: IntArray?, hasher: Hasher) {
     out.writeInts(sel?.size ?: vec.valueCount) { i -> vec.hashCode(if (sel == null) i else sel[i], hasher) }
 }
 
@@ -16,16 +84,19 @@ private inline fun IntVector.writeHashes(
     if (validity != null && !validity.getBoolean(idx)) NULL_HASH_CODE else hash(idx)
 }
 
+private inline fun IntVector.writeHashes(vec: FixedWidthVector, sel: IntArray?, hash: (idx: Int) -> Int) =
+    writeHashes(vec.validityBuffer, vec.valueCount, sel, hash)
+
 /**
  * For the fixed-width types that keep [FixedWidthVector]'s default `hashCode0`, which hashes each row's bytes.
  */
-internal fun rawBytesHashes(vec: FixedWidthVector, out: IntVector, sel: IntArray?, hasher: Hasher) {
+private fun rawBytesHashes(vec: FixedWidthVector, out: IntVector, sel: IntArray?, hasher: Hasher) {
     val data = vec.dataBuffer
     val width = vec.byteWidth
     out.writeHashes(vec.validityBuffer, vec.valueCount, sel) { data.hashCode(hasher, it * width, width) }
 }
 
-internal fun variableWidthHashes(vec: VariableWidthVector, out: IntVector, sel: IntArray?, hasher: Hasher) {
+private fun variableWidthHashes(vec: VariableWidthVector, out: IntVector, sel: IntArray?, hasher: Hasher) {
     val offsets = vec.offsetBuffer
     val data = vec.dataBuffer
 
@@ -33,29 +104,4 @@ internal fun variableWidthHashes(vec: VariableWidthVector, out: IntVector, sel: 
         val start = offsets.getInt(it)
         data.hashCode(hasher, start, offsets.getInt(it + 1) - start)
     }
-}
-
-internal inline fun DoubleArrayList.addDoubles(valueCount: Int, sel: IntArray?, get: (idx: Int) -> Double) {
-    val n = sel?.size ?: valueCount
-    ensureCapacity(elementsCount + n)
-    for (i in 0 until n) add(get(if (sel == null) i else sel[i]))
-}
-
-internal fun IntVector.writeDoubleHashes(validity: BitBuffer?, sel: IntArray?, doubles: DoubleArrayList, hasher: Hasher) {
-    val values = doubles.buffer
-    writeInts(doubles.size()) { i ->
-        val idx = if (sel == null) i else sel[i]
-        if (validity != null && !validity.getBoolean(idx)) NULL_HASH_CODE else hasher.hash(values[i])
-    }
-}
-
-/**
- * For the types whose `hashCode0` is `hasher.hash(d)` of a per-row double `d`.
- * [doublesTo] appends one double per row of [sel] (else of [vec]); a null row's double is ignored.
- */
-internal inline fun doubleHashes(
-    vec: FixedWidthVector, out: IntVector, sel: IntArray?, hasher: Hasher, doublesTo: (DoubleArrayList) -> Unit
-) {
-    val doubles = DoubleArrayList(sel?.size ?: vec.valueCount).also(doublesTo)
-    out.writeDoubleHashes(vec.validityBuffer, sel, doubles, hasher)
 }

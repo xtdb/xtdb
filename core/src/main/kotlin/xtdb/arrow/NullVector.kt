@@ -10,7 +10,6 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.*
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import org.apache.arrow.vector.NullVector as ArrowNullVector
 
@@ -104,6 +103,4 @@ class NullVector(
     }
 
     override fun openSlice(al: BufferAllocator) = NullVector(nullable, valueCount)
-
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
 }

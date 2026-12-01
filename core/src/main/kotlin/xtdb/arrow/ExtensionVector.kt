@@ -13,7 +13,7 @@ import xtdb.arrow.extensions.XtExtensionVector
 import java.nio.ByteBuffer
 
 sealed class ExtensionVector : MonoVector() {
-    protected abstract val inner: MonoVector
+    internal abstract val inner: MonoVector
 
     final override var nullable: Boolean
         get() = inner.nullable
