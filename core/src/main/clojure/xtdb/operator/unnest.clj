@@ -42,24 +42,23 @@
                                          vec-rdr (.vectorForOrNull in-rel from-column-name)
                                          vec-type (.getArrowType vec-rdr)
 
-                                         el-copier-at
+                                         rdrs+copiers
                                          (condp instance? vec-type
                                            ArrowType$List
-                                           (constantly (.rowCopier (.getListElements vec-rdr) out-vec))
+                                           [[vec-rdr (-> (.getListElements vec-rdr)
+                                                         (.rowCopier out-vec))]]
 
                                            SetType
-                                           (constantly (.rowCopier (.getListElements vec-rdr) out-vec))
+                                           [[vec-rdr (-> (.getListElements vec-rdr)
+                                                         (.rowCopier out-vec))]]
 
                                            ArrowType$Union
-                                           (let [leg-copiers (into {}
-                                                                   (for [leg ["list" "set"]
-                                                                         :let [leg-rdr (.vectorForOrNull vec-rdr leg)]
-                                                                         :when leg-rdr]
-                                                                     [leg (.rowCopier (.getListElements leg-rdr) out-vec)]))]
-                                             (fn [^long n]
-                                               (get leg-copiers (.getLeg vec-rdr n))))
+                                           (concat (when-let [list-rdr (.vectorForOrNull vec-rdr "list")]
+                                                     [[list-rdr (-> (.rowCopier (.getListElements list-rdr) out-vec))]])
+                                                   (when-let [set-rdr (.vectorForOrNull vec-rdr "set")]
+                                                     [[set-rdr (-> (.rowCopier (.getListElements set-rdr) out-vec))]]))
 
-                                           (constantly nil))
+                                           nil)
 
                                          idxs (IntStream/builder)]
 
@@ -69,10 +68,10 @@
                                          (.put out-cols ordinality-column ordinal-vec))
 
                                        (dotimes [n (.getValueCount vec-rdr)]
-                                         (when-let [^RowCopier el-copier (el-copier-at n)]
-                                           (when-not (.isNull vec-rdr n)
-                                             (let [len (.getListCount vec-rdr n)
-                                                   start-pos (.getListStartIndex vec-rdr n)]
+                                         (doseq [[^VectorReader coll-rdr, ^RowCopier el-copier] rdrs+copiers]
+                                           (when (and coll-rdr (not (.isNull coll-rdr n)))
+                                             (let [len (.getListCount coll-rdr n)
+                                                   start-pos (.getListStartIndex coll-rdr n)]
                                                (.copyRange el-copier start-pos len)
 
                                                (dotimes [el-idx len]
