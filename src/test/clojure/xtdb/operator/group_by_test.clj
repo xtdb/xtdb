@@ -532,6 +532,19 @@
                           [::tu/pages
                            [[{:b nil}]]]]))))
 
+(t/deftest test-bool-aggs-refuse-a-non-boolean-input
+  (doseq [agg '[bool-and bool-or]]
+    (t/is (anomalous? [:incorrect :xtdb.group-by/non-boolean-bool-agg-input #"expected a boolean"]
+                      (tu/query-ra [:group-by {:columns [{'res (list agg 'v)}]}
+                                    '[::tu/pages [[{:v true} {:v 1} {:v false}]]]]))
+          (str agg))))
+
+(t/deftest test-bool-aggs-take-no-input-from-a-row-the-filter-excludes
+  (t/is (= [{:all-vs true, :any-vs true}]
+           (tu/query-ra '[:group-by {:columns [{all-vs (bool-and v {:filter (< k 2)})}
+                                               {any-vs (bool-or v {:filter (< k 2)})}]}
+                          [::tu/pages [[{:k 1, :v true} {:k 2, :v 1}]]]]))))
+
 (t/deftest test-distinct
   (t/is (= {:res #{{:k :a,
                     :cnt 3, :cnt-distinct 2,

@@ -17,8 +17,8 @@
            (java.util.stream IntStream IntStream$Builder)
            (org.apache.arrow.memory BufferAllocator)
            (xtdb.api ICursor)
-           (xtdb.arrow MonoVector RelationReader Vector VectorIndirection$Mask VectorIndirection$Mask$Builder VectorReader VectorType VectorWriter)
-           (xtdb.arrow.agg AggregateSpec AggregateSpec$Factory Average Count FixedWidthMinMax GroupMapper GroupMapper$Mapper GroupMapper$Null RowCount StdDevPop StdDevSamp Sum VarWidthMinMax VariancePop VarianceSamp)
+           (xtdb.arrow RelationReader Vector VectorIndirection$Mask VectorIndirection$Mask$Builder VectorType VectorWriter)
+           (xtdb.arrow.agg AggregateSpec AggregateSpec$Factory Average BoolAgg BoolAgg$Fold Count FixedWidthMinMax GroupMapper GroupMapper$Mapper GroupMapper$Null RowCount StdDevPop StdDevSamp Sum VarWidthMinMax VariancePop VarianceSamp)
            xtdb.operator.SelectionSpec
            xtdb.operator.SelectionSpec$Factory
            xtdb.operator.ExternalSorter
@@ -96,76 +96,6 @@
 (defmethod ->aggregate-factory :count [{:keys [from-name to-name zero-row?]}]
   (Count. (str from-name) (str to-name) zero-row?))
 
-(def ^:private acc-sym (gensym 'acc))
-(def ^:private group-idx-sym (gensym 'group_idx))
-(def ^:private acc-local (gensym 'acc_local))
-(def ^:private val-local (gensym 'val_local))
-
-(def ^:private mask-sym (gensym 'mask))
-
-(def emit-agg
-  (-> (fn [{:keys [to-type val-expr step-expr]} input-opts]
-        (let [group-mapping-sym (gensym 'group-mapping)
-              to-col-type (types/vec-type->col-type to-type)
-
-              acc-expr {:op :variable, :variable acc-sym, :idx group-idx-sym
-                        :extract-vec-from-rel? false}
-              agg-expr (-> {:op :if-some, :local val-local, :expr val-expr
-                            :then {:op :if-some, :local acc-local,
-                                   :expr acc-expr
-                                   :then step-expr
-                                   :else {:op :local, :local val-local}}
-                            :else acc-expr}
-                           (expr/prepare-expr))
-
-              {:keys [continue] :as emitted-expr} (expr/codegen-expr agg-expr input-opts)]
-
-          {:eval-agg (-> `(fn [~(-> acc-sym (expr/with-tag MonoVector))
-                               ~(-> expr/rel-sym (expr/with-tag RelationReader))
-                               ~(-> group-mapping-sym (expr/with-tag VectorReader))
-                               ~(-> mask-sym (expr/with-tag VectorIndirection$Mask))]
-                            (let [~@(expr/batch-bindings emitted-expr)]
-                              (dotimes [~expr/idx-sym (.getRowCount ~expr/rel-sym)]
-                                (let [~group-idx-sym (.getInt ~group-mapping-sym ~expr/idx-sym)]
-                                  (when (>= ~group-idx-sym (.getValueCount ~acc-sym))
-                                    (.ensureCapacity ~acc-sym (inc ~group-idx-sym))
-                                    (.setValueCount ~acc-sym (inc ~group-idx-sym)))
-
-                                  (when (.isSet ~mask-sym ~expr/idx-sym)
-                                    ~(continue (fn [acc-type acc-code]
-                                                 (expr/set-value-code acc-type acc-sym group-idx-sym acc-code))))))))
-                         #_(doto clojure.pprint/pprint) ;; <<no-commit>>
-                         eval)}))
-      (util/lru-memoize))) ;; <<no-commit>>
-
-(defn- reducing-agg-factory [{:keys [to-name to-type zero-row?] :as agg-opts}]
-  (let [to-type (types/->nullable-type to-type)
-        agg-opts (assoc agg-opts :to-type to-type)]
-    (reify AggregateSpec$Factory
-      (getColName [_] (str to-name))
-      (getType [_] to-type)
-
-      (build [this al _args]
-        (let [out-vec (Vector/open al (.getType this))]
-          (reify
-            AggregateSpec
-            (aggregate [_ in-rel group-mapping mask]
-              (let [input-opts {:var-types (into {acc-sym to-type}
-                                                (map (fn [[^String col-name ^VectorReader col]]
-                                                       [(symbol col-name) (.getType col)]))
-                                                (.getCols in-rel))}
-                    {:keys [eval-agg]} (emit-agg agg-opts input-opts)]
-                (eval-agg out-vec in-rel group-mapping mask)))
-
-            (openFinishedVector [_]
-              (when (and zero-row? (zero? (.getValueCount out-vec)))
-                (.writeNull out-vec))
-
-              (.openSlice out-vec al))
-
-            Closeable
-            (close [_] (.close out-vec))))))))
-
 (defmethod ->aggregate-factory :sum [{:keys [from-name from-type to-name zero-row?]}]
   (Sum. (str from-name) (str to-name) (VectorType/maybe (Sum/outType from-type)) zero-row?))
 
@@ -200,10 +130,7 @@
                                       (pr-str to-col-type))
                               {:unsupported-type to-col-type})))))
 
-(defn- min-max-factory
-  "compare-kw: update the accumulated value if `(compare-kw el acc)`"
-  [compare-kw {:keys [from-name from-type to-name zero-row?]}]
-
+(defn- min-max-factory [compare-kw {:keys [from-name from-type to-name zero-row?]}]
   (let [to-arrow-type (LeastUpperBound/of [from-type])
         to-type (or (some-> to-arrow-type types/->type)
                     (throw (err/incorrect :xtdb.group-by/incomparable-min-max-types
@@ -499,17 +426,12 @@
 (defmethod ->aggregate-factory :percentile_disc [agg-opts]
   (percentile-factory :disc agg-opts))
 
-(defn- bool-agg-factory [step-f-kw {:keys [from-name] :as agg-opts}]
-  (reducing-agg-factory (into agg-opts
-                              {:to-type #xt/type :bool
-                               :val-expr {:op :variable, :variable from-name}
-                               :step-expr {:op :call, :f step-f-kw,
-                                           :args [{:op :local, :local acc-local}
-                                                  {:op :local, :local val-local}]}})))
+(defn- bool-agg-factory [fold {:keys [from-name to-name zero-row?]}]
+  (BoolAgg. (str from-name) (str to-name) zero-row? fold))
 
-(defmethod ->aggregate-factory :bool_and [agg-opts] (bool-agg-factory :and agg-opts))
+(defmethod ->aggregate-factory :bool_and [agg-opts] (bool-agg-factory BoolAgg$Fold/AND agg-opts))
 (defmethod ->aggregate-factory :every [agg-opts] (->aggregate-factory (assoc agg-opts :f :bool_and)))
-(defmethod ->aggregate-factory :bool_or [agg-opts] (bool-agg-factory :or agg-opts))
+(defmethod ->aggregate-factory :bool_or [agg-opts] (bool-agg-factory BoolAgg$Fold/OR agg-opts))
 
 (deftype GroupByCursor [^BufferAllocator allocator
                         ^ICursor in-cursor
