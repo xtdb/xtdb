@@ -276,7 +276,7 @@ class DenseUnionVector private constructor(
     override fun writeUndefined() = appendSlot(-1, 0)
 
     override fun writeNull() {
-        legWriter(NULL_TYPE, true).writeNull()
+        writeLegThen(legTypeId(NULL_TYPE.toLeg(), NULL_TYPE, true)).writeNull()
     }
 
     override fun getObject(idx: Int, keyFn: IKeyFn<*>): Any? {
@@ -289,12 +289,19 @@ class DenseUnionVector private constructor(
         return if (legName == leg.arrowType.toLeg()) value else TaggedValue(legName.kw, value)
     }
 
-    override fun writeObject(obj: Any?) =
-        legWriter(obj.toArrowType(), false).writeObject(obj)
+    override fun writeObject(obj: Any?) {
+        val arrowType = obj.toArrowType()
+        writeLegThen(legTypeId(arrowType.toLeg(), arrowType, false)).writeObject(obj)
+    }
 
     // DUV overrides the nullable one because DUVs themselves can't be null.
     override fun writeValue(v: ValueReader) {
-        vectorFor(v.leg!!).writeValue(v)
+        val name = v.leg!!
+        val typeId = names.indexOf(name)
+        check(typeId >= 0) { "missing vector: $name" }
+
+        val leg = writeLegThen(typeId)
+        if (v.isNull) leg.writeNull() else leg.writeValue0(v)
     }
 
     override fun writeValue0(v: ValueReader) = throw UnsupportedOperationException()
@@ -308,25 +315,33 @@ class DenseUnionVector private constructor(
         return if (typeId < 0) null else LegVector(typeId.toByte(), legVectors[typeId])
     }
 
-    private fun legVectorFor(name: String, arrowType: ArrowType, nullable: Boolean): LegVector {
+    private fun legTypeId(name: String, arrowType: ArrowType, nullable: Boolean): Int {
         val existing = names.indexOf(name)
         if (existing >= 0) {
             val leg = legVectors[existing]
             if (leg.arrowType != arrowType) throw Unsupported("cannot promote DUV leg")
             leg.nullable = leg.nullable || nullable
 
-            return LegVector(existing.toByte(), leg)
+            return existing
         }
 
-        val typeId = legVectors.size.toByte()
-        val legVec = allocator.openVector(arrowType, nullable).also { names.add(name); legVectors.add(it) }
-        return LegVector(typeId, legVec)
+        val typeId = legVectors.size
+        allocator.openVector(arrowType, nullable).also { names.add(name); legVectors.add(it) }
+        return typeId
     }
 
-    override fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = legVectorFor(name, arrowType, nullable)
-    fun vectorFor(arrowType: ArrowType, nullable: Boolean) = vectorFor(arrowType.toLeg(), arrowType, nullable)
+    private fun writeLegThen(typeId: Int): Vector {
+        val leg = legVectors[typeId]
+        appendSlot(typeId.toByte(), leg.valueCount)
+        return leg
+    }
 
-    private fun legWriter(arrowType: ArrowType, nullable: Boolean) = vectorFor(arrowType.toLeg(), arrowType, nullable)
+    override fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter {
+        val typeId = legTypeId(name, arrowType, nullable)
+        return LegVector(typeId.toByte(), legVectors[typeId])
+    }
+
+    fun vectorFor(arrowType: ArrowType, nullable: Boolean) = vectorFor(arrowType.toLeg(), arrowType, nullable)
 
     override fun valueReader(): RowValueReader {
         val legReaders = Array(legVectors.size) { legVectors[it].valueReader() }
@@ -386,7 +401,10 @@ class DenseUnionVector private constructor(
                 }
 
                 object : RowCopier {
-                    val pairs = src.legVectors.mapIndexed { typeId, leg -> leg to legVectorFor(src.names[typeId], leg.arrowType, leg.nullable) }
+                    val pairs = src.legVectors.mapIndexed { typeId, leg -> 
+                        val destTypeId = legTypeId(src.names[typeId], leg.arrowType, leg.nullable)
+                        leg to LegVector(destTypeId.toByte(), legVectors[destTypeId])
+                    }
                     val destTypeIds = ByteArray(pairs.size) { pairs[it].second.typeId }
                     val copiers = pairs.map { (srcLeg, destLeg) -> LegCopier(srcLeg, destLeg) }
 
@@ -467,7 +485,10 @@ class DenseUnionVector private constructor(
                 }}
             
 
-            else -> src.rowCopier(legVectorFor(src.arrowType.toLeg(), src.arrowType, src.nullable))
+            else -> {
+                val typeId = legTypeId(src.arrowType.toLeg(), src.arrowType, src.nullable)
+                src.rowCopier(LegVector(typeId.toByte(), legVectors[typeId]))
+            }
         }
 
     override fun rowCopier(dest: VectorWriter) =
@@ -619,7 +640,7 @@ class DenseUnionVector private constructor(
 
     override fun maybePromote(al: BufferAllocator, targetType: ArrowType, targetNullable: Boolean) = apply {
         if (targetType != arrowType)
-            legWriter(targetType, targetNullable)
+            legTypeId(targetType.toLeg(), targetType, targetNullable)
     }
 
     override fun clear() {
