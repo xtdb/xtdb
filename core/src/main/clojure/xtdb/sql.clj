@@ -3382,6 +3382,12 @@
                        (wrap-predicates predicate))
                    [])))
 
+  (visitGrantRoleStatement [_ _]
+    (->QueryExpr [:table {:rows []}] []))
+
+  (visitRevokeRoleStatement [_ _]
+    (->QueryExpr [:table {:rows []}] []))
+
   (visitShowVariableStatement [this ctx] (.accept (.showVariable ctx) this))
 
   (visitShowTransactionIsolationLevel [_ _]
