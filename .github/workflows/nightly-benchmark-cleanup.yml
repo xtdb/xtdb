@@ -723,7 +723,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
           if [ -n "$summary_tables" ]; then
-            tables_file="$RUNNER_TEMP/benchmark-tables.md"
+            tables_file="$RUNNER_TEMP/${QUEUE_ENTRY}-$(date -u +%Y-%m-%d).md"
             printf '%s\n' "$summary_tables" > "$tables_file"
             echo "tables_file=$tables_file" >> "$GITHUB_OUTPUT"
             echo "type=$type" >> "$GITHUB_OUTPUT"
