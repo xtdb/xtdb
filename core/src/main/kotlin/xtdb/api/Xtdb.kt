@@ -612,13 +612,22 @@ interface Xtdb : DataSource, AdbcDatabase, AutoCloseable {
                     return preparedQuery ?: doPrepare()
                 }
 
+                // A DML statement prepares, to answer its parameter schema, but its plan is the rows it would write:
+                // opening it as a query would answer those and write nothing.
+                private fun ensurePreparedQuery(): PreparedQuery {
+                    if (parsedStatement is ParsedStatement.Dml)
+                        throw Incorrect("a write is not a query: submit it as a transaction", "xtdb/not-a-query")
+
+                    return ensurePrepared()
+                }
+
                 // Gated open at the connection's basis: resolves the tx's access mode and basis (rejecting a read
                 // in a write tx, resolving an unresolved tx to read-only). SHOW bypasses the gate — session
                 // introspection, valid in any tx. The gate and opts run before the args are opened: once handed to
                 // [PreparedQuery.openQuery] the args slice is the cursor's — freed on both success and failure — so
                 // the steps that can reject must not have opened it yet.
                 override fun openQuery(): ResultCursor {
-                    val preparedQuery = ensurePrepared()
+                    val preparedQuery = ensurePreparedQuery()
                     if (preparedQuery.parsed !is ParsedStatement.ShowVariable) resolveForQuery()
                     val opts = queryOpts()
                     return preparedQuery.openQuery(openQueryArgs(), opts).metered()
@@ -627,14 +636,14 @@ interface Xtdb : DataSource, AdbcDatabase, AutoCloseable {
                 // Open WITHOUT the access-mode gate — a frontend's driver-compatibility probe that must run in any
                 // tx (pgwire's pgjdbc type query inside a write tx). Reads at the connection's current basis.
                 override fun openUncheckedQuery(): ResultCursor {
-                    val preparedQuery = ensurePrepared()
+                    val preparedQuery = ensurePreparedQuery()
                     pinIfReadOnly()
                     val opts = queryOpts()
                     return preparedQuery.openQuery(openQueryArgs(), opts).metered()
                 }
 
                 override fun openQuery(opts: QueryOpts): ResultCursor =
-                    ensurePrepared().openQuery(openQueryArgs(), opts)
+                    ensurePreparedQuery().openQuery(openQueryArgs(), opts)
 
                 override fun queryBasis(): QueryBasis {
                     if (ensurePrepared().parsed !is ParsedStatement.ShowVariable) resolveForQuery()
@@ -642,7 +651,7 @@ interface Xtdb : DataSource, AdbcDatabase, AutoCloseable {
                 }
 
                 override fun executeQueryAt(basis: QueryBasis): QueryResult =
-                    QueryResult(-1, ensurePrepared()
+                    QueryResult(-1, ensurePreparedQuery()
                         .openQuery(openQueryArgs(), basis.toQueryOpts(tracer, applicationName))
                         .metered().toArrowReader())
 

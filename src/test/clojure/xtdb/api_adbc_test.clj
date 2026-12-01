@@ -31,6 +31,19 @@
     (t/is (= #{{:xt/id :foo, :n 1} {:xt/id :bar, :n 2}}
              (set (xt/q conn "SELECT _id, n FROM docs"))))))
 
+(deftest a-write-sent-through-q-is-rejected
+  (with-open [conn (xt/open-adbc-conn *node*)]
+    (xt/execute-tx conn [[:put-docs :docs {:xt/id :seed}]])
+
+    (t/is (anomalous? [:incorrect :xtdb/not-a-query]
+                      (xt/q conn "INSERT INTO docs RECORDS {_id: 'foo', n: 1}")))
+
+    (t/is (anomalous? [:incorrect :xtdb/not-a-query]
+                      (xt/q *node* "INSERT INTO docs RECORDS {_id: 'foo', n: 1}")))
+
+    (t/is (= [{:xt/id :seed}] (xt/q conn "SELECT _id FROM docs"))
+          "neither write ran")))
+
 (deftest client-op-conversions
   (with-open [conn (xt/open-adbc-conn *node*)]
     (xt/execute-tx conn [[:put-docs :docs {:xt/id :a, :n 1}]
