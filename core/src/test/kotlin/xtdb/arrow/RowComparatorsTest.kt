@@ -41,10 +41,10 @@ class RowComparatorsTest {
         List(l.valueCount) { li -> List(r.valueCount) { ri -> applyAsInt(li, ri) } }
 
     private fun equi(al: BufferAllocator, l: List<Any?>, r: List<Any?>, nullsEqual: Boolean = false, zone: ZoneId = utc) =
-        open(al, l).use { lv -> open(al, r).use { rv -> lv.equiComparator(rv, nullsEqual, zone).table(lv, rv) } }
+        open(al, l).use { lv -> open(al, r).use { rv -> equiRowComparator(lv, rv, nullsEqual, zone).table(lv, rv) } }
 
     private fun order(al: BufferAllocator, l: List<Any?>, r: List<Any?>, nullsFirst: Boolean = false, zone: ZoneId = utc) =
-        open(al, l).use { lv -> open(al, r).use { rv -> lv.orderComparator(rv, nullsFirst, zone).table(lv, rv).map { row -> row.map(Integer::signum) } } }
+        open(al, l).use { lv -> open(al, r).use { rv -> orderRowComparator(lv, rv, nullsFirst, zone).table(lv, rv).map { row -> row.map(Integer::signum) } } }
 
     @Test
     fun `nulls are unknown to plain equality, and equal to each other only when asked`(al: BufferAllocator) {
@@ -72,7 +72,7 @@ class RowComparatorsTest {
     fun `strings, keywords and binaries are equal byte for byte, and order unsigned`(al: BufferAllocator) {
         open(al, listOf("foo", "bar")).use { strs ->
             Vector.fromList(al, maybe(KEYWORD), listOf(Keyword.intern("foo"))).use { kws ->
-                assertEquals(listOf(listOf(1), listOf(-1)), strs.equiComparator(kws, false, utc).table(strs, kws))
+                assertEquals(listOf(listOf(1), listOf(-1)), equiRowComparator(strs, kws, false, utc).table(strs, kws))
             }
         }
 
@@ -93,7 +93,7 @@ class RowComparatorsTest {
 
         Vector.fromList(al, maybe(Scalar(ArrowType.Timestamp(TimeUnit.NANOSECOND, null))), listOf(local, local.plusNanos(1))).use { nanos ->
             Vector.fromList(al, maybe(Scalar(ArrowType.Timestamp(TimeUnit.SECOND, null))), listOf(local)).use { secs ->
-                assertEquals(listOf(listOf(0), listOf(1)), nanos.orderComparator(secs, false, utc).table(nanos, secs))
+                assertEquals(listOf(listOf(0), listOf(1)), orderRowComparator(nanos, secs, false, utc).table(nanos, secs))
             }
         }
 
@@ -115,10 +115,10 @@ class RowComparatorsTest {
     fun `intervals compare only within one unit, and month-day intervals only without months`(al: BufferAllocator) {
         Vector.fromList(al, maybe(INTERVAL_YEAR), listOf(Interval(14, 0, 0))).use { ym ->
             Vector.fromList(al, maybe(INTERVAL_MDN), listOf(Interval(14, 0, 0), Interval(0, 1, 0))).use { mdn ->
-                assertEquals(listOf(listOf(1, -1)), ym.equiComparator(mdn, false, utc).table(ym, mdn))
-                assertThrows<Incorrect> { ym.orderComparator(mdn, false, utc) }
+                assertEquals(listOf(listOf(1, -1)), equiRowComparator(ym, mdn, false, utc).table(ym, mdn))
+                assertThrows<Incorrect> { orderRowComparator(ym, mdn, false, utc) }
 
-                val cmp = mdn.orderComparator(mdn, false, utc)
+                val cmp = orderRowComparator(mdn, mdn, false, utc)
                 assertEquals(0, cmp.applyAsInt(1, 1))
                 assertThrows<Incorrect> { cmp.applyAsInt(0, 1) }
             }
@@ -146,7 +146,7 @@ class RowComparatorsTest {
     @Test
     fun `sets have no equality yet`(al: BufferAllocator) {
         Vector.fromList(al, maybe(setTypeOf(I64)), listOf(setOf(1L))).use { sets ->
-            assertThrows<Unsupported> { sets.equiComparator(sets, false, utc) }
+            assertThrows<Unsupported> { equiRowComparator(sets, sets, false, utc) }
         }
     }
 
@@ -157,7 +157,7 @@ class RowComparatorsTest {
                 val sel = IndirectVector(longs, selection(intArrayOf(2, 1, 0)))
                 assertEquals(
                     listOf(listOf(-1, 1, -1), listOf(1, -1, -1), listOf(0, 0, 0), listOf(-1, -1, 1)),
-                    union.equiComparator(sel, false, utc).table(union, sel)
+                    equiRowComparator(union, sel, false, utc).table(union, sel)
                 )
             }
 
@@ -165,7 +165,7 @@ class RowComparatorsTest {
                 listOf(2L to 2, 1L to 1).forEach { (value, len) -> ree.writeRun(value, len) }
                 assertEquals(
                     listOf(listOf(-1, -1, 1), listOf(-1, -1, -1), listOf(0, 0, 0), listOf(1, 1, -1)),
-                    union.equiComparator(ree, false, utc).table(union, ree)
+                    equiRowComparator(union, ree, false, utc).table(union, ree)
                 )
             }
         }
@@ -175,7 +175,7 @@ class RowComparatorsTest {
     fun `a union compares rows of a leg it gained after the comparator was built`(al: BufferAllocator) {
         open(al, listOf(1L, "a")).use { union ->
             open(al, listOf(true)).use { bools ->
-                val cmp = union.equiComparator(bools, false, utc)
+                val cmp = equiRowComparator(union, bools, false, utc)
                 (union as DenseUnionVector).writeObject(true)
                 assertEquals(listOf(listOf(-1), listOf(-1), listOf(1)), cmp.table(union, bools))
             }

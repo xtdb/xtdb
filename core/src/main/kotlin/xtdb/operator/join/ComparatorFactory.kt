@@ -2,6 +2,7 @@ package xtdb.operator.join
 
 import xtdb.arrow.FieldName
 import xtdb.arrow.RelationReader
+import xtdb.arrow.equiRowComparator
 import java.time.ZoneId
 import java.util.function.IntBinaryOperator
 
@@ -18,7 +19,7 @@ class ComparatorFactory(private val nullsEqual: Boolean, private val zone: ZoneI
         val probeKeyCols = probeKeyColNames.map { probeRel[it] }
 
         return buildKeyCols.zip(probeKeyCols)
-            .map { (buildCol, probeCol) -> buildCol.equiComparator(probeCol, nullsEqual, zone) }
+            .map { (buildCol, probeCol) -> equiRowComparator(buildCol, probeCol, nullsEqual, zone) }
             .plus(listOfNotNull(theta?.build(buildRel, probeRel)))
             .reduceOrNull(::andIBO)
             ?: IntBinaryOperator { _, _ -> 1 }

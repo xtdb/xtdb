@@ -5,6 +5,7 @@ import xtdb.arrow.IntVector
 import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
 import xtdb.arrow.VectorTypes
+import xtdb.arrow.equiRowComparator
 import xtdb.expression.map.IndexHasher.Companion.hasher
 import xtdb.expression.map.RelationMapBuilder
 import java.time.ZoneId
@@ -55,7 +56,7 @@ class DistinctRelationMap(
         val inRel = if (storeFullBuildRel) inRel else RelationReader.from(keyColumnNames.zip(inKeyCols).toMap(linkedMapOf()), inRel.rowCount)
 
         val comparator = keyCols.zip(inKeyCols)
-            .map { (buildCol, inCol) -> buildCol.equiComparator(inCol, nullsEqual, zone) }
+            .map { (buildCol, inCol) -> equiRowComparator(buildCol, inCol, nullsEqual, zone) }
             .reduceOrNull(::andIBO)
             ?: IntBinaryOperator { _, _ -> 1 }
 
