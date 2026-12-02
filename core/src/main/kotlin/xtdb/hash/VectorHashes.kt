@@ -10,6 +10,58 @@ import xtdb.util.Hasher
  */
 fun VectorReader.hashTo(out: IntVector, hasher: Hasher, sel: IntArray? = null) = readerHashes(this, out, hasher, sel)
 
+/**
+ * Appends `hashCode(row, hasher)` to [out] for each non-null row of [sel], or else of this vector, in no promised order.
+ * A null row appends nothing, where [hashTo] would append the null hash.
+ * [out] must be non-nullable.
+ */
+fun VectorReader.hashNonNullTo(out: IntVector, hasher: Hasher, sel: IntArray? = null) = nonNullHashes(this, out, hasher, sel)
+
+private fun nonNullHashes(rdr: VectorReader, out: IntVector, hasher: Hasher, sel: IntArray?) {
+    when (rdr) {
+        is DenseUnionVector -> unionNonNullHashes(rdr, out, hasher, sel)
+
+        is IndirectVector -> nonNullHashes(rdr.inner, out, hasher, if (sel != null) rdr.sel.select(sel) else rdr.sel.idxs)
+
+        else -> readerHashes(rdr, out, hasher, nonNullRows(rdr, sel))
+    }
+}
+
+private fun nonNullRows(rdr: VectorReader, sel: IntArray?): IntArray? {
+    val rowCount = sel?.size ?: rdr.valueCount
+    val rows = IntArray(rowCount)
+    var n = 0
+    for (i in 0 until rowCount) {
+        val idx = if (sel == null) i else sel[i]
+        if (!rdr.isNull(idx)) rows[n++] = idx
+    }
+
+    return if (n == rowCount) sel else rows.copyOf(n)
+}
+
+private fun unionNonNullHashes(duv: DenseUnionVector, out: IntVector, hasher: Hasher, sel: IntArray?) {
+    val rowCount = sel?.size ?: duv.valueCount
+    fun row(i: Int) = if (sel == null) i else sel[i]
+
+    val legRowCounts = IntArray(duv.legCount)
+    for (i in 0 until rowCount) {
+        val typeId = duv.getTypeId(row(i)).toInt()
+        if (typeId >= 0) legRowCounts[typeId]++
+    }
+
+    val legSels = Array(duv.legCount) { IntArray(legRowCounts[it]) }
+    legRowCounts.fill(0)
+    for (i in 0 until rowCount) {
+        val idx = row(i)
+        val typeId = duv.getTypeId(idx).toInt()
+        if (typeId >= 0) legSels[typeId][legRowCounts[typeId]++] = duv.getLegOffset(idx)
+    }
+
+    legSels.forEachIndexed { typeId, legSel ->
+        if (legSel.isNotEmpty()) nonNullHashes(duv.legAt(typeId), out, hasher, legSel)
+    }
+}
+
 private fun readerHashes(rdr: VectorReader, out: IntVector, hasher: Hasher, sel: IntArray?) {
     when (rdr) {
         is Vector -> vectorHashes(rdr, out, hasher, sel)

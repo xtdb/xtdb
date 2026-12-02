@@ -9,12 +9,15 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import xtdb.arrow.DenseUnionVector
 import xtdb.arrow.IndirectVector
 import xtdb.arrow.IntVector
 import xtdb.arrow.LongVector
+import xtdb.arrow.NullVector
 import xtdb.arrow.REE_VALUES_NAME
 import xtdb.arrow.Relation
 import xtdb.arrow.RunEndEncodedVector
+import xtdb.arrow.Utf8Vector
 import xtdb.arrow.Vector
 import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorReader
@@ -42,6 +45,7 @@ import xtdb.arrow.VectorType.Companion.maybe
 import xtdb.arrow.VectorType.Companion.setTypeOf
 import xtdb.arrow.VectorType.Null
 import xtdb.arrow.VectorType.Scalar
+import xtdb.arrow.VectorWriter
 import xtdb.expression.map.IndexHasher.Companion.hasher
 import xtdb.test.AllocatorResolver
 import xtdb.time.Interval
@@ -186,6 +190,90 @@ class VectorHashesTest {
                     assertMatchesPerRow(IndirectVector(vec, selection(IntArray(n + 1) { (n - it).coerceAtMost(n - 1) })), al, "$label selection")
                 }
             }
+        }
+    }
+
+    private fun assertNonNullMatchesPerRow(vec: VectorReader, al: BufferAllocator, sels: List<IntArray?>, label: String) {
+        for (hasher in hashers) {
+            for (sel in sels) {
+                val rows = sel?.toList() ?: List(vec.valueCount) { it }
+                val actual = IntVector.open(al, false).use { out ->
+                    vec.hashNonNullTo(out, hasher, sel)
+                    List(out.valueCount) { out.getInt(it) }
+                }
+
+                assertEquals(
+                    rows.filterNot { vec.isNull(it) }.map { vec.hashCode(it, hasher) }.sorted(), actual.sorted(),
+                    "$label ${hasher::class.simpleName} sel=${sel?.toList()}"
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a vector's non-null hashes are its per-row hashes of its non-null rows, through selections and indirection`(al: BufferAllocator) {
+        for ((label, open) in cases) {
+            open(al).use { vec ->
+                val n = vec.valueCount
+                val sels = if (n == 0) listOf(null) else listOf(null, intArrayOf(), IntArray(2 * n) { (it * 7) % n })
+                assertNonNullMatchesPerRow(vec, al, sels, label)
+
+                if (n > 0)
+                    assertNonNullMatchesPerRow(IndirectVector(vec, selection(IntArray(n + 1) { (n - it).coerceAtMost(n - 1) })), al, sels, "$label selection")
+            }
+        }
+    }
+
+    @Test
+    fun `a non-null value whose hash is the null hash still contributes it`(al: BufferAllocator) {
+        val xx = Hasher.Xx()
+
+        Vector.fromList(al, Null, listOf(Double.fromBits(0x00000000_DC9C212BL), null)).use { vec ->
+            assertEquals(0, vec.hashCode(0, xx))
+
+            IntVector.open(al, false).use { out ->
+                vec.hashNonNullTo(out, xx)
+                assertEquals(listOf(0), List(out.valueCount) { out.getInt(it) })
+            }
+        }
+    }
+
+    @Test
+    fun `a union's non-null hashes skip its absent rows, its null leg and its nested union's nulls`(al: BufferAllocator) {
+        DenseUnionVector(
+            al, listOf("i64", "utf8", "null", "inner"),
+            listOf(LongVector(al, true), Utf8Vector(al, true), NullVector(), DenseUnionVector(al))
+        ).use { duv ->
+            val i64 = duv.legFor("i64")
+            val utf8 = duv.legFor("utf8")
+            val nullLeg = duv.legFor("null")
+            val inner = duv.legFor("inner")
+
+            fun write(leg: DenseUnionVector.Leg, value: VectorWriter.() -> Unit) {
+                leg.vector.value()
+                leg.endLeg()
+            }
+
+            write(i64) { writeLong(1) }
+            write(utf8) { writeObject("a") }
+            duv.writeUndefined()
+            write(nullLeg) { writeNull() }
+            write(inner) { writeObject(2.5) }
+            write(i64) { writeNull() }
+            write(inner) { writeUndefined() }
+            write(utf8) { writeObject("b") }
+            write(inner) { writeObject("c") }
+            write(inner) { writeNull() }
+            write(i64) { writeLong(3) }
+            write(inner) { writeObject(2.5) }
+
+            val n = duv.valueCount
+            val sels = listOf(
+                null, intArrayOf(), intArrayOf(2), intArrayOf(6, 9, 3),
+                IntArray(n) { n - 1 - it }, IntArray(2 * n) { (it * 5) % n },
+            )
+            assertNonNullMatchesPerRow(duv, al, sels, "union")
+            assertNonNullMatchesPerRow(IndirectVector(duv, selection(IntArray(n) { (it * 3) % n })), al, sels, "union selection")
         }
     }
 
