@@ -292,9 +292,10 @@
                                                          (boolean (:explain? query-opts)) (boolean (:explain-analyze? query-opts))
                                                          (:snapshot-token query-opts)))]
 
-         (util/with-open [^RelationReader args-rel (if args
-                                                     (vw/open-args allocator args)
-                                                     vw/empty-args)
+         (util/with-open [^RelationReader args-rel (cond
+                                                     (instance? RelationReader args) args
+                                                     args (vw/open-args allocator args)
+                                                     :else vw/empty-args)
                           res (util/with-close-on-catch [args-slice (.openSlice args-rel allocator)]
                                 (.openQuery pq
                                             args-slice
@@ -423,7 +424,7 @@
   (util/with-close-on-catch [^Relation rel (Trie/openLogDataWriter allocator (Trie/dataRelSchema nil))]
     (let [^DenseUnionVector op-wtr (.vectorFor rel "op")
           put-leg (.legFor op-wtr "put" ArrowType$Struct/INSTANCE false)
-          put-wtr (.getRaw put-leg)
+          put-wtr (.getVector put-leg)
           ^Vector iid-wtr (.vectorFor rel "_iid")
           ^Vector sys-from-wtr (.vectorFor rel "_system_from")
           ^Vector valid-from-wtr (.vectorFor rel "_valid_from")

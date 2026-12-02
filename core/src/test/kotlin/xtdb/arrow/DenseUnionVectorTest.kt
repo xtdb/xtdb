@@ -46,18 +46,23 @@ class DenseUnionVectorTest {
                 Utf8Vector(allocator, true)
             )
         ).use { duv ->
-            val i32Leg = duv.legFor("i32").vector
-            val utf8Leg = duv.legFor("utf8").vector
+            val i32Leg = duv.legFor("i32")
+            val utf8Leg = duv.legFor("utf8")
 
-            i32Leg.writeInt(12)
-            utf8Leg.writeObject("hello")
-            utf8Leg.writeObject("world!")
-            i32Leg.writeInt(34)
-            utf8Leg.writeNull()
+            i32Leg.vector.writeInt(12)
+            i32Leg.endLeg()
+            utf8Leg.vector.writeObject("hello")
+            utf8Leg.endLeg()
+            utf8Leg.vector.writeObject("world!")
+            utf8Leg.endLeg()
+            i32Leg.vector.writeInt(34)
+            i32Leg.endLeg()
+            utf8Leg.vector.writeNull()
+            utf8Leg.endLeg()
 
             assertEquals(5, duv.valueCount)
-            assertEquals(listOf(12, 34), i32Leg.asList)
-            assertEquals(listOf("hello", "world!", null), utf8Leg.asList)
+            assertEquals(listOf(12, 34), i32Leg.vector.asList)
+            assertEquals(listOf("hello", "world!", null), utf8Leg.vector.asList)
             assertEquals(listOf(12, "hello", "world!", 34, null), duv.asList)
 
             assertEquals(listOf(0, 1, 1, 0, 1).map { it.toByte() }, duv.typeIds())
@@ -88,9 +93,17 @@ class DenseUnionVectorTest {
     @Test
     fun `legFor creates a leg the union doesn't have and returns the one it does`() {
         DenseUnionVector(allocator).use { duv ->
-            duv.legFor("i64", I64_TYPE, false).vector.writeLong(1)
-            duv.legFor("utf8", UTF8_TYPE, false).vector.writeObject("a")
-            duv.legFor("i64", I64_TYPE, true).vector.writeNull()
+            val ints = duv.legFor("i64", I64_TYPE, false)
+            ints.vector.writeLong(1)
+            ints.endLeg()
+
+            val strs = duv.legFor("utf8", UTF8_TYPE, false)
+            strs.vector.writeObject("a")
+            strs.endLeg()
+
+            assertSame(ints, duv.legFor("i64", I64_TYPE, true))
+            ints.vector.writeNull()
+            ints.endLeg()
 
             assertEquals(listOf("i64", "utf8"), duv.legNames.toList())
             assertEquals(listOf(1L, "a", null), duv.asList)
@@ -101,8 +114,7 @@ class DenseUnionVectorTest {
     @Test
     fun `a leg's own union is looked up by legFor too`() {
         DenseUnionVector(allocator).use { duv ->
-            duv.legFor("struct", STRUCT_TYPE, false).vector
-                .fieldVector("a", UNION_TYPE, false)
+            (duv.legFor("struct", STRUCT_TYPE, false).vector.fieldVector("a", UNION_TYPE, false) as DenseUnionVector)
                 .legFor("i64", I64_TYPE, false)
 
             val aLeg = duv.legFor("struct").vector.fieldVector("a")
@@ -115,7 +127,9 @@ class DenseUnionVectorTest {
     @Test
     fun `a union's legs are looked up by name in Kotlin, not through Clojure's get`() {
         DenseUnionVector(allocator).use { duv ->
-            duv.legFor("i64", I64_TYPE, false).vector.writeLong(1)
+            val leg = duv.legFor("i64", I64_TYPE, false)
+            leg.vector.writeLong(1)
+            leg.endLeg()
 
             assertEquals(listOf(1L), duv["i64"].asList)
             assertNull(RT.get(duv, "i64"))
@@ -126,13 +140,11 @@ class DenseUnionVectorTest {
     fun `legFor is unsupported on anything but a union`() {
         IntVector.open(allocator, false).use { vec ->
             assertThrows<UnsupportedOperationException> { vec.legForOrNull("i32") }
-            assertThrows<UnsupportedOperationException> { vec.legFor("i32", I32_TYPE, false) }
         }
 
         StructVector(allocator, false).use { vec ->
             vec.fieldVector("a", I64_TYPE, false)
             assertThrows<UnsupportedOperationException> { vec.legForOrNull("a") }
-            assertThrows<UnsupportedOperationException> { vec.legFor("a", I64_TYPE, false) }
         }
     }
 
@@ -146,14 +158,19 @@ class DenseUnionVectorTest {
                 Utf8Vector(allocator, true)
             )
         ).use { duv ->
-            val i32Leg = duv.legFor("i32").vector
-            val utf8Leg = duv.legFor("utf8").vector
+            val i32Leg = duv.legFor("i32")
+            val utf8Leg = duv.legFor("utf8")
 
-            i32Leg.writeInt(12)
-            utf8Leg.writeObject("hello")
-            utf8Leg.writeObject("world!")
-            i32Leg.writeInt(34)
-            utf8Leg.writeNull()
+            i32Leg.vector.writeInt(12)
+            i32Leg.endLeg()
+            utf8Leg.vector.writeObject("hello")
+            utf8Leg.endLeg()
+            utf8Leg.vector.writeObject("world!")
+            utf8Leg.endLeg()
+            i32Leg.vector.writeInt(34)
+            i32Leg.endLeg()
+            utf8Leg.vector.writeNull()
+            utf8Leg.endLeg()
 
             val bytes = duv.metadataFlavours.filterIsInstance<MetadataFlavour.Bytes>().single()
 
@@ -180,13 +197,17 @@ class DenseUnionVectorTest {
                 Utf8Vector(allocator, true)
             )
         ).use { duv ->
-            val i32Leg = duv.legFor("i32").vector
-            val utf8Leg = duv.legFor("utf8").vector
+            val i32Leg = duv.legFor("i32")
+            val utf8Leg = duv.legFor("utf8")
 
-            i32Leg.writeInt(12)
-            utf8Leg.writeObject("hello")
-            utf8Leg.writeNull()
-            i32Leg.writeInt(34)
+            i32Leg.vector.writeInt(12)
+            i32Leg.endLeg()
+            utf8Leg.vector.writeObject("hello")
+            utf8Leg.endLeg()
+            utf8Leg.vector.writeNull()
+            utf8Leg.endLeg()
+            i32Leg.vector.writeInt(34)
+            i32Leg.endLeg()
 
             val rdr = duv.valueReader()
 
@@ -247,25 +268,26 @@ class DenseUnionVectorTest {
     }
 
     @Test
-    fun `a leg's value reader positions across other legs' rows and absent rows`() {
+    fun `a leg is the leg's own vector, in its own rows, and a selection over the union hands it out unselected`() {
+        openDuv(listOf(1L, "a", 2L, "b", 3L)).use { duv ->
+            val leg = duv.legFor("i64").vector
+            assertEquals(listOf(1L, 2L, 3L), leg.asList)
+
+            val selected = duv.select(intArrayOf(4, 1, 0))
+            assertSame(leg, selected.legFor("i64").vector)
+            assertEquals(listOf("i64", "utf8", "i64"), List(3) { selected.getLeg(it) })
+            assertEquals(listOf(2, 0, 0), List(3) { selected.getLegOffset(it) })
+        }
+    }
+
+    @Test
+    fun `naming a leg with its type creates it without writing a row`() {
         DenseUnionVector(allocator).use { duv ->
-            val structLeg = duv.legFor("struct", STRUCT_TYPE, true).vector
-            structLeg.writeObject(mapOf("a" to 1L))
-            repeat(2000) { duv.writeObject(it.toLong()) }
-            duv.writeUndefined()
-            structLeg.writeObject(mapOf("a" to 2L))
+            val leg = duv.legFor("i64", I64_TYPE, false)
 
-            val structRows = setOf(0, duv.valueCount - 1)
-
-            val rdr = structLeg.valueReader()
-            assertEquals(
-                listOf(1L, 2L),
-                (0..<duv.valueCount).mapNotNull { idx ->
-                    rdr.pos = idx
-                    assertEquals(structLeg.isNull(idx), rdr.isNull, "isNull at $idx")
-                    if (idx in structRows) rdr.readStruct().getValue("a").readLong() else null
-                }
-            )
+            assertEquals(0, duv.valueCount)
+            assertEquals(setOf("i64"), duv.legNames)
+            assertSame(leg.vector, duv.legFor("i64").vector)
         }
     }
 
@@ -404,11 +426,14 @@ class DenseUnionVectorTest {
                 IntVector.open(allocator, false),
             )
         ).use { duv ->
-            val intLeg = duv.legFor("i32").vector
-            val nullLeg = duv.legFor("null").vector
-            intLeg.writeInt(12)
-            nullLeg.writeNull()
-            intLeg.writeInt(34)
+            val intLeg = duv.legFor("i32")
+            val nullLeg = duv.legFor("null")
+            intLeg.vector.writeInt(12)
+            intLeg.endLeg()
+            nullLeg.vector.writeNull()
+            nullLeg.endLeg()
+            intLeg.vector.writeInt(34)
+            intLeg.endLeg()
 
             assertEquals(3, duv.valueCount)
 
@@ -440,11 +465,14 @@ class DenseUnionVectorTest {
             val obj1 = mapOf("a" to 1, "b" to 2)
             val obj2 = mapOf("a" to 3, "b" to 4)
 
-            val structLeg = duv.legFor("struct").vector
-            val nullLeg = duv.legFor("null").vector
-            structLeg.writeObject(obj1)
-            nullLeg.writeNull()
-            structLeg.writeObject(obj2)
+            val structLeg = duv.legFor("struct")
+            val nullLeg = duv.legFor("null")
+            structLeg.vector.writeObject(obj1)
+            structLeg.endLeg()
+            nullLeg.vector.writeNull()
+            nullLeg.endLeg()
+            structLeg.vector.writeObject(obj2)
+            structLeg.endLeg()
 
             assertEquals(3, duv.valueCount)
 
@@ -476,11 +504,14 @@ class DenseUnionVectorTest {
             val obj1 = listOf(1, 2)
             val obj2 = emptyList<Int>()
 
-            val structLeg = duv.legFor("list").vector
-            val nullLeg = duv.legFor("null").vector
-            structLeg.writeObject(obj1)
-            nullLeg.writeNull()
-            structLeg.writeObject(obj2)
+            val structLeg = duv.legFor("list")
+            val nullLeg = duv.legFor("null")
+            structLeg.vector.writeObject(obj1)
+            structLeg.endLeg()
+            nullLeg.vector.writeNull()
+            nullLeg.endLeg()
+            structLeg.vector.writeObject(obj2)
+            structLeg.endLeg()
 
             assertEquals(3, duv.valueCount)
 
@@ -507,10 +538,12 @@ class DenseUnionVectorTest {
                 Utf8Vector(allocator, true)
             )
         ).use { src ->
-            src.legFor("i32").vector.writeInt(12)
-            src.legFor("utf8").vector.writeObject("hello")
-            src.legFor("i32").vector.writeInt(34)
-            src.legFor("utf8").vector.writeNull()
+            src.writeObject(12)
+            src.writeObject("hello")
+            src.writeObject(34)
+            val utf8Leg = src.legFor("utf8")
+            utf8Leg.vector.writeNull()
+            utf8Leg.endLeg()
 
             DenseUnionVector(
                 allocator,
@@ -540,9 +573,9 @@ class DenseUnionVectorTest {
                 Utf8Vector(allocator, true)
             )
         ).use { src ->
-            src.legFor("i32").vector.writeInt(12)
-            src.legFor("utf8").vector.writeObject("hello")
-            src.legFor("i32").vector.writeInt(34)
+            src.writeObject(12)
+            src.writeObject("hello")
+            src.writeObject(34)
 
             DenseUnionVector(
                 allocator,
@@ -552,8 +585,8 @@ class DenseUnionVectorTest {
                     Utf8Vector(allocator, true)
                 )
             ).use { dest ->
-                dest.legFor("utf8").vector.writeObject("existing")
-                dest.legFor("i32").vector.writeInt(99)
+                dest.writeObject("existing")
+                dest.writeObject(99)
 
                 assertEquals(2, dest.valueCount)
 
@@ -718,14 +751,14 @@ class DenseUnionVectorTest {
             val ints = duv.legFor("i64", I64_TYPE, false)
             val strs = duv.legFor("utf8", UTF8_TYPE, true)
 
-            ints.raw.writeLong(12)
+            ints.vector.writeLong(12)
             ints.endLeg()
-            strs.raw.writeObject("hello")
-            strs.raw.writeNull()
-            strs.raw.writeObject("world")
+            strs.vector.writeObject("hello")
+            strs.vector.writeNull()
+            strs.vector.writeObject("world")
             strs.endLeg(2)
             duv.writeUndefined()
-            ints.raw.writeLong(34)
+            ints.vector.writeLong(34)
             ints.endLeg()
             strs.endLeg()
 
@@ -740,10 +773,10 @@ class DenseUnionVectorTest {
         DenseUnionVector(allocator).use { duv ->
             duv.writeObject(1L)
             val put = duv.legFor("put", STRUCT_TYPE, false)
-            val id = put.raw.fieldVector("id", I64_TYPE, false)
+            val id = put.vector.fieldVector("id", I64_TYPE, false)
 
-            id.writeLong(10); put.raw.endStruct()
-            id.writeLong(20); put.raw.endStruct()
+            id.writeLong(10); put.vector.endStruct()
+            id.writeLong(20); put.vector.endStruct()
             assertEquals(1, duv.valueCount)
 
             put.endLeg(2)
@@ -757,8 +790,8 @@ class DenseUnionVectorTest {
     fun `a leg can't be ended past the rows written to it`() {
         DenseUnionVector(allocator).use { duv ->
             val ints = duv.legFor("i64", I64_TYPE, false)
-            ints.raw.writeLong(1)
-            ints.raw.writeLong(2)
+            ints.vector.writeLong(1)
+            ints.vector.writeLong(2)
             ints.endLeg()
 
             assertThrows<IllegalStateException> { ints.endLeg(2) }
@@ -770,7 +803,7 @@ class DenseUnionVectorTest {
     fun `a union with leg rows no slot points at can't be written`() {
         DenseUnionVector(allocator).use { duv ->
             duv.writeObject(1L)
-            duv.legFor("i64", I64_TYPE, false).raw.writeLong(2)
+            duv.legFor("i64", I64_TYPE, false).vector.writeLong(2)
 
             val rel = Relation(allocator, linkedMapOf("u" to duv as Vector), duv.valueCount)
             assertThrows<IllegalStateException> { rel.toArrowStream() }
@@ -782,12 +815,12 @@ class DenseUnionVectorTest {
     fun `a leg keeps its identity when it widens to nullable`() {
         DenseUnionVector(allocator).use { duv ->
             val ints = duv.legFor("i64", I64_TYPE, false)
-            val intsVec = ints.raw
+            val intsVec = ints.vector
             intsVec.writeLong(1)
             ints.endLeg()
 
             assertSame(ints, duv.legFor("i64", I64_TYPE, true))
-            assertSame(intsVec, ints.raw)
+            assertSame(intsVec, ints.vector)
             assertEquals(true, intsVec.nullable)
 
             intsVec.writeNull()
@@ -805,7 +838,7 @@ class DenseUnionVectorTest {
             Relation.openFromArrowStream(allocator, rel.asArrowStream).use { loaded ->
                 val loadedDuv = loaded["u"] as DenseUnionVector
                 val ints = loadedDuv.legFor("i64")
-                ints.raw.writeLong(3)
+                ints.vector.writeLong(3)
                 ints.endLeg()
                 assertEquals(listOf(1L, "a", 2L, 3L), loadedDuv.asList)
                 assertEquals(2, loadedDuv.getLegOffset(3))
@@ -813,7 +846,7 @@ class DenseUnionVectorTest {
 
             duv.clear()
             val strs = duv.legFor("utf8")
-            strs.raw.writeObject("b")
+            strs.vector.writeObject("b")
             strs.endLeg()
             assertEquals(listOf(1 to 0), duv.slots())
         }
@@ -840,9 +873,9 @@ class DenseUnionVectorTest {
                 LongVector(allocator, false)
             )
         ).use { duv ->
-            duv.legFor("i16").vector.writeShort(-12)
-            duv.legFor("i32").vector.writeInt(Int.MIN_VALUE)
-            duv.legFor("i64").vector.writeLong(Long.MAX_VALUE)
+            duv.writeObject((-12).toShort())
+            duv.writeObject(Int.MIN_VALUE)
+            duv.writeObject(Long.MAX_VALUE)
 
             val expected = listOf(-12L, Int.MIN_VALUE.toLong(), Long.MAX_VALUE)
 
@@ -866,8 +899,8 @@ class DenseUnionVectorTest {
                 DoubleVector(allocator, false)
             )
         ).use { duv ->
-            duv.legFor("f32").vector.writeFloat(1.5f)
-            duv.legFor("f64").vector.writeDouble(-2.25)
+            duv.writeObject(1.5f)
+            duv.writeObject(-2.25)
 
             val expected = listOf(1.5, -2.25)
 

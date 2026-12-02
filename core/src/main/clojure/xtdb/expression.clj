@@ -2529,7 +2529,7 @@
                               (mapcat (fn [[^VectorType$Mono vec-type [leg-sym writer-sym]]]
                                         [leg-sym `(.legFor ~(-> out-vec-sym (with-tag DenseUnionVector))
                                                            ~(types/arrow-type->leg (.getArrowType vec-type)))
-                                         writer-sym `(.getRaw ~leg-sym)]))
+                                         writer-sym `(.getVector ~leg-sym)]))
                               leg-syms)
 
        :write-value-out! (fn [vec-type code]

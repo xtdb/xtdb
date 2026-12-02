@@ -466,7 +466,7 @@ class OpenTx
         private val eraseLeg = opVec.legFor("erase")
 
         /** The document-column sink for a put: write the doc's columns here, between the id/valid-time writes and [endPut]. */
-        val putDocWriter: VectorWriter by lazy(LazyThreadSafetyMode.NONE) { putLeg.raw }
+        val putDocWriter: VectorWriter by lazy(LazyThreadSafetyMode.NONE) { putLeg.vector }
 
         internal fun declareColumns(colNames: List<String>) {
             for (colName in colNames) putDocWriter.fieldVector(colName, NULL_TYPE, false)
@@ -586,7 +586,7 @@ class OpenTx
          * - [count] valid times, via [writeValidTimes] / [writeValidTimeMicros] / [writeDefaultValidTime]
          */
         fun endDeletes(count: Int) {
-            repeat(count) { deleteLeg.raw.writeNull() }
+            repeat(count) { deleteLeg.vector.writeNull() }
             deleteLeg.endLeg(count)
             endOps(count)
         }
@@ -637,7 +637,7 @@ class OpenTx
          * - [count] ids, via either [writeId] / [writeIid]
          */
         fun endErases(count: Int) {
-            repeat(count) { eraseLeg.raw.writeNull() }
+            repeat(count) { eraseLeg.vector.writeNull() }
             eraseLeg.endLeg(count)
             endOps(count)
         }

@@ -3,7 +3,6 @@ package xtdb.trie
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.arrow.DenseUnionVector
 import xtdb.arrow.Relation
-import xtdb.arrow.RelationReader
 import xtdb.arrow.VectorType
 import xtdb.arrow.VectorType.Companion.BOOL
 import xtdb.arrow.VectorType.Companion.I32
@@ -27,7 +26,7 @@ import xtdb.table.TableSlug
 class MetadataFileWriter(
     al: BufferAllocator, private val bp: BufferPool,
     private val slug: TableSlug, private val trieKey: TrieKey,
-    private val dataRel: RelationReader,
+    private val dataRel: Relation,
     calculateBlooms: Boolean
 ) : AutoCloseable {
     companion object {
@@ -69,13 +68,13 @@ class MetadataFileWriter(
     private val nullBranchLeg = nodeWtr.legFor("nil")
 
     private val iidBranchLeg = nodeWtr.legFor("branch-iid")
-    private val iidBranchWtr = iidBranchLeg.raw
+    private val iidBranchWtr = iidBranchLeg.vector
     private val iidBranchElWtr = iidBranchWtr.listElements
 
     private val recencyBranchLeg = recencyVec?.let { nodeWtr.legFor("branch-recency") }
 
     private val leafLeg = nodeWtr.legFor("leaf")
-    private val leafWtr = leafLeg.raw
+    private val leafWtr = leafLeg.vector
     private val pageIdxWtr = leafWtr.fieldVector("data-page-idx")
 
     private val colsVec = leafWtr.fieldVector("columns")
@@ -88,7 +87,7 @@ class MetadataFileWriter(
 
     fun writeNull(): RowIndex {
         val pos = nodeWtr.valueCount
-        nullBranchLeg.raw.writeNull()
+        nullBranchLeg.vector.writeNull()
         nullBranchLeg.endLeg()
         return pos
     }
@@ -111,7 +110,7 @@ class MetadataFileWriter(
      */
     fun writeRecencyBranch(buckets: List<Pair<RecencyMicros, RowIndex>>): RowIndex {
         val recencyBranchLeg = checkNotNull(recencyBranchLeg) { "data without ${Trie.RECENCY_COL} can't branch on recency" }
-        val recencyBranchWtr = recencyBranchLeg.raw
+        val recencyBranchWtr = recencyBranchLeg.vector
         val bucketWtr = recencyBranchWtr.listElements
         val rowIdx = nodeWtr.valueCount
 

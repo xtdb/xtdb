@@ -57,7 +57,7 @@ private fun interface TxOpWriter<O : TxOp> {
 
 private class SqlWriter(val al: BufferAllocator, ops: DenseUnionVector) {
     private val sqlLeg = ops.legFor("sql", STRUCT_TYPE, false)
-    private val sqlVec = sqlLeg.raw
+    private val sqlVec = sqlLeg.vector
     private val queryVec = sqlVec.fieldVector("query", UTF8_TYPE, false)
     private val argsVec = sqlVec.fieldVector("args", VAR_BINARY_TYPE, false)
 
@@ -80,7 +80,7 @@ private class SqlWriter(val al: BufferAllocator, ops: DenseUnionVector) {
 
 private class PutDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.PutDocs> {
     private val putLeg = ops.legFor("put-docs", STRUCT_TYPE, false)
-    private val putVec = putLeg.raw
+    private val putVec = putLeg.vector
     private val iidsVec = putVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
     private val docsVec = putVec.fieldVector("documents", UNION_TYPE, false) as DenseUnionVector
@@ -93,7 +93,7 @@ private class PutDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.PutDocs> {
 
         val schemaAndTable = "${op.schema}/${op.table}"
         val tableDocsLeg = tableDocsLegs.getOrPut(schemaAndTable) { docsVec.legFor(schemaAndTable, LIST_TYPE, false) }
-        val tableDocsWriter = tableDocsLeg.raw
+        val tableDocsWriter = tableDocsLeg.vector
 
         val tableDocWriter = tableDocsWriter.getListElements(STRUCT_TYPE, false)
 
@@ -118,7 +118,7 @@ private class PutDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.PutDocs> {
 
 private class PatchDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.PatchDocs> {
     private val patchLeg = ops.legFor("patch-docs", STRUCT_TYPE, false)
-    private val patchVec = patchLeg.raw
+    private val patchVec = patchLeg.vector
     private val iidsVec = patchVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
     private val docsVec = patchVec.fieldVector("documents", UNION_TYPE, false) as DenseUnionVector
@@ -131,7 +131,7 @@ private class PatchDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.PatchDocs
 
         val schemaAndTable = "${op.schema}/${op.table}"
         val tableDocsLeg = tableDocsLegs.getOrPut(schemaAndTable) { docsVec.legFor(schemaAndTable, LIST_TYPE, false) }
-        val tableDocsWriter = tableDocsLeg.raw
+        val tableDocsWriter = tableDocsLeg.vector
 
         val tableDocWriter = tableDocsWriter.getListElements(STRUCT_TYPE, false)
 
@@ -156,7 +156,7 @@ private class PatchDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.PatchDocs
 
 private class DeleteDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.DeleteDocs> {
     private val deleteLeg = ops.legFor("delete-docs", STRUCT_TYPE, false)
-    private val deleteVec = deleteLeg.raw
+    private val deleteVec = deleteLeg.vector
     private val tableVec = deleteVec.fieldVector("table", UTF8_TYPE, false)
     private val iidsVec = deleteVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
@@ -186,7 +186,7 @@ private class DeleteDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.DeleteDo
 
 private class EraseDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.EraseDocs> {
     private val eraseLeg = ops.legFor("erase-docs", STRUCT_TYPE, false)
-    private val eraseVec = eraseLeg.raw
+    private val eraseVec = eraseLeg.vector
     private val tableVec = eraseVec.fieldVector("table", UTF8_TYPE, false)
     private val iidsVec = eraseVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)

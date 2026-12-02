@@ -140,7 +140,7 @@ class RunEndEncodedVector private constructor(
     override val fieldNames: Set<String>? get() = null
     override val legNames: Set<String>? get() = null
 
-    override fun fieldVectorOrNull(name: String): VectorWriter =
+    override fun fieldVectorOrNull(name: String): Vector? =
         throw UnsupportedOperationException(
             "run-encoded columns don't expose their children - their values are indexed by run, not by row"
         )

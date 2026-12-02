@@ -68,7 +68,7 @@ interface VectorReader : AutoCloseable {
     val legNames: Set<String>? get() = null
 
     /**
-     * The [vector] reads in the union's rows: a row the union holds in another leg reads as null.
+     * The [vector] is in the leg's own rows, not the union's: union row `idx` is the leg's row [getLegOffset]`(idx)`, where [getTypeId]`(idx)` is this leg's [typeId].
      */
     interface LegReader {
         val name: String

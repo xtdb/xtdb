@@ -10,6 +10,7 @@ import xtdb.TaggedValue
 import xtdb.arrow.IntVector
 import xtdb.arrow.Relation
 import xtdb.arrow.StructVector
+import xtdb.arrow.Vector
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorReader
 import xtdb.arrow.metadata.DoubleMinMax
@@ -112,7 +113,7 @@ class ColumnMetadataTest {
         else -> this
     }
 
-    private fun metadata(al: BufferAllocator, cols: Map<String, VectorReader>): List<Any?> =
+    private fun metadata(al: BufferAllocator, cols: Map<String, Vector>): List<Any?> =
         Relation(al, MetadataFileWriter.metaRelSchema(recencyBranches = false)).use { metaRel ->
             val colsVec = metaRel["nodes"].legFor("leaf").vector.fieldVector("columns").listElements
             val colMeta = ColumnMetadata(al, colsVec, calculateBlooms = true)

@@ -10,6 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import xtdb.TaggedValue
 import xtdb.api.error.Fault
+import xtdb.arrow.DenseUnionVector
 import xtdb.arrow.Encoding
 import xtdb.arrow.NULL_TYPE
 import xtdb.arrow.Relation
@@ -91,7 +92,7 @@ class EventRowPointerTest {
         RootAllocator().use { al ->
             Trie.openLogDataWriter(al).use { rel ->
                 rel.writeEvents(ops)
-                rel["op"].legFor("bogus", NULL_TYPE, true).vector
+                (rel["op"] as DenseUnionVector).legFor("bogus", NULL_TYPE, true)
 
                 assertEquals(ops, opsOf(rel))
 

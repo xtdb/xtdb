@@ -498,7 +498,7 @@ class LogProcessorSimTest : SimulationTestBase() {
 
                 for (i in 0 until rel.rowCount) {
                     if (op.getLeg(i) == "put") {
-                        val txId = txIdVec.getLong(i)
+                        val txId = txIdVec.getLong(op.getLegOffset(i))
                         assertTrue(
                             txId !in abortedTxIds,
                             "aborted txId=$txId left a row in live table (seed=$currentSeed)"
