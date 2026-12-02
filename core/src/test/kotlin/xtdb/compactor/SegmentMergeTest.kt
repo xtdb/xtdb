@@ -66,7 +66,7 @@ class SegmentMergeTest {
                 rel["_system_from"].writeLong(systemFrom)
                 rel["_valid_from"].writeLong(systemFrom)
                 rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                rel["op"].vectorFor("put", STRUCT_TYPE, false).writeObject(mapOf("_id" to id, "v" to v))
+                rel["op"].legVector("put", STRUCT_TYPE, false).writeObject(mapOf("_id" to id, "v" to v))
                 rel.endRow()
             }
             base.importData(systemFrom, rel)
@@ -81,7 +81,7 @@ class SegmentMergeTest {
                 rel["_system_from"].writeLong(systemFrom)
                 rel["_valid_from"].writeLong(year(validFrom).toInstant().asMicros)
                 rel["_valid_to"].writeLong(year(validTo).toInstant().asMicros)
-                rel["op"].vectorFor("put", STRUCT_TYPE, false).writeObject(mapOf("_id" to "foo", "v" to v))
+                rel["op"].legVector("put", STRUCT_TYPE, false).writeObject(mapOf("_id" to "foo", "v" to v))
                 rel.endRow()
             }
             base.importData(systemFrom, rel)

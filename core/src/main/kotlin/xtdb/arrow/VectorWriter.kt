@@ -53,6 +53,14 @@ interface VectorWriter : VectorReader, AutoCloseable {
     fun writeValue(v: ValueReader) = if (v.isNull) writeNull() else writeValue0(v)
     fun writeValue0(v: ValueReader)
 
+    override fun legVectorOrNull(name: String): VectorWriter? = unsupported("legVector")
+    override fun legVector(name: String): VectorWriter = legVectorOrNull(name) ?: error("missing leg: $name")
+
+    /**
+     * @return for a union, the leg with the given name, creating it if necessary
+     */
+    fun legVector(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = unsupported("legVector")
+
     override fun vectorForOrNull(name: String): VectorWriter? = unsupported("vectorFor")
 
     override fun vectorFor(name: String): VectorWriter = vectorForOrNull(name) ?: error("missing vector: $name")

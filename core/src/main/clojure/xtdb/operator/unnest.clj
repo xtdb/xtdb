@@ -53,9 +53,9 @@
                                                          (.rowCopier out-vec))]]
 
                                            ArrowType$Union
-                                           (concat (when-let [list-rdr (.vectorForOrNull vec-rdr "list")]
+                                           (concat (when-let [list-rdr (.legVectorOrNull vec-rdr "list")]
                                                      [[list-rdr (-> (.rowCopier (.getListElements list-rdr) out-vec))]])
-                                                   (when-let [set-rdr (.vectorForOrNull vec-rdr "set")]
+                                                   (when-let [set-rdr (.legVectorOrNull vec-rdr "set")]
                                                      [[set-rdr (-> (.rowCopier (.getListElements set-rdr) out-vec))]]))
 
                                            nil)

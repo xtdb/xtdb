@@ -69,6 +69,18 @@ interface VectorReader : ILookup, AutoCloseable {
     val legNames: Set<String>? get() = null
 
     /**
+     * @return for a union, the leg with the given name, or null if it has no such leg
+     * @throws UnsupportedOperationException if this isn't a union
+     */
+    fun legVectorOrNull(name: String): VectorReader? = unsupported("legVector")
+
+    /**
+     * @return for a union, the leg with the given name
+     * @throws IllegalStateException if the leg doesn't exist
+     */
+    fun legVector(name: String) = legVectorOrNull(name) ?: error("missing leg: $name")
+
+    /**
      * @return an existing vector, or null if a vector doesn't exist with the given name
      */
     fun vectorForOrNull(name: String): VectorReader? = unsupported("vectorFor")

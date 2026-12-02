@@ -38,7 +38,7 @@ class EventRowPointerTest {
             this["_valid_from"].writeLong(0)
             this["_valid_to"].writeLong(10)
 
-            if (op == PUT) this["op"].vectorFor("put", STRUCT_TYPE, false).writeObject(mapOf("x" to 0L))
+            if (op == PUT) this["op"].legVector("put", STRUCT_TYPE, false).writeObject(mapOf("x" to 0L))
             else this["op"][op.name.lowercase()].writeNull()
 
             endRow()
@@ -90,7 +90,7 @@ class EventRowPointerTest {
         RootAllocator().use { al ->
             Trie.openLogDataWriter(al).use { rel ->
                 rel.writeEvents(ops)
-                rel["op"].vectorFor("bogus", NULL_TYPE, true)
+                rel["op"].legVector("bogus", NULL_TYPE, true)
 
                 assertEquals(ops, opsOf(rel))
 
@@ -98,7 +98,7 @@ class EventRowPointerTest {
                 rel["_system_from"].writeLong(0)
                 rel["_valid_from"].writeLong(0)
                 rel["_valid_to"].writeLong(10)
-                rel["op"].vectorFor("bogus", NULL_TYPE, true).writeNull()
+                rel["op"].legVector("bogus", NULL_TYPE, true).writeNull()
                 rel.endRow()
 
                 val ex = assertThrows<Fault> { opsOf(rel) }
@@ -127,7 +127,7 @@ class EventRowPointerTest {
                 rel["_system_from"].writeLong((iids.size - idx).toLong())
                 rel["_valid_from"].writeLong(0)
                 rel["_valid_to"].writeLong(10)
-                rel["op"].vectorFor("put", STRUCT_TYPE, false).writeObject(mapOf("x" to 0L))
+                rel["op"].legVector("put", STRUCT_TYPE, false).writeObject(mapOf("x" to 0L))
                 rel.endRow()
             }
         }

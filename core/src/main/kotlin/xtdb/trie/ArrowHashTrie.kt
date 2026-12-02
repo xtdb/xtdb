@@ -18,7 +18,7 @@ class ArrowHashTrie @JvmOverloads constructor(
     private val iidBranchVec = nodesVec[BRANCH_IID]
     private val iidBranchElVec = iidBranchVec.listElements
 
-    private val recencyBranchVec = nodesVec.vectorForOrNull(BRANCH_RECENCY)
+    private val recencyBranchVec = nodesVec.legVectorOrNull(BRANCH_RECENCY)
 
     private val dataPageIdxVec = nodesVec[LEAF][DATA_PAGE_IDX]
 

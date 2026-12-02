@@ -126,7 +126,7 @@ class ColumnMetadataTest {
     private fun loadedPage(al: BufferAllocator, events: List<Any>): Relation =
         Relation(al, Schema(listOf(Trie.dataRelSchema(null).findField("op")))).use { rel ->
             val opVec = rel["op"]
-            val putVec = opVec.vectorFor("put", STRUCT_TYPE, false)
+            val putVec = opVec.legVector("put", STRUCT_TYPE, false)
 
             for (event in events) {
                 if (event is Map<*, *>) putVec.writeObject(event) else opVec[event as String].writeNull()

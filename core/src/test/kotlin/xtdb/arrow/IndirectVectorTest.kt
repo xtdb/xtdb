@@ -3,6 +3,7 @@ package xtdb.arrow
 import org.apache.arrow.memory.BufferAllocator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -117,6 +118,20 @@ class IndirectVectorTest {
 
             for (key in listOf("fooBar", "baz"))
                 checkAgrees(al, masked[key], expected[key], key)
+        }
+    }
+
+    @Test
+    fun `a union's legs are masked by the same rows`(al: BufferAllocator) {
+        vectors.getValue("union with absent rows").open(al).use { vec ->
+            val mask = rowMask(ROWS) { it % 3 != 1 }
+            val masked = IndirectVector(vec, mask)
+
+            for (leg in listOf("i64", "utf8", "null"))
+                assertEquals(vec.legVector(leg).select(mask.toSelection()).asList, masked.legVector(leg).asList, leg)
+
+            assertNull(masked.legVectorOrNull("struct"))
+            assertThrows<UnsupportedOperationException> { masked.vectorForOrNull("i64") }
         }
     }
 

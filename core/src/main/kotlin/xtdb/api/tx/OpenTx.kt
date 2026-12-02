@@ -461,7 +461,7 @@ class OpenTx
         private val validFromVec = tx.validFromVec
         private val validToVec = tx.validToVec
         private val opVec = tx.opVec
-        private val putVec by lazy(LazyThreadSafetyMode.NONE) { opVec.vectorFor("put", STRUCT_TYPE, false) }
+        private val putVec by lazy(LazyThreadSafetyMode.NONE) { opVec.legVector("put", STRUCT_TYPE, false) }
         private val deleteVec = opVec["delete"]
         private val eraseVec = opVec["erase"]
 
