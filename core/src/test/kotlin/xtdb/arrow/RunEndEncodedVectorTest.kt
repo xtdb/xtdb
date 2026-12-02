@@ -23,10 +23,6 @@ import xtdb.api.error.Unsupported
 import xtdb.arrow.Relation.Companion.loader
 import xtdb.arrow.Vector.Companion.openVector
 import xtdb.arrow.VectorType.Companion.asType
-import xtdb.arrow.metadata.DoubleMinMax
-import xtdb.arrow.metadata.MetadataFlavour
-import xtdb.bloom.bloomPositions
-import xtdb.util.Hasher
 import java.io.ByteArrayOutputStream
 import java.nio.channels.Channels
 import java.util.Random
@@ -491,72 +487,6 @@ class RunEndEncodedVectorTest {
             }
 
             assertEquals(listOf(30L, 10L), vec.select(intArrayOf(4, 1)).asList)
-        }
-    }
-
-    @Test
-    fun `runs summarise to the same metadata as the rows`() {
-        val runs = arrayOf(10L to 3, 20L to 1, 30L to 4)
-
-        openI64Runs(*runs).use { vec ->
-            LongVector(allocator, true).use { plain ->
-                expand(*runs).forEach { plain.writeObject(it) }
-
-                val flavours = vec.metadataFlavours.filterIsInstance<MetadataFlavour.Number>()
-                assertEquals(10.0, flavours.minOf { f -> (0..<f.valueCount).minOf { f.getMetaDouble(it) } })
-                assertEquals(30.0, flavours.maxOf { f -> (0..<f.valueCount).maxOf { f.getMetaDouble(it) } })
-            }
-        }
-    }
-
-    private val fromRowTwo = rowMask(6) { it >= 2 }
-
-    @Test
-    fun `min and max under a mask cover the rows it selects`() {
-        val runs = arrayOf(0L to 2, 7L to 1, 9L to 3)
-
-        fun minMaxOf(vec: VectorReader) = DoubleMinMax().also { minMax ->
-            vec.metadataFlavours.filterIsInstance<MetadataFlavour.Numeric>().forEach { it.minMaxInto(minMax, fromRowTwo) }
-        }
-
-        openI64Runs(*runs).use { vec ->
-            LongVector(allocator, true).use { plain ->
-                expand(*runs).forEach { plain.writeObject(it) }
-
-                val expected = minMaxOf(plain)
-                val actual = minMaxOf(vec)
-                assertEquals(expected.min to expected.max, actual.min to actual.max)
-            }
-        }
-    }
-
-    @Test
-    fun `a bloom holds the rows its selection selects`() {
-        val iids = listOf(1L, 1L, 2L, 3L, 3L, 3L).map { it * 0x0101010101010101L }
-
-        fun bloomOf(vec: VectorReader, sel: IntArray?) =
-            IntVector.open(allocator, false).use { xxHashes ->
-                IntVector.open(allocator, false).use { murmur3Hashes ->
-                    vec.metadataFlavours.filterIsInstance<MetadataFlavour.Bytes>().forEach {
-                        it.hashTo(xxHashes, Hasher.Xx(), sel)
-                        it.hashTo(murmur3Hashes, Hasher.Murmur3(), sel)
-                    }
-                    bloomPositions(xxHashes, murmur3Hashes).toSet()
-                }
-            }
-
-        val rowsFromTwo = intArrayOf(2, 3, 4, 5)
-
-        RunEndEncodedVector(allocator, FixedSizeBinaryVector(allocator, false, 16)).use { vec ->
-            FixedSizeBinaryVector(allocator, false, 16).use { plain ->
-                iids.forEach { iid ->
-                    vec.writeLongLong(iid, iid)
-                    plain.writeLongLong(iid, iid)
-                }
-
-                assertEquals(bloomOf(plain, null), bloomOf(vec, null))
-                assertEquals(bloomOf(plain, rowsFromTwo), bloomOf(vec, rowsFromTwo))
-            }
         }
     }
 

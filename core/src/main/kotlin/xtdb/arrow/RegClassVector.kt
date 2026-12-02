@@ -4,13 +4,12 @@ import java.time.ZoneId
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Scalar
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.types.RegClass
 import xtdb.arrow.extensions.RegClassType
 import xtdb.util.Hasher
 
-class RegClassVector(override val inner: IntVector) : ExtensionVector(), MetadataFlavour.Presence {
+class RegClassVector(override val inner: IntVector) : ExtensionVector() {
     override val arrowType = RegClassType
     override val monoType = Scalar(arrowType)
 
@@ -23,8 +22,6 @@ class RegClassVector(override val inner: IntVector) : ExtensionVector(), Metadat
         is RegClass -> inner.writeInt(value.oid)
         else -> throw InvalidWriteObjectException(this, value)
     }
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun openSlice(al: BufferAllocator) = RegClassVector(inner.openSlice(al))
 

@@ -6,7 +6,6 @@ import org.apache.arrow.vector.types.Types.MinorType
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
 
@@ -14,7 +13,7 @@ class ByteVector private constructor(
     override val al: BufferAllocator,
     override var valueCount: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : IntegerVector(), MetadataFlavour.Number {
+) : IntegerVector() {
 
     constructor(
         al: BufferAllocator, nullable: Boolean

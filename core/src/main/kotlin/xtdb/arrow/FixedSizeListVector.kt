@@ -11,7 +11,6 @@ import org.apache.arrow.vector.types.pojo.Field
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Listy
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import xtdb.util.closeOnCatch
@@ -23,7 +22,7 @@ class FixedSizeListVector private constructor(
     private var validityBuffer: BitBuffer?,
     private var elVector: Vector,
     override var valueCount: Int = 0
-) : MonoVector(), MetadataFlavour.List {
+) : MonoVector() {
 
     override var nullable: Boolean
         get() = validityBuffer != null
@@ -127,8 +126,6 @@ class FixedSizeListVector private constructor(
         override fun readList() = listValReader
         override fun readObject(keyFn: IKeyFn<*>) = getObject(pos, keyFn)
     }
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun hashCode0(idx: Int, hasher: Hasher) =
         (0 until listSize).fold(0) { hash, elIdx ->

@@ -6,7 +6,6 @@ import com.cognitect.transit.Reader
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Scalar
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import xtdb.util.requiringResolve
@@ -15,7 +14,7 @@ import java.io.ByteArrayInputStream
 
 private val TRANSIT_MSGPACK_READER: IFn = requiringResolve("xtdb.serde/transit-msgpack-reader")
 
-class TransitVector(override val inner: VarBinaryVector) : ExtensionVector(), MetadataFlavour.Presence {
+class TransitVector(override val inner: VarBinaryVector) : ExtensionVector() {
 
     override val arrowType = TransitType
     override val monoType = Scalar(arrowType)
@@ -26,8 +25,6 @@ class TransitVector(override val inner: VarBinaryVector) : ExtensionVector(), Me
 
     override fun writeObject0(value: Any) =
         inner.writeBytes(requiringResolve("xtdb.serde/write-transit")(value) as ByteArray)
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun openSlice(al: BufferAllocator) = TransitVector(inner.openSlice(al))
 

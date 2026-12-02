@@ -8,7 +8,6 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.hash.doubleHashes
 import xtdb.time.MICRO_HZ
@@ -31,7 +30,7 @@ class DurationVector private constructor(
     override var valueCount: Int,
     val unit: TimeUnit = MICROSECOND,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : FixedWidthVector(), MetadataFlavour.Duration {
+) : FixedWidthVector() {
 
     override val byteWidth = Long.SIZE_BYTES
     override val arrowType = ArrowType.Duration(unit)
@@ -89,7 +88,7 @@ class DurationVector private constructor(
         }
     }
 
-    override fun getMetaDouble(idx: Int) =
+    fun getMetaDouble(idx: Int) =
         when (unit) {
             SECOND -> getLong(idx).toDouble()
             MILLISECOND -> getLong(idx) / MILLI_HZ.toDouble()

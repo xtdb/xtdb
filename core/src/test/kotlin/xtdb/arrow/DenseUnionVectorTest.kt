@@ -19,9 +19,7 @@ import xtdb.TaggedValue
 import xtdb.api.error.Unsupported
 import xtdb.arrow.VectorType.Companion.I64
 import xtdb.arrow.VectorType.Companion.maybe
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.kw
-import xtdb.util.Hasher
 
 class DenseUnionVectorTest {
     private lateinit var allocator: BufferAllocator
@@ -145,45 +143,6 @@ class DenseUnionVectorTest {
         StructVector(allocator, false).use { vec ->
             vec.fieldVector("a", I64_TYPE, false)
             assertThrows<UnsupportedOperationException> { vec.legForOrNull("a") }
-        }
-    }
-
-    @Test
-    fun `a bytes leg's metadata hashes the union rows a selection picks from that leg, in selection order`() {
-        DenseUnionVector(
-            allocator,
-            listOf("i32", "utf8"),
-            listOf(
-                IntVector.open(allocator, false),
-                Utf8Vector(allocator, true)
-            )
-        ).use { duv ->
-            val i32Leg = duv.legFor("i32")
-            val utf8Leg = duv.legFor("utf8")
-
-            i32Leg.vector.writeInt(12)
-            i32Leg.endLeg()
-            utf8Leg.vector.writeObject("hello")
-            utf8Leg.endLeg()
-            utf8Leg.vector.writeObject("world!")
-            utf8Leg.endLeg()
-            i32Leg.vector.writeInt(34)
-            i32Leg.endLeg()
-            utf8Leg.vector.writeNull()
-            utf8Leg.endLeg()
-
-            val bytes = duv.metadataFlavours.filterIsInstance<MetadataFlavour.Bytes>().single()
-
-            fun hashes(hasher: Hasher, sel: IntArray?) =
-                IntVector.open(allocator, false).use { out ->
-                    bytes.hashTo(out, hasher, sel)
-                    out.asList
-                }
-
-            for (hasher in listOf(Hasher.Xx(), Hasher.Murmur3())) {
-                assertEquals(listOf(4, 2).map { duv.hashCode(it, hasher) }, hashes(hasher, intArrayOf(4, 0, 2, 3)))
-                assertEquals(listOf(1, 2, 4).map { duv.hashCode(it, hasher) }, hashes(hasher, null))
-            }
         }
     }
 

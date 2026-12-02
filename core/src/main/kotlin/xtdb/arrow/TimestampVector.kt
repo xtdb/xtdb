@@ -6,7 +6,6 @@ import org.apache.arrow.vector.types.TimeUnit
 import org.apache.arrow.vector.types.TimeUnit.*
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.hash.doubleHashes
 import xtdb.time.MICRO_HZ
@@ -30,7 +29,7 @@ class TimestampLocalVector private constructor(
     val unit: TimeUnit = MICROSECOND,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer,
     override var valueCount: Int
-) : FixedWidthVector(), MetadataFlavour.DateTime {
+) : FixedWidthVector() {
 
     override val arrowType = ArrowType.Timestamp(unit, null)
     override val byteWidth = Long.SIZE_BYTES
@@ -54,7 +53,7 @@ class TimestampLocalVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeLong(v.readLong())
 
-    override fun getMetaDouble(idx: Int) =
+    fun getMetaDouble(idx: Int) =
         when (unit) {
             SECOND -> getLong(idx).toDouble()
             MILLISECOND -> getLong(idx) / MILLI_HZ.toDouble()
@@ -79,7 +78,7 @@ class TimestampTzVector private constructor(
     val unit: TimeUnit = MICROSECOND, val zone: ZoneId = UTC,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer,
     override var valueCount: Int
-) : FixedWidthVector(), MetadataFlavour.DateTime {
+) : FixedWidthVector() {
 
     override val arrowType = ArrowType.Timestamp(unit, zone.toString())
     override val byteWidth = Long.SIZE_BYTES
@@ -115,7 +114,7 @@ class TimestampTzVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeLong(v.readLong())
 
-    override fun getMetaDouble(idx: Int) =
+    fun getMetaDouble(idx: Int) =
         when (unit) {
             SECOND -> getLong(idx).toDouble()
             MILLISECOND -> getLong(idx) / MILLI_HZ.toDouble()

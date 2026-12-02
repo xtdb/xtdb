@@ -4,7 +4,6 @@ import java.time.ZoneId
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.rawBytesHashes
 import xtdb.util.Hasher
 import java.lang.Long.reverseBytes
@@ -15,7 +14,7 @@ class FixedSizeBinaryVector private constructor(
     override var valueCount: Int,
     override val byteWidth: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : FixedWidthVector(), LongLongVectorReader, MetadataFlavour.Bytes {
+) : FixedWidthVector(), LongLongVectorReader {
 
     override val arrowType = ArrowType.FixedSizeBinary(byteWidth)
 
@@ -59,8 +58,6 @@ class FixedSizeBinaryVector private constructor(
     }
 
     override fun writeValue0(v: ValueReader) = writeBytes(v.readBytes())
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun openSlice(al: BufferAllocator) =
         FixedSizeBinaryVector(al, valueCount, byteWidth, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))

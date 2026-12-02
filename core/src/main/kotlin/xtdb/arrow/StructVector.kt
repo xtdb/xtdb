@@ -13,7 +13,6 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import org.apache.arrow.vector.types.pojo.Field
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.api.error.Incorrect
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
@@ -29,7 +28,7 @@ class StructVector private constructor(
     private var validityBuffer: BitBuffer?,
     private val childWriters: SequencedMap<String, Vector> = LinkedHashMap(),
     override var valueCount: Int = 0,
-) : MonoVector(), MetadataFlavour.Struct {
+) : MonoVector() {
 
     override var nullable: Boolean
         get() = validityBuffer != null
@@ -53,7 +52,7 @@ class StructVector private constructor(
     override val monoType get() = VectorType.Struct(childWriters.mapValues { it.value.type })
 
     override val vectors: Iterable<Vector> get() = childWriters.sequencedValues()
-    override val children: Map<String, Vector> get() = childWriters
+    val children: Map<String, Vector> get() = childWriters
     override val childFields get() = childWriters.map { (name, child) -> child.toField(name) }
 
     override fun isNull(idx: Int) = nullable && !validityBuffer!!.getBoolean(idx)
@@ -114,8 +113,6 @@ class StructVector private constructor(
         childWriters.sequencedEntrySet()
             .associateBy({ keyFn.denormalize(it.key) }, { it.value.getObject(idx, keyFn) })
             .filterValues { it != null }
-
-    override val metadataFlavours get() = listOf(this)
 
     private fun keyString(key: Any?): String = when (key) {
         is String -> key
