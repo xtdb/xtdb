@@ -146,12 +146,12 @@ class OpenTx
         liveTable.writeId(txId)
         liveTable.writeDefaultValidTime()
 
-        docWriter.vectorFor("_id", I64.arrowType, false).writeLong(txId)
-        docWriter.vectorFor("system_time", INSTANT.arrowType, false).writeLong(systemTimeMicros)
-        docWriter.vectorFor("committed", BOOL.arrowType, false).writeBoolean(error == null)
-        docWriter.vectorFor("user_metadata", VectorType.structOf().arrowType, true).writeObject(userMetadata)
+        docWriter.fieldVector("_id", I64.arrowType, false).writeLong(txId)
+        docWriter.fieldVector("system_time", INSTANT.arrowType, false).writeLong(systemTimeMicros)
+        docWriter.fieldVector("committed", BOOL.arrowType, false).writeBoolean(error == null)
+        docWriter.fieldVector("user_metadata", VectorType.structOf().arrowType, true).writeObject(userMetadata)
 
-        val errorWriter = docWriter.vectorFor("error", TRANSIT.arrowType, true)
+        val errorWriter = docWriter.fieldVector("error", TRANSIT.arrowType, true)
 
         if (error == null) {
             errorWriter.writeNull()
@@ -376,8 +376,8 @@ class OpenTx
             table.endDelete()
         } else {
             table.putDocWriter.apply {
-                vectorFor("user", VectorType.UTF8.arrowType, false).writeObject(user)
-                vectorFor("role", VectorType.UTF8.arrowType, false).writeObject(role)
+                fieldVector("user", VectorType.UTF8.arrowType, false).writeObject(user)
+                fieldVector("role", VectorType.UTF8.arrowType, false).writeObject(role)
                 endStruct()
             }
 
@@ -469,7 +469,7 @@ class OpenTx
         val putDocWriter: VectorWriter by lazy(LazyThreadSafetyMode.NONE) { putVec }
 
         internal fun declareColumns(colNames: List<String>) {
-            for (colName in colNames) putDocWriter.vectorFor(colName, NULL_TYPE, false)
+            for (colName in colNames) putDocWriter.fieldVector(colName, NULL_TYPE, false)
         }
 
         internal fun writeIid(iid: ByteBuffer) = iidVec.writeBytes(iid)

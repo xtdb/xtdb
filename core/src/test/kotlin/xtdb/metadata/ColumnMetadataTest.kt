@@ -43,7 +43,7 @@ class ColumnMetadataTest {
 
     private fun childStats(al: BufferAllocator, docs: List<Map<String, Any>?>, childName: String): Stats =
         childMetadata(al, docs, childName, false) { _, colsVec, idx ->
-            val numbers: VectorReader? = colsVec.vectorForOrNull("numbers")
+            val numbers: VectorReader? = colsVec.fieldVectorOrNull("numbers")
 
             Stats(
                 colsVec["count"].getLong(idx),
@@ -151,8 +151,8 @@ class ColumnMetadataTest {
             loadedPage(al, listOf("delete") + docs.flatMap { listOf(it, "delete", "erase", "delete") }).use { page ->
                 val putLeg = page["op"]["put"]
 
-                metadata(al, putLeg.keyNames!!.associateWith { putLeg[it] }) shouldBe
-                        metadata(al, puts.keyNames.associateWith { puts[it] })
+                metadata(al, putLeg.fieldNames!!.associateWith { putLeg[it] }) shouldBe
+                        metadata(al, puts.fieldNames.associateWith { puts[it] })
             }
         }
     }

@@ -183,10 +183,10 @@
 (defn filter-pushdown-bloom-page-idx-pred ^IntPredicate [^PageMetadata page-metadata, pushdown-blooms, ^String col-name]
   (when-let [^MutableRoaringBitmap pushdown-bloom (get pushdown-blooms (symbol col-name))]
     (let [metadata-rdr (.getMetadataLeafReader page-metadata)
-          bloom-rdr (-> (.vectorForOrNull metadata-rdr "columns")
+          bloom-rdr (-> (.fieldVectorOrNull metadata-rdr "columns")
                         (.getListElements)
-                        (.vectorFor "bytes")
-                        (.vectorFor "bloom"))]
+                        (.fieldVector "bytes")
+                        (.fieldVector "bloom"))]
       (reify IntPredicate
         (test [_ page-idx]
           (boolean

@@ -61,7 +61,7 @@ class DenseUnionVectorTest {
     }
 
     @Test
-    fun `a union's legs are looked up by legVector, not vectorFor`() {
+    fun `a union's legs are looked up by legVector, not fieldVector`() {
         openDuv(listOf(12, "hello", 34)).use { duv ->
             assertEquals(listOf(12, 34), duv.legVector("i32").asList)
             assertEquals(listOf(12, 34), duv["i32"].asList)
@@ -70,9 +70,9 @@ class DenseUnionVectorTest {
             assertNull(duv.legVectorOrNull("i64"))
             assertThrows<IllegalStateException> { duv.legVector("i64") }
 
-            assertThrows<UnsupportedOperationException> { duv.vectorForOrNull("i32") }
-            assertThrows<UnsupportedOperationException> { duv.vectorFor("i32") }
-            assertThrows<UnsupportedOperationException> { duv.vectorFor("i32", I32_TYPE, false) }
+            assertThrows<UnsupportedOperationException> { duv.fieldVectorOrNull("i32") }
+            assertThrows<UnsupportedOperationException> { duv.fieldVector("i32") }
+            assertThrows<UnsupportedOperationException> { duv.fieldVector("i32", I32_TYPE, false) }
         }
     }
 
@@ -93,13 +93,13 @@ class DenseUnionVectorTest {
     fun `a leg's own union is looked up by legVector too`() {
         DenseUnionVector(allocator).use { duv ->
             duv.legVector("struct", STRUCT_TYPE, false)
-                .vectorFor("a", UNION_TYPE, false)
+                .fieldVector("a", UNION_TYPE, false)
                 .legVector("i64", I64_TYPE, false)
 
             val aLeg = duv.legVector("struct")["a"]
             assertEquals(I64, aLeg.legVector("i64").type)
             assertNull(aLeg.legVectorOrNull("utf8"))
-            assertThrows<UnsupportedOperationException> { aLeg.vectorForOrNull("i64") }
+            assertThrows<UnsupportedOperationException> { aLeg.fieldVectorOrNull("i64") }
         }
     }
 
@@ -111,7 +111,7 @@ class DenseUnionVectorTest {
         }
 
         StructVector(allocator, false).use { vec ->
-            vec.vectorFor("a", I64_TYPE, false)
+            vec.fieldVector("a", I64_TYPE, false)
             assertThrows<UnsupportedOperationException> { vec.legVectorOrNull("a") }
             assertThrows<UnsupportedOperationException> { vec.legVector("a", I64_TYPE, false) }
         }

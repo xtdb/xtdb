@@ -96,7 +96,7 @@ class DenseUnionVector private constructor(
         override fun getListCount(idx: Int) = inner.getListCount(getOffset(idx))
         override fun getListStartIndex(idx: Int) = inner.getListStartIndex(getOffset(idx))
 
-        override val keyNames: Set<String>? get() = inner.keyNames
+        override val fieldNames: Set<String>? get() = inner.fieldNames
         override val legNames get() = inner.legNames
 
         override val mapKeys get() = inner.mapKeys
@@ -200,14 +200,14 @@ class DenseUnionVector private constructor(
 
         override val listElements get() = inner.listElements
 
-        override fun vectorForOrNull(name: String) =
-            inner.vectorForOrNull(name)?.let { LegVector(typeId, it, true) }
+        override fun fieldVectorOrNull(name: String) =
+            inner.fieldVectorOrNull(name)?.let { LegVector(typeId, it, true) }
 
-        override fun vectorFor(name: String) = vectorForOrNull(name) ?: error("missing vector: $name")
-        override fun get(name: String) = vectorFor(name)
+        override fun fieldVector(name: String) = fieldVectorOrNull(name) ?: error("missing vector: $name")
+        override fun get(name: String) = fieldVector(name)
 
-        override fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean) =
-            LegVector(typeId, inner.vectorFor(name, arrowType, nullable), true)
+        override fun fieldVector(name: String, arrowType: ArrowType, nullable: Boolean) =
+            LegVector(typeId, inner.fieldVector(name, arrowType, nullable), true)
 
         override fun legVectorOrNull(name: String) =
             inner.legVectorOrNull(name)?.let { LegVector(typeId, it, true) }

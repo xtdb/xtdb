@@ -37,7 +37,7 @@
       (t/is (= #xt/field {"my-duv" [:union :struct]}
                (.toField duv "my-duv")))
 
-      (let [a-wtr (.vectorFor my-struct-wtr "a" #xt.arrow/type :union false)]
+      (let [a-wtr (.fieldVector my-struct-wtr "a" #xt.arrow/type :union false)]
         (t/is (= #xt/field {"my-duv" [:union [:struct {"a" :union}]]}
                  (.toField duv "my-duv")))
 
@@ -46,7 +46,7 @@
         (t/is (= #xt/field {"my-duv" [:union [:struct {"a" [:union :i64]}]]}
                  (.toField duv "my-duv")))
 
-        (-> (.vectorFor my-struct-wtr "b" #xt.arrow/type :union false)
+        (-> (.fieldVector my-struct-wtr "b" #xt.arrow/type :union false)
             (.legVector "f64" #xt.arrow/type :f64 false))
 
         (.legVector a-wtr "utf8" #xt.arrow/type :utf8 false)
@@ -124,35 +124,35 @@
 
     (t/is (= #xt/field {"foo" [:? :null]}
              (-> struct-vec
-                 (.vectorFor "foo" #xt.arrow/type :null true)
+                 (.fieldVector "foo" #xt.arrow/type :null true)
                  (.toField "foo")))
-          "call to vectorFor with a field-type creates the key")
+          "call to fieldVector with a field-type creates the key")
 
     (t/is (= #xt/field {"my-struct" [:struct {"foo" :f64}]}
              (-> struct-vec
-                 (doto (.vectorFor "foo" #xt.arrow/type :f64 false))
+                 (doto (.fieldVector "foo" #xt.arrow/type :f64 false))
                  (.toField "my-struct")))
           "new type promotes the struct key")
 
     (t/is (= #xt/field {"my-struct" [:struct {"foo" :f64, "bar" :i64}]}
              (-> struct-vec
-                 (doto (.vectorFor "bar" #xt.arrow/type :i64 false))
-                 (doto (.vectorFor "bar" #xt.arrow/type :i64 false))
+                 (doto (.fieldVector "bar" #xt.arrow/type :i64 false))
+                 (doto (.fieldVector "bar" #xt.arrow/type :i64 false))
                  (.toField "my-struct"))))
 
     (t/is (= #xt/field {"bar" :i64}
              (-> struct-vec
-                 (.vectorFor "bar" #xt.arrow/type :i64 false)
+                 (.fieldVector "bar" #xt.arrow/type :i64 false)
                  (.toField "bar"))))
 
     (t/is (= #xt/field {"bar" :i64}
              (-> struct-vec
-                 (.vectorFor "bar")
+                 (.fieldVector "bar")
                  (.toField "bar"))))
 
     (t/is (= #xt/field {"my-struct" [:struct {"foo" :f64, "bar" [:union :i64 :f64]}]}
              (-> struct-vec
-                 (doto (.vectorFor "bar" #xt.arrow/type :f64 false))
+                 (doto (.fieldVector "bar" #xt.arrow/type :f64 false))
                  (.toField "my-struct")))))
 
   (with-open [struct-vec (Vector/open tu/*allocator* #xt/field {"my-struct" [:struct {"baz" :i64}]})]
@@ -161,21 +161,21 @@
 
     (t/is (= #xt/field {"baz" :i64}
              (-> struct-vec
-                 (.vectorFor "baz")
+                 (.fieldVector "baz")
                  (.toField "baz")))
-          "vectorFor should return the writer for the existing field")
+          "fieldVector should return the writer for the existing field")
 
     (t/is (= #xt/field {"baz" :i64}
              (-> struct-vec
-                 (.vectorFor "baz" #xt.arrow/type :i64 false)
+                 (.fieldVector "baz" #xt.arrow/type :i64 false)
                  (.toField "baz")))
-          "call to vectorFor with correct field should not throw")
+          "call to fieldVector with correct field should not throw")
 
     (t/is (= #xt/field {"my-struct" [:struct {"baz" [:union :i64 :f64]}]}
              (-> struct-vec
-                 (doto (.vectorFor "baz" #xt.arrow/type :f64 false))
+                 (doto (.fieldVector "baz" #xt.arrow/type :f64 false))
                  (.toField "my-struct")))
-          "vectorFor promotes non pre-existing union type")))
+          "fieldVector promotes non pre-existing union type")))
 
 (deftest rel-writer-dynamic-testing
   (with-open [rel (tu/open-rel)]

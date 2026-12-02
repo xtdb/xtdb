@@ -131,7 +131,7 @@ class IndirectVectorTest {
                 assertEquals(vec.legVector(leg).select(mask.toSelection()).asList, masked.legVector(leg).asList, leg)
 
             assertNull(masked.legVectorOrNull("struct"))
-            assertThrows<UnsupportedOperationException> { masked.vectorForOrNull("i64") }
+            assertThrows<UnsupportedOperationException> { masked.fieldVectorOrNull("i64") }
         }
     }
 

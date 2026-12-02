@@ -103,6 +103,6 @@
               (t/is (= [[{"_id" 3, "version" 0}] [{"_id" 4, "version" 0}]]
                        (-> (.vectorFor rel "$data$")
                            (.legVector "put-docs")
-                           (.vectorFor "documents")
+                           (.fieldVector "documents")
                            (.legVector "public/foo")
                            (.getAsList))))))))))

@@ -83,11 +83,11 @@ internal class SourceLogTxIndexer(
 
         private fun OpenTx.applyPutDocs(opIdx: Int) {
             val putLeg = txOpsRdr.legVector("put-docs")
-            val iidsRdr = putLeg.vectorFor("iids")
+            val iidsRdr = putLeg.fieldVector("iids")
             val iidRdr = iidsRdr.listElements
-            val docsRdr = putLeg.vectorFor("documents")
-            val validFromRdr = putLeg.vectorFor("_valid_from")
-            val validToRdr = putLeg.vectorFor("_valid_to")
+            val docsRdr = putLeg.fieldVector("documents")
+            val validFromRdr = putLeg.fieldVector("_valid_from")
+            val validToRdr = putLeg.fieldVector("_valid_to")
 
             val legName = docsRdr.getLeg(opIdx) ?: error("put-docs leg missing for op $opIdx")
             val table = fromSchemaAndTable(legName)
@@ -95,7 +95,7 @@ internal class SourceLogTxIndexer(
 
             val tableDocsRdr = docsRdr.legVector(legName)
             val docRdr = tableDocsRdr.listElements
-            val ks = docRdr.keyNames ?: emptySet()
+            val ks = docRdr.fieldNames ?: emptySet()
 
             val forbiddenCols = ks.filter {
                 it.startsWith("_") && it !in setOf("_id", "_fn", "_valid_from", "_valid_to")
@@ -111,12 +111,12 @@ internal class SourceLogTxIndexer(
             val docStartIdx = tableDocsRdr.getListStartIndex(opIdx)
             val docCount = tableDocsRdr.getListCount(opIdx)
 
-            val docCols = ks.filter { it != "_valid_from" && it != "_valid_to" }.associateWith { docRdr.vectorFor(it) }
+            val docCols = ks.filter { it != "_valid_from" && it != "_valid_to" }.associateWith { docRdr.fieldVector(it) }
 
-            val idRdr = if (iidsRdr.isNull(opIdx)) docRdr.vectorFor("_id") else null
+            val idRdr = if (iidsRdr.isNull(opIdx)) docRdr.fieldVector("_id") else null
 
-            val rowVfRdr = docRdr.vectorForOrNull("_valid_from")?.also { assertTimestampColType("_valid_from", it) }
-            val rowVtRdr = docRdr.vectorForOrNull("_valid_to")?.also { assertTimestampColType("_valid_to", it) }
+            val rowVfRdr = docRdr.fieldVectorOrNull("_valid_from")?.also { assertTimestampColType("_valid_from", it) }
+            val rowVtRdr = docRdr.fieldVectorOrNull("_valid_to")?.also { assertTimestampColType("_valid_to", it) }
 
             val validFrom = if (validFromRdr.isNull(opIdx)) opts.systemTime else validFromRdr.getLong(opIdx)
             val validTo = if (validToRdr.isNull(opIdx)) Long.MAX_VALUE else validToRdr.getLong(opIdx)
@@ -141,7 +141,7 @@ internal class SourceLogTxIndexer(
 
                 val putDocWriter = liveTable.putDocWriter
                 for ((k, col) in docCols)
-                    putDocWriter.vectorFor(k, col.arrowType, col.nullable).appendRange(col, docStartIdx, docCount)
+                    putDocWriter.fieldVector(k, col.arrowType, col.nullable).appendRange(col, docStartIdx, docCount)
                 repeat(docCount) { putDocWriter.endStruct() }
 
                 liveTable.endPuts(docCount)
@@ -151,11 +151,11 @@ internal class SourceLogTxIndexer(
 
         private fun OpenTx.applyDeleteDocs(opIdx: Int) {
             val deleteLeg = txOpsRdr.legVector("delete-docs")
-            val tableRdr = deleteLeg.vectorFor("table")
-            val iidsRdr = deleteLeg.vectorFor("iids")
+            val tableRdr = deleteLeg.fieldVector("table")
+            val iidsRdr = deleteLeg.fieldVector("iids")
             val iidRdr = iidsRdr.listElements
-            val validFromRdr = deleteLeg.vectorFor("_valid_from")
-            val validToRdr = deleteLeg.vectorFor("_valid_to")
+            val validFromRdr = deleteLeg.fieldVector("_valid_from")
+            val validToRdr = deleteLeg.fieldVector("_valid_to")
 
             val table = fromSchemaAndTable(tableRdr.getObject(opIdx) as String)
             checkNotForbidden(table)
@@ -182,8 +182,8 @@ internal class SourceLogTxIndexer(
 
         private fun OpenTx.applyEraseDocs(opIdx: Int) {
             val eraseLeg = txOpsRdr.legVector("erase-docs")
-            val tableRdr = eraseLeg.vectorFor("table")
-            val iidsRdr = eraseLeg.vectorFor("iids")
+            val tableRdr = eraseLeg.fieldVector("table")
+            val iidsRdr = eraseLeg.fieldVector("iids")
             val iidRdr = iidsRdr.listElements
 
             val table = fromSchemaAndTable(tableRdr.getObject(opIdx) as String)
@@ -209,17 +209,17 @@ internal class SourceLogTxIndexer(
 
         private fun OpenTx.applyPatchDocs(opIdx: Int) {
             val patchLeg = txOpsRdr.legVector("patch-docs")
-            val iidsRdr = patchLeg.vectorFor("iids")
+            val iidsRdr = patchLeg.fieldVector("iids")
             val iidRdr = iidsRdr.listElements
-            val docsRdr = patchLeg.vectorFor("documents")
-            val validFromRdr = patchLeg.vectorFor("_valid_from")
-            val validToRdr = patchLeg.vectorFor("_valid_to")
+            val docsRdr = patchLeg.fieldVector("documents")
+            val validFromRdr = patchLeg.fieldVector("_valid_from")
+            val validToRdr = patchLeg.fieldVector("_valid_to")
 
             val legName = docsRdr.getLeg(opIdx) ?: error("patch-docs leg missing for op $opIdx")
             val tableRef = fromSchemaAndTable(legName)
             val tableDocsRdr = docsRdr.legVector(legName)
             val docRdr = tableDocsRdr.listElements
-            val ks = docRdr.keyNames ?: emptySet()
+            val ks = docRdr.fieldNames ?: emptySet()
 
             val forbiddenCols = ks.filter { it.startsWith("_") && it !in setOf("_id", "_fn") }
             if (forbiddenCols.isNotEmpty()) {
@@ -281,8 +281,8 @@ internal class SourceLogTxIndexer(
 
         private fun OpenTx.applySql(opIdx: Int) {
             val sqlLeg = txOpsRdr.legVector("sql")
-            val queryRdr = sqlLeg.vectorFor("query")
-            val argsRdr = sqlLeg.vectorFor("args")
+            val queryRdr = sqlLeg.fieldVector("query")
+            val argsRdr = sqlLeg.fieldVector("args")
             val qOpts = QueryOpts(opts.currentTime, opts.defaultTz)
 
             val queryStr = queryRdr.getObject(opIdx) as String

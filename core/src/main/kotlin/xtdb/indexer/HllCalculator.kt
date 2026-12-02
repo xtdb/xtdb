@@ -12,8 +12,8 @@ import xtdb.util.createHLL
 fun computeHlls(opRdr: VectorReader, fromIdx: Int, toIdx: Int): Map<ColumnName, HLL> {
     val putRdr = opRdr.legVectorOrNull("put") ?: return emptyMap()
 
-    return putRdr.keyNames.orEmpty().associateWith { col ->
-        val rdr = putRdr.vectorFor(col)
+    return putRdr.fieldNames.orEmpty().associateWith { col ->
+        val rdr = putRdr.fieldVector(col)
         createHLL().also { hll ->
             for (i in fromIdx..<toIdx)
                 if (opRdr.getLeg(i) == "put" && !rdr.isNull(i)) hll.add(rdr, i)

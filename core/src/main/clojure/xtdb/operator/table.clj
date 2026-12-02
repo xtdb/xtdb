@@ -187,9 +187,9 @@
                                               (instance? ArrowType$Union (.getArrowType el-rdr)) (.legVector "struct"))]
 
                     (util/with-close-on-catch [slices (java.util.LinkedHashMap.)]
-                      (doseq [k (.getKeyNames el-struct-rdr)
+                      (doseq [k (.getFieldNames el-struct-rdr)
                               :when (contains? vec-types (symbol k))]
-                        (.put slices k (.openSlice (.vectorFor el-struct-rdr k) allocator)))
+                        (.put slices k (.openSlice (.fieldVector el-struct-rdr k) allocator)))
                       (vr/keyed-rel-reader slices (.getValueCount el-rdr)))))}))
 
 (defmethod lp/emit-expr :table [{:keys [opts]} emit-opts]

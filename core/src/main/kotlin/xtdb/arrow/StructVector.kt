@@ -74,13 +74,13 @@ class StructVector private constructor(
         childWriters.sequencedValues().forEach { it.writeUndefined() }
     }
 
-    override val keyNames get() = childWriters.keys
+    override val fieldNames get() = childWriters.keys
 
-    override fun vectorForOrNull(name: String) = childWriters[name]
+    override fun fieldVectorOrNull(name: String) = childWriters[name]
 
-    override fun vectorFor(name: String) = childWriters[name] ?: error("missing child vector: $name")
+    override fun fieldVector(name: String) = childWriters[name] ?: error("missing child vector: $name")
 
-    override fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean) =
+    override fun fieldVector(name: String, arrowType: ArrowType, nullable: Boolean) =
         childWriters.compute(name) { _, existingChild ->
             when {
                 existingChild == null ->
@@ -130,7 +130,7 @@ class StructVector private constructor(
 
                 if (obj is ValueReader) {
                     val childWriter = childWriters[key]
-                        ?: obj.readObject().let { v -> vectorFor(key, v.toArrowType(), v == null) }
+                        ?: obj.readObject().let { v -> fieldVector(key, v.toArrowType(), v == null) }
 
                     if (childWriter.valueCount != this.valueCount)
                         throw Incorrect(
@@ -146,7 +146,7 @@ class StructVector private constructor(
                         newWriter.writeValue(obj)
                     }
                 } else {
-                    val childWriter = childWriters[key] ?: vectorFor(key, obj.toArrowType(), obj == null)
+                    val childWriter = childWriters[key] ?: fieldVector(key, obj.toArrowType(), obj == null)
 
                     if (childWriter.valueCount != this.valueCount)
                         throw Incorrect(
@@ -199,8 +199,8 @@ class StructVector private constructor(
 
         val childCopiers = colNames.map { colName ->
             // zero rows means no values seen, so this must not widen the destination (#6100)
-            val srcVec = src.vectorForOrNull(colName) ?: NullVector(src.valueCount > 0, src.valueCount)
-            srcVec.rowCopier(vectorFor(colName, srcVec.arrowType, srcVec.nullable))
+            val srcVec = src.fieldVectorOrNull(colName) ?: NullVector(src.valueCount > 0, src.valueCount)
+            srcVec.rowCopier(fieldVector(colName, srcVec.arrowType, srcVec.nullable))
         }
 
         return object : RowCopier {
@@ -304,8 +304,8 @@ class StructVector private constructor(
 
     override fun equiRows(other: Vector, zone: ZoneId): IntBinaryOperator? = when {
         other !is StructVector -> null
-        keyNames != other.keyNames -> IntBinaryOperator { _, _ -> FALSE_3VL }
-        else -> keyNames.map { nestedEquiComparator(vectorFor(it), other.vectorFor(it), zone) }
+        fieldNames != other.fieldNames -> IntBinaryOperator { _, _ -> FALSE_3VL }
+        else -> fieldNames.map { nestedEquiComparator(fieldVector(it), other.fieldVector(it), zone) }
             .reduceOrNull(::and3) ?: IntBinaryOperator { _, _ -> TRUE_3VL }
     }
 }

@@ -57,8 +57,8 @@ private fun interface TxOpWriter<O : TxOp> {
 
 private class SqlWriter(val al: BufferAllocator, ops: VectorWriter) {
     private val sqlVec = ops.legVector("sql", STRUCT_TYPE, false)
-    private val queryVec = sqlVec.vectorFor("query", UTF8_TYPE, false)
-    private val argsVec = sqlVec.vectorFor("args", VAR_BINARY_TYPE, false)
+    private val queryVec = sqlVec.fieldVector("query", UTF8_TYPE, false)
+    private val argsVec = sqlVec.fieldVector("args", VAR_BINARY_TYPE, false)
 
     fun writeOp(op: TxOp.Sql) {
         queryVec.writeObject(op.sql)
@@ -77,11 +77,11 @@ private class SqlWriter(val al: BufferAllocator, ops: VectorWriter) {
 
 private class PutDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.PutDocs> {
     private val putVec = ops.legVector("put-docs", STRUCT_TYPE, false)
-    private val iidsVec = putVec.vectorFor("iids", LIST_TYPE, false)
+    private val iidsVec = putVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
-    private val docsVec = putVec.vectorFor("documents", UNION_TYPE, false)
-    private val validFromVec = putVec.vectorFor("_valid_from", INSTANT_TYPE, true)
-    private val validToVec = putVec.vectorFor("_valid_to", INSTANT_TYPE, true)
+    private val docsVec = putVec.fieldVector("documents", UNION_TYPE, false)
+    private val validFromVec = putVec.fieldVector("_valid_from", INSTANT_TYPE, true)
+    private val validToVec = putVec.fieldVector("_valid_to", INSTANT_TYPE, true)
     private val tableDocWriters = mutableMapOf<String, VectorWriter>()
 
     override fun writeOp(op: TxOp.PutDocs) {
@@ -113,11 +113,11 @@ private class PutDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.PutDocs> {
 
 private class PatchDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.PatchDocs> {
     private val patchVec = ops.legVector("patch-docs", STRUCT_TYPE, false)
-    private val iidsVec = patchVec.vectorFor("iids", LIST_TYPE, false)
+    private val iidsVec = patchVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
-    private val docsVec = patchVec.vectorFor("documents", UNION_TYPE, false)
-    private val validFromVec = patchVec.vectorFor("_valid_from", INSTANT_TYPE, true)
-    private val validToVec = patchVec.vectorFor("_valid_to", INSTANT_TYPE, true)
+    private val docsVec = patchVec.fieldVector("documents", UNION_TYPE, false)
+    private val validFromVec = patchVec.fieldVector("_valid_from", INSTANT_TYPE, true)
+    private val validToVec = patchVec.fieldVector("_valid_to", INSTANT_TYPE, true)
     private val tableDocWriters = mutableMapOf<String, VectorWriter>()
 
     override fun writeOp(op: TxOp.PatchDocs) {
@@ -149,11 +149,11 @@ private class PatchDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.PatchDocs> {
 
 private class DeleteDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.DeleteDocs> {
     private val deleteVec = ops.legVector("delete-docs", STRUCT_TYPE, false)
-    private val tableVec = deleteVec.vectorFor("table", UTF8_TYPE, false)
-    private val iidsVec = deleteVec.vectorFor("iids", LIST_TYPE, false)
+    private val tableVec = deleteVec.fieldVector("table", UTF8_TYPE, false)
+    private val iidsVec = deleteVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
-    private val validFromVec = deleteVec.vectorFor("_valid_from", INSTANT_TYPE, true)
-    private val validToVec = deleteVec.vectorFor("_valid_to", INSTANT_TYPE, true)
+    private val validFromVec = deleteVec.fieldVector("_valid_from", INSTANT_TYPE, true)
+    private val validToVec = deleteVec.fieldVector("_valid_to", INSTANT_TYPE, true)
 
     override fun writeOp(op: TxOp.DeleteDocs) {
         checkNotForbidden(op.schema, op.table)
@@ -177,8 +177,8 @@ private class DeleteDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.DeleteDocs> 
 
 private class EraseDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.EraseDocs> {
     private val eraseVec = ops.legVector("erase-docs", STRUCT_TYPE, false)
-    private val tableVec = eraseVec.vectorFor("table", UTF8_TYPE, false)
-    private val iidsVec = eraseVec.vectorFor("iids", LIST_TYPE, false)
+    private val tableVec = eraseVec.fieldVector("table", UTF8_TYPE, false)
+    private val iidsVec = eraseVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
 
     override fun writeOp(op: TxOp.EraseDocs) {

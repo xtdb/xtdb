@@ -156,8 +156,8 @@
 (defmethod expr/codegen-expr :test-bloom [{:keys [col bloom-hash-sym]} _opts]
   (let [bloom-vec-sym (gensym "bloom-vec")]
     {:return-type #xt/type :bool
-     :batch-bindings [[bloom-vec-sym `(some-> (.vectorForOrNull ~col-rdr-sym "bytes")
-                                              (.vectorForOrNull "bloom"))]]
+     :batch-bindings [[bloom-vec-sym `(some-> (.fieldVectorOrNull ~col-rdr-sym "bytes")
+                                              (.fieldVectorOrNull "bloom"))]]
      :continue (fn [cont]
                  (cont #xt/type :bool
                        `(boolean
@@ -173,7 +173,7 @@
 (defmethod expr/codegen-expr :test-presence [{:keys [col ^VectorType value-type]} _opts]
   (let [presence-vec (gensym 'presence)]
     {:return-type #xt/type :bool
-     :batch-bindings [[presence-vec `(.vectorForOrNull ~col-rdr-sym ~(types/arrow-type->leg (.getArrowType value-type)))]]
+     :batch-bindings [[presence-vec `(.fieldVectorOrNull ~col-rdr-sym ~(types/arrow-type->leg (.getArrowType value-type)))]]
      :continue (fn [cont]
                  (cont #xt/type :bool
                        `(boolean
@@ -186,7 +186,7 @@
 (defmethod expr/codegen-expr :test-not-null [{:keys [col]} _opts]
   (let [count-vec (gensym 'count)]
     {:return-type #xt/type :bool
-     :batch-bindings [[count-vec `(.vectorForOrNull ~col-rdr-sym "count")]]
+     :batch-bindings [[count-vec `(.fieldVectorOrNull ~col-rdr-sym "count")]]
      :continue (fn [cont]
                  (cont #xt/type :bool
                        `(boolean
@@ -233,8 +233,8 @@
                         flavour-col (MetadataFlavour/getMetaColName (MetadataFlavour/getMetadataFlavour val-type))]
                     {:return-type #xt/type :bool
                      :batch-bindings [[(-> col-sym (expr/with-tag VectorReader))
-                                       `(some-> (.vectorForOrNull ~col-rdr-sym ~flavour-col)
-                                                (.vectorForOrNull ~(name min-or-max)))]]
+                                       `(some-> (.fieldVectorOrNull ~col-rdr-sym ~flavour-col)
+                                                (.fieldVectorOrNull ~(name min-or-max)))]]
                      :continue (fn [cont]
                                  (cont #xt/type :bool
                                        `(boolean
@@ -257,7 +257,7 @@
                         ~(-> expr/args-sym (expr/with-tag RelationReader))
                         [~@(keep :bloom-hash-sym (ewalk/expr-seq expr))]]
                      (let [~metadata-rdr-sym (.getMetadataLeafReader ~table-metadata-sym)
-                           ~col-rdr-sym (-> (.vectorFor ~metadata-rdr-sym "columns")
+                           ~col-rdr-sym (-> (.fieldVector ~metadata-rdr-sym "columns")
                                             (.getListElements))
 
                            ~@(expr/batch-bindings emitted-expr)]

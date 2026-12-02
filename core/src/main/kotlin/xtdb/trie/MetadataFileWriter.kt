@@ -133,8 +133,8 @@ class MetadataFileWriter(
         rowCount += dataRel.rowCount
         temporalMetaBuilder?.update(validFromVec, validToVec, systemFromVec)
 
-        for (colName in putReader?.keyNames.orEmpty()) {
-            putReader?.vectorForOrNull(colName)?.let { colMetaWriter.writeMetadata(colName, it) }
+        for (colName in putReader?.fieldNames.orEmpty()) {
+            putReader?.fieldVectorOrNull(colName)?.let { colMetaWriter.writeMetadata(colName, it) }
         }
 
         colsVec.endList()

@@ -494,7 +494,7 @@ class LogProcessorSimTest : SimulationTestBase() {
                 val rel = tableSnap.relation
                 val op = rel["op"]
                 val put = op.legVectorOrNull("put") ?: continue
-                val txIdVec = put.vectorFor("tx_id")
+                val txIdVec = put.fieldVector("tx_id")
 
                 for (i in 0 until rel.rowCount) {
                     if (op.getLeg(i) == "put") {

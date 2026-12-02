@@ -61,15 +61,15 @@ interface VectorWriter : VectorReader, AutoCloseable {
      */
     fun legVector(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = unsupported("legVector")
 
-    override fun vectorForOrNull(name: String): VectorWriter? = unsupported("vectorFor")
+    override fun fieldVectorOrNull(name: String): VectorWriter? = unsupported("fieldVector")
 
-    override fun vectorFor(name: String): VectorWriter = vectorForOrNull(name) ?: error("missing vector: $name")
-    override fun get(name: String) = vectorFor(name)
+    override fun fieldVector(name: String): VectorWriter = fieldVectorOrNull(name) ?: error("missing vector: $name")
+    override fun get(name: String) = fieldVector(name)
 
     /**
      * @return a vector with the given name, creating/promoting if necessary
      */
-    fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = unsupported("vectorFor")
+    fun fieldVector(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = unsupported("fieldVector")
 
     fun endStruct(): Unit = unsupported("endStruct")
 
@@ -96,7 +96,7 @@ interface VectorWriter : VectorReader, AutoCloseable {
 
 /** Appends each row of [rel] as one struct row, the columns as its children. */
 internal fun VectorWriter.appendStructRows(rel: RelationReader) {
-    val copiers = rel.cols.map { (name, v) -> v.rowCopier(vectorFor(name, v.arrowType, v.nullable)) }
+    val copiers = rel.cols.map { (name, v) -> v.rowCopier(fieldVector(name, v.arrowType, v.nullable)) }
     repeat(rel.rowCount) { idx ->
         copiers.forEach { it.copyRow(idx) }
         endStruct()

@@ -63,7 +63,7 @@ interface VectorReader : ILookup, AutoCloseable {
     val mapKeys: VectorReader get() = unsupported("mapKeys")
     val mapValues: VectorReader get() = unsupported("mapValueReader")
 
-    val keyNames: Set<String>? get() = null
+    val fieldNames: Set<String>? get() = null
 
     /** For a union, the names of its legs in type-id order. */
     val legNames: Set<String>? get() = null
@@ -83,18 +83,18 @@ interface VectorReader : ILookup, AutoCloseable {
     /**
      * @return an existing vector, or null if a vector doesn't exist with the given name
      */
-    fun vectorForOrNull(name: String): VectorReader? = unsupported("vectorFor")
+    fun fieldVectorOrNull(name: String): VectorReader? = unsupported("fieldVector")
 
     /**
      * @return an existing vector
      * @throws IllegalStateException if the vector doesn't exist
      */
-    fun vectorFor(name: String) = vectorForOrNull(name) ?: error("missing vector: $name")
+    fun fieldVector(name: String) = fieldVectorOrNull(name) ?: error("missing vector: $name")
 
     /**
-     * convenience for `vectorFor(name)`
+     * convenience for `fieldVector(name)`
      */
-    operator fun get(name: String) = vectorFor(name)
+    operator fun get(name: String) = fieldVector(name)
 
     /**
      * convenience for `getObject(idx)`
@@ -187,7 +187,7 @@ interface VectorReader : ILookup, AutoCloseable {
     }
 
     override fun valAt(key: Any?): Any? = valAt(key, null)
-    override fun valAt(key: Any?, notFound: Any?) = this.vectorForOrNull(key as String) ?: notFound
+    override fun valAt(key: Any?, notFound: Any?) = this.fieldVectorOrNull(key as String) ?: notFound
 
     /**
      * Adds each row of [mask] into [outVec]'s row `groupMapping[i]`.

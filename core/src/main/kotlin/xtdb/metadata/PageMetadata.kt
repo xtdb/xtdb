@@ -95,12 +95,12 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
     init {
         val temporalColTypesReader =
             metadataLeafReader
-                .vectorForOrNull("columns")
+                .fieldVectorOrNull("columns")
                 ?.listElements
-                ?.vectorForOrNull("date-times")
+                ?.fieldVectorOrNull("date-times")
 
-        minReader = temporalColTypesReader?.vectorForOrNull("min")
-        maxReader = temporalColTypesReader?.vectorForOrNull("max")
+        minReader = temporalColTypesReader?.fieldVectorOrNull("min")
+        maxReader = temporalColTypesReader?.fieldVectorOrNull("max")
     }
 
     internal data class PageIndexKey(val columnName: String, val pageIdx: Int)

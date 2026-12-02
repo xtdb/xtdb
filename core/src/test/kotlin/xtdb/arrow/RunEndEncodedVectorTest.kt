@@ -616,7 +616,7 @@ class RunEndEncodedVectorTest {
         val structField = Field("outer", FieldType.notNullable(STRUCT_TYPE), listOf(reeField))
 
         allocator.openVector(structField).use { structVec ->
-            val ree = structVec.vectorFor("ree") as RunEndEncodedVector
+            val ree = structVec.fieldVector("ree") as RunEndEncodedVector
             ree.writeRun(10L, 2)
             ree.writeRun(20L, 1)
 
@@ -646,8 +646,8 @@ class RunEndEncodedVectorTest {
 
             assertEquals(listOf(1L, 1L, 2L), (0..<vec.valueCount).map { (vec.getObject(it) as Map<*, *>)["a"] })
 
-            assertNull(vec.keyNames)
-            assertThrows<UnsupportedOperationException> { vec.vectorForOrNull("a") }
+            assertNull(vec.fieldNames)
+            assertThrows<UnsupportedOperationException> { vec.fieldVectorOrNull("a") }
         }
     }
 
