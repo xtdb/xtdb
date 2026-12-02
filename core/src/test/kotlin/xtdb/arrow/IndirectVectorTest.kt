@@ -67,7 +67,7 @@ class IndirectVectorTest {
     private fun ValueReader.at(idx: Int) = run { pos = idx; Pair(isNull, read()) }
 
     private fun BufferAllocator.hashes(vec: VectorReader, sel: IntArray?) =
-        IntVector.open(this, false).use { vec.hashTo(it, Hasher.Xx(), sel); it.asList }
+        IntVector.open(this, false).use { vec.hashTo(it, this, Hasher.Xx(), sel); it.asList }
 
     private fun BufferAllocator.copied(vec: VectorReader) = vec.openDirectSlice(this).use { it.asList }
 

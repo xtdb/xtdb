@@ -1,12 +1,10 @@
 package xtdb.arrow
 
-import com.carrotsearch.hppc.DoubleArrayList
 import org.apache.arrow.memory.BufferAllocator
-import org.apache.arrow.vector.types.Types.MinorType
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.hash.addDoubles
+import xtdb.hash.doubleHashes
 import xtdb.util.Hasher
 
 class ByteVector private constructor(
@@ -52,5 +50,6 @@ class ByteVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         ByteVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
-    override fun doublesTo(out: DoubleArrayList, sel: IntArray?) = out.addDoubles(valueCount, sel) { dataBuffer.getByte(it).toDouble() }
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.doubleHashes(out, sel, mask, hasher) { dataBuffer.getByte(it).toDouble() }
 }

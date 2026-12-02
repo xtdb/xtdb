@@ -1,72 +1,150 @@
 package xtdb.hash
 
-import com.carrotsearch.hppc.DoubleArrayList
+import com.carrotsearch.hppc.IntArrayList
+import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.util.ArrowBufPointer.NULL_HASH_CODE
 import xtdb.arrow.*
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.util.Hasher
 
-internal fun perRowHashes(vec: VectorReader, out: IntVector, sel: IntArray?, hasher: Hasher) {
-    val n = sel?.size ?: vec.valueCount
-    out.writeInts(n) { data, start ->
-        for (i in 0 until n) data[start + i] = vec.hashCode(if (sel == null) i else sel[i], hasher)
-    }
-}
+internal inline fun IntVector.writeHashes(validity: BitBuffer?, valueCount: Int, mask: Mask?, hash: (idx: Int) -> Int) {
+    writeInts(valueCount) { data, start ->
+        for (w in 0 until ((valueCount + 63) ushr 6)) {
+            val base = w shl 6
+            val n = minOf(64, valueCount - base)
+            val rows = -1L ushr (64 - n)
+            val maskWord = mask?.word(w) ?: -1L
+            val liveWord = maskWord and (validity?.wordAt(w) ?: -1L)
 
-private inline fun IntVector.writeHashes(
-    validity: BitBuffer?, valueCount: Int, sel: IntArray?, hash: (idx: Int) -> Int
-) {
-    val n = sel?.size ?: valueCount
-    writeInts(n) { data, start ->
-        for (i in 0 until n) {
-            val idx = if (sel == null) i else sel[i]
-            data[start + i] = if (validity != null && !validity.getBoolean(idx)) NULL_HASH_CODE else hash(idx)
+            if ((liveWord and rows) == rows) {
+                for (idx in base until base + n)
+                    data[start + idx] = hash(idx)
+            } else {
+                for (b in 0 until n) {
+                    val idx = base + b
+
+                    data[start + idx] = when {
+                        maskWord and (1L shl b) == 0L -> 0
+                        liveWord and (1L shl b) == 0L -> NULL_HASH_CODE
+                        else -> hash(idx)
+                    }
+                }
+            }
         }
     }
 }
 
-/**
- * For the fixed-width types that keep [FixedWidthVector]'s default `hashCode0`, which hashes each row's bytes.
- */
-internal fun rawBytesHashes(vec: FixedWidthVector, out: IntVector, sel: IntArray?, hasher: Hasher) {
-    val data = vec.dataBuffer
-    val width = vec.byteWidth
-    out.writeHashes(vec.validityBuffer, vec.valueCount, sel) { data.hashCode(hasher, it * width, width) }
-}
-
-internal fun variableWidthHashes(vec: VariableWidthVector, out: IntVector, sel: IntArray?, hasher: Hasher) {
-    val offsets = vec.offsetBuffer
-    val data = vec.dataBuffer
-
-    out.writeHashes(vec.validityBuffer, vec.valueCount, sel) {
-        val start = offsets.getInt(it)
-        data.hashCode(hasher, start, offsets.getInt(it + 1) - start)
-    }
-}
-
-internal inline fun DoubleArrayList.addDoubles(valueCount: Int, sel: IntArray?, get: (idx: Int) -> Double) {
-    val n = sel?.size ?: valueCount
-    ensureCapacity(elementsCount + n)
-    for (i in 0 until n) add(get(if (sel == null) i else sel[i]))
-}
-
-internal fun IntVector.writeDoubleHashes(validity: BitBuffer?, sel: IntArray?, doubles: DoubleArrayList, hasher: Hasher) {
-    val values = doubles.buffer
-    val n = doubles.size()
-    writeInts(n) { data, start ->
-        for (i in 0 until n) {
-            val idx = if (sel == null) i else sel[i]
-            data[start + i] = if (validity != null && !validity.getBoolean(idx)) NULL_HASH_CODE else hasher.hash(values[i])
+internal inline fun IntVector.writeHashes(validity: BitBuffer?, sel: IntArray, mask: Mask?, hash: (idx: Int) -> Int) {
+    writeInts(sel.size) { data, start ->
+        for (slot in sel.indices) {
+            val idx = sel[slot]
+            data[start + slot] = when {
+                mask != null && !mask.isSet(slot) -> 0
+                validity != null && !validity.getBoolean(idx) -> NULL_HASH_CODE
+                else -> hash(idx)
+            }
         }
     }
+}
+
+internal fun liveSlots(validity: BitBuffer?, valueCount: Int, sel: IntArray?, mask: Mask?): Mask? {
+    if (validity == null) return mask
+
+    if (sel == null) {
+        val words = LongArray((valueCount + 63) ushr 6) { w ->
+            validity.wordAt(w) and (mask?.word(w) ?: -1L) and (-1L ushr (64 - minOf(64, valueCount - (w shl 6))))
+        }
+        return Mask.ofWords(words, valueCount)
+    }
+
+    val live = Mask.Builder(sel.size)
+    for (slot in sel.indices) {
+        if (mask != null && !mask.isSet(slot)) continue
+        if (validity.getBoolean(sel[slot])) live.add(slot)
+    }
+    return live.build()
+}
+
+internal fun FixedWidthVector.rawBytesHashes(out: IntVector, sel: IntArray?, mask: Mask?, hasher: Hasher) {
+    val width = byteWidth
+    val data = dataBuffer
+
+    if (sel == null)
+        out.writeHashes(validityBuffer, valueCount, mask) { data.hashCode(hasher, it * width, width) }
+    else
+        out.writeHashes(validityBuffer, sel, mask) { data.hashCode(hasher, it * width, width) }
+}
+
+internal fun VariableWidthVector.variableWidthHashes(out: IntVector, sel: IntArray?, mask: Mask?, hasher: Hasher) {
+    val offsets = offsetBuffer
+    val data = dataBuffer
+
+    fun hashAt(idx: Int): Int {
+        val start = offsets.getInt(idx)
+        return data.hashCode(hasher, start, offsets.getInt(idx + 1) - start)
+    }
+
+    val validity = validityBuffer
+    if (sel == null) out.writeHashes(validity, valueCount, mask, ::hashAt)
+    else out.writeHashes(validity, sel, mask, ::hashAt)
 }
 
 /**
  * For the types whose `hashCode0` is `hasher.hash(d)` of a per-row double `d`.
- * [doublesTo] appends one double per row of [sel] (else of [vec]); a null row's double is ignored.
  */
-internal inline fun doubleHashes(
-    vec: FixedWidthVector, out: IntVector, sel: IntArray?, hasher: Hasher, doublesTo: (DoubleArrayList) -> Unit
+internal inline fun FixedWidthVector.doubleHashes(
+    out: IntVector, sel: IntArray?, mask: Mask?, hasher: Hasher, doubleAt: (idx: Int) -> Double
 ) {
-    val doubles = DoubleArrayList(sel?.size ?: vec.valueCount).also(doublesTo)
-    out.writeDoubleHashes(vec.validityBuffer, sel, doubles, hasher)
+    val validity = validityBuffer
+    if (sel == null) out.writeHashes(validity, valueCount, mask) { hasher.hash(doubleAt(it)) }
+    else out.writeHashes(validity, sel, mask) { hasher.hash(doubleAt(it)) }
+}
+
+internal inline fun VectorReader.elementHashes(
+    out: IntVector, al: BufferAllocator, hasher: Hasher, valueCount: Int,
+    sel: IntArray?, mask: Mask?, isNull: (idx: Int) -> Boolean, start: (idx: Int) -> Int,
+    count: (idx: Int) -> Int, fold: (acc: Int, elHash: Int) -> Int
+) {
+    val elIdxs = IntArrayList()
+
+    if (sel == null) {
+        for (idx in 0 until valueCount) {
+            if (mask != null && !mask.isSet(idx) || isNull(idx)) continue
+            val elStart = start(idx)
+            repeat(count(idx)) { elIdxs.add(elStart + it) }
+        }
+    } else {
+        for (slot in sel.indices) {
+            val idx = sel[slot]
+            if (mask != null && !mask.isSet(slot) || isNull(idx)) continue
+            val elStart = start(idx)
+            repeat(count(idx)) { elIdxs.add(elStart + it) }
+        }
+    }
+
+    IntVector.open(al, false).use { elHashes ->
+        hashTo(elHashes, al, hasher, elIdxs.toArray())
+
+        // `writeHashes` calls back for exactly the masked-in rows, in slot order, so the null ones are the rows the loop above skipped
+        var elPos = 0
+        if (sel == null) {
+            out.writeHashes(null, valueCount, mask) { idx ->
+                if (isNull(idx)) NULL_HASH_CODE
+                else {
+                    var acc = 0
+                    repeat(count(idx)) { acc = fold(acc, elHashes.getInt(elPos++)) }
+                    acc
+                }
+            }
+        } else {
+            out.writeHashes(null, sel, mask) { idx ->
+                if (isNull(idx)) NULL_HASH_CODE
+                else {
+                    var acc = 0
+                    repeat(count(idx)) { acc = fold(acc, elHashes.getInt(elPos++)) }
+                    acc
+                }
+            }
+        }
+    }
 }

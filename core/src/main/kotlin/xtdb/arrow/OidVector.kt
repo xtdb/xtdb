@@ -4,10 +4,8 @@ import java.time.ZoneId
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Scalar
-import xtdb.hash.perRowHashes
 import xtdb.types.Oid
 import xtdb.arrow.extensions.OidType
-import xtdb.util.Hasher
 
 class OidVector(override val inner: IntVector) : ExtensionVector() {
     override val arrowType = OidType
@@ -24,8 +22,6 @@ class OidVector(override val inner: IntVector) : ExtensionVector() {
     }
 
     override fun openSlice(al: BufferAllocator) = OidVector(inner.openSlice(al))
-
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other is OidVector) equiObjects(this, other) else null
 }

@@ -1,5 +1,6 @@
 package xtdb.arrow
 
+import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.ArrowBuf
 import org.apache.arrow.memory.util.ArrowBufPointer
 import org.apache.arrow.vector.ValueVector
@@ -8,6 +9,7 @@ import org.apache.arrow.vector.types.pojo.Field
 import org.apache.arrow.vector.types.pojo.FieldType
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.util.Hasher
 import xtdb.arrow.extensions.XtExtensionVector
 import java.nio.ByteBuffer
@@ -48,6 +50,9 @@ sealed class ExtensionVector : MonoVector() {
     override val listElements get() = inner.listElements
 
     override fun hashCode0(idx: Int, hasher: Hasher) = inner.hashCode0(idx, hasher)
+
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        inner.hashTo(out, al, hasher, sel, mask)
 
     override fun unloadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) =
         inner.unloadPage(nodes, buffers)

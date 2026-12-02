@@ -46,7 +46,7 @@ class DistinctRelationMap(
      * They're held in a vector this map owns, valid until the next call.
      */
     fun hashesFor(inRel: RelationReader): IntVector =
-        batchHashes.also { inRel.hasher(keyColumnNames).hashTo(it, batchHashScratch) }
+        batchHashes.also { inRel.hasher(keyColumnNames).hashTo(it, batchHashScratch, allocator) }
 
     /** [hashes] holds [inRel]'s key-column hashes, row for row - from [hashesFor], or `IndexHasher.hashTo` over the same key columns. */
     @Suppress("NAME_SHADOWING")

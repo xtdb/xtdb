@@ -11,7 +11,6 @@ import org.apache.arrow.vector.types.pojo.FieldType
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import xtdb.util.safelyOpening
 import java.nio.ByteBuffer
@@ -351,5 +350,10 @@ class RunEndEncodedVector private constructor(
         runIdxHint = 0
     }
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) {
+        val runIdxs = IntArray(sel?.size ?: valueCount) {
+            if (mask == null || mask.isSet(it)) runIdx(if (sel == null) it else sel[it]) else 0
+        }
+        valuesVector.hashTo(out, al, hasher, runIdxs, mask)
+    }
 }

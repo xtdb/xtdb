@@ -3,6 +3,7 @@ package xtdb.arrow
 import com.carrotsearch.hppc.IntArrayList
 import org.apache.arrow.memory.ArrowBuf
 import org.apache.arrow.memory.BufferAllocator
+import org.apache.arrow.memory.util.ArrowBufPointer.NULL_HASH_CODE
 import org.apache.arrow.vector.ValueVector
 import org.apache.arrow.vector.ipc.message.ArrowFieldNode
 import org.apache.arrow.vector.types.pojo.ArrowType
@@ -14,7 +15,7 @@ import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Companion.fromLegs
 import xtdb.arrow.agg.GroupMapping
 import xtdb.api.error.Unsupported
-import xtdb.hash.perRowHashes
+import xtdb.hash.writeHashes
 import xtdb.kw
 import xtdb.util.Hasher
 import xtdb.util.safeMap
@@ -533,5 +534,32 @@ class DenseUnionVector private constructor(
         valueCount = 0
     }
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) {
+        val n = sel?.size ?: valueCount
+        val start = out.valueCount
+        out.writeHashes(null, n, mask) { NULL_HASH_CODE }
+
+        val legSlots = Array(legs.size) { IntArrayList() }
+        val legOffsets = Array(legs.size) { IntArrayList() }
+
+        for (slot in 0 until n) {
+            if (mask != null && !mask.isSet(slot)) continue
+            val idx = if (sel == null) slot else sel[slot]
+            val typeId = getTypeId(idx).toInt()
+            if (typeId < 0) continue
+            legSlots[typeId].add(slot)
+            legOffsets[typeId].add(getLegOffset(idx))
+        }
+
+        IntVector.open(al, false).use { legHashes ->
+            for ((typeId, leg) in legs.withIndex()) {
+                val slots = legSlots[typeId]
+                if (slots.isEmpty) continue
+
+                legHashes.clear()
+                leg.vector.hashTo(legHashes, al, hasher, legOffsets[typeId].toArray())
+                for (i in 0 until slots.size()) out[start + slots[i]] = legHashes.getInt(i)
+            }
+        }
+    }
 }

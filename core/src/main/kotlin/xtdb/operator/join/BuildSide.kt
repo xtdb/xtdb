@@ -72,7 +72,7 @@ class BuildSide(
 
             dataRel.clear()
         } else {
-            dataRel.hasher(keyColNames).hashTo(hashCol, hashScratch)
+            dataRel.hasher(keyColNames).hashTo(hashCol, hashScratch, al)
             buildRel(dataRel, hashCol, 0)
         }
     }

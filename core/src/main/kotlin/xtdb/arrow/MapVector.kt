@@ -9,8 +9,8 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import org.apache.arrow.vector.types.pojo.Field
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Listy
-import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 
 class MapVector(private val listVector: ListVector, private val keysSorted: Boolean) : MonoVector() {
@@ -117,7 +117,8 @@ class MapVector(private val listVector: ListVector, private val keysSorted: Bool
     override fun clear() = listVector.clear()
     override fun close() = listVector.close()
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        listVector.hashTo(out, al, hasher, sel, mask)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other is MapVector) equiObjects(this, other) else null
 }

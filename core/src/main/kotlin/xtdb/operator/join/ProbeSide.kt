@@ -25,7 +25,7 @@ class ProbeSide(
      */
     fun forBatch(probeRel: RelationReader): ForBatch.Hashed {
         val hashes = lazyHashes.value
-        probeRel.hasher(keyColNames).hashTo(hashes, lazyHashScratch.value)
+        probeRel.hasher(keyColNames).hashTo(hashes, lazyHashScratch.value, al)
         return forBatch(probeRel, hashes)
     }
 

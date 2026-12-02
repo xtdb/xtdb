@@ -1,5 +1,6 @@
 package xtdb.expression.map
 
+import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.util.hash.MurmurHasher.combineHashCode
 import xtdb.arrow.IntVector
 import xtdb.arrow.RelationReader
@@ -12,21 +13,21 @@ class IndexHasher(private val rel: RelationReader, private val hashCols: List<Ve
      * Replaces [out]'s contents with every row's key hash - a [combineHashCode] fold, from 0, over the row's key-column xxHashes - hashing a key column at a time.
      * [out] and [scratch] must be non-nullable; a multi-column key overwrites [scratch] with each further column's hashes in turn.
      */
-    fun hashTo(out: IntVector, scratch: IntVector) {
+    fun hashTo(out: IntVector, scratch: IntVector, al: BufferAllocator) {
         out.clear()
 
         val firstCol = hashCols.firstOrNull()
             ?: return out.writeInts(rel.rowCount) { data, start -> repeat(rel.rowCount) { data[start + it] = 0 } }
 
         val hasher = Hasher.Xx()
-        firstCol.hashTo(out, hasher)
+        firstCol.hashTo(out, al, hasher)
 
         if (hashCols.size == 1)
             return out.mapInts { _, h -> combineHashCode(0, h) }
 
         for (colIdx in 1 until hashCols.size) {
             scratch.clear()
-            hashCols[colIdx].hashTo(scratch, hasher)
+            hashCols[colIdx].hashTo(scratch, al, hasher)
 
             if (colIdx == 1)
                 out.mapInts { idx, h -> combineHashCode(combineHashCode(0, h), scratch.getInt(idx)) }

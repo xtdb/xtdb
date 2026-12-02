@@ -10,8 +10,9 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import org.apache.arrow.vector.types.pojo.Field
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Listy
-import xtdb.hash.perRowHashes
+import xtdb.hash.elementHashes
 import xtdb.util.Hasher
 import org.apache.arrow.vector.complex.ListVector as ArrowListVector
 
@@ -259,7 +260,11 @@ class ListVector private constructor(
         valueCount = 0
     }
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        elVector.elementHashes(
+            out, al, hasher, valueCount, sel, mask, ::isNull, ::getListStartIndex,
+            ::getListCount, ByteFunctionHelpers::combineHash
+        )
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other is ListVector || other is FixedSizeListVector) equiLists(this, other, zone) else null
 }

@@ -2,6 +2,7 @@ package xtdb.arrow
 
 import org.apache.arrow.memory.ArrowBuf
 import org.apache.arrow.memory.BufferAllocator
+import org.apache.arrow.memory.util.ArrowBufPointer.NULL_HASH_CODE
 import org.apache.arrow.vector.ValueVector
 import org.apache.arrow.vector.ipc.message.ArrowFieldNode
 import org.apache.arrow.vector.types.pojo.ArrowType
@@ -10,7 +11,7 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.*
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.hash.perRowHashes
+import xtdb.hash.writeHashes
 import xtdb.util.Hasher
 import org.apache.arrow.vector.NullVector as ArrowNullVector
 
@@ -105,5 +106,7 @@ class NullVector(
 
     override fun openSlice(al: BufferAllocator) = NullVector(nullable, valueCount)
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        if (sel == null) out.writeHashes(null, valueCount, mask) { NULL_HASH_CODE }
+        else out.writeHashes(null, sel, mask) { NULL_HASH_CODE }
 }

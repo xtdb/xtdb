@@ -6,7 +6,7 @@ import org.apache.arrow.vector.types.TimeUnit
 import org.apache.arrow.vector.types.TimeUnit.*
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
-import xtdb.hash.addDoubles
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.hash.doubleHashes
 import xtdb.time.MICRO_HZ
 import xtdb.time.MILLI_HZ
@@ -66,8 +66,8 @@ class TimestampLocalVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         TimestampLocalVector(al, unit, validityBuffer?.openSlice(al), dataBuffer.openSlice(al), valueCount)
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) =
-        doubleHashes(this, out, sel, hasher) { it.addDoubles(valueCount, sel) { idx -> if (isNull(idx)) 0.0 else getMetaDouble(idx) } }
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.doubleHashes(out, sel, mask, hasher) { getMetaDouble(it) }
 
     override fun equiRows(other: Vector, zone: ZoneId) = compareDateTimeRows(this, other, zone)?.asEqui()
     override fun compareRows(other: Vector, zone: ZoneId) = compareDateTimeRows(this, other, zone)
@@ -130,8 +130,8 @@ class TimestampTzVector private constructor(
             dataBuffer.openSlice(al), valueCount
         )
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) =
-        doubleHashes(this, out, sel, hasher) { it.addDoubles(valueCount, sel) { idx -> if (isNull(idx)) 0.0 else getMetaDouble(idx) } }
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.doubleHashes(out, sel, mask, hasher) { getMetaDouble(it) }
 
     override fun equiRows(other: Vector, zone: ZoneId) = compareDateTimeRows(this, other, zone)?.asEqui()
     override fun compareRows(other: Vector, zone: ZoneId) = compareDateTimeRows(this, other, zone)

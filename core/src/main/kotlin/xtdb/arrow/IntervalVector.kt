@@ -6,7 +6,7 @@ import org.apache.arrow.vector.PeriodDuration
 import org.apache.arrow.vector.types.Types.MinorType
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
-import xtdb.hash.perRowHashes
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.hash.rawBytesHashes
 import xtdb.time.Interval
 import xtdb.time.MILLI_HZ
@@ -51,7 +51,8 @@ class IntervalYearMonthVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         IntervalYearMonthVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = rawBytesHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.rawBytesHashes(out, sel, mask, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = compareIntervals(this, other)
@@ -110,7 +111,8 @@ class IntervalDayTimeVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         IntervalDayTimeVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = rawBytesHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.rawBytesHashes(out, sel, mask, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = compareIntervals(this, other)
@@ -178,7 +180,8 @@ class IntervalMonthDayNanoVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         IntervalMonthDayNanoVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = rawBytesHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.rawBytesHashes(out, sel, mask, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = compareIntervals(this, other)
@@ -197,8 +200,6 @@ class IntervalMonthDayMicroVector(
     override fun hashCode0(idx: Int, hasher: Hasher) = inner.hashCode0(idx, hasher)
 
     override fun openSlice(al: BufferAllocator) = IntervalMonthDayMicroVector(inner.openSlice(al))
-
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = compareIntervals(this, other)

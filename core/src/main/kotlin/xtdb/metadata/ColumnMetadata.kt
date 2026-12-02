@@ -36,8 +36,8 @@ class ColumnMetadata(
             IntVector.open(al, false).use { murmur3Hashes ->
                 for ((vec, mask) in bytes) {
                     val sel = mask.selection()
-                    vec.hashTo(xxHashes, Hasher.Xx(), sel)
-                    vec.hashTo(murmur3Hashes, Hasher.Murmur3(), sel)
+                    vec.hashTo(xxHashes, al, Hasher.Xx(), sel)
+                    vec.hashTo(murmur3Hashes, al, Hasher.Murmur3(), sel)
                 }
 
                 val positions = bloomPositions(xxHashes, murmur3Hashes)

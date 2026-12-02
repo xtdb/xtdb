@@ -6,8 +6,9 @@ import xtdb.api.error.Unsupported
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Listy
-import xtdb.hash.perRowHashes
+import xtdb.hash.elementHashes
 import xtdb.util.Hasher
 import xtdb.arrow.extensions.SetType
 
@@ -36,7 +37,11 @@ class SetVector(override val inner: ListVector) : ExtensionVector() {
 
     override fun openSlice(al: BufferAllocator) = SetVector(inner.openSlice(al))
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        inner.listElements.elementHashes(
+            out, al, hasher, valueCount, sel, mask, inner::isNull, inner::getListStartIndex,
+            inner::getListCount, Int::plus
+        )
 
     override fun equiRows(other: Vector, zone: ZoneId): IntBinaryOperator? =
         if (other is SetVector) throw Unsupported("TODO: `==` on sets", "xtdb.expression/set-equality") else null
