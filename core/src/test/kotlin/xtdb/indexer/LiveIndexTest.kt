@@ -3,6 +3,8 @@
 package xtdb.indexer
 
 import org.junit.jupiter.api.Assertions.assertFalse
+import xtdb.TaggedValue
+import xtdb.kw
 import xtdb.log.proto.trieMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,7 +38,6 @@ import xtdb.table.TableSlug
 import xtdb.api.TableRef
 import xtdb.api.query.IKeyFn.KeyFn.SNAKE_CASE_STRING
 import xtdb.arrow.Relation
-import xtdb.arrow.STRUCT_TYPE
 import xtdb.arrow.VectorType.Companion.I64
 import xtdb.api.error.Fault
 import xtdb.api.error.Incorrect
@@ -284,7 +285,7 @@ class LiveIndexTest {
                     rel["_system_from"].writeLong(systemTime.asMicros)
                     rel["_valid_from"].writeLong(systemTime.asMicros)
                     rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    rel["op"].legFor("put", STRUCT_TYPE, false).vector.endStruct()
+                    rel["op"].writeObject(TaggedValue("put".kw, emptyMap<String, Any>()))
                     rel.endRow()
                     db.state.commitTx(TransactionKey(txId, systemTime), mapOf(table to rel))
                 }

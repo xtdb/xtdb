@@ -5,8 +5,9 @@ import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import xtdb.TaggedValue
 import xtdb.arrow.Relation
-import xtdb.arrow.STRUCT_TYPE
+import xtdb.kw
 import xtdb.trie.EventRowPointer
 import xtdb.trie.Trie
 import xtdb.util.TemporalBounds
@@ -28,8 +29,7 @@ class PolygonCalculatorTest {
         this["_valid_from"].writeLong(validFrom)
         this["_valid_to"].writeLong(validTo)
 
-        if (op == "put") this["op"].legFor("put", STRUCT_TYPE, false).vector.writeObject(mapOf("x" to 0L))
-        else this["op"].legFor(op).vector.writeNull()
+        this["op"].writeObject(TaggedValue(op.kw, if (op == "put") mapOf("x" to 0L) else null))
 
         endRow()
     }

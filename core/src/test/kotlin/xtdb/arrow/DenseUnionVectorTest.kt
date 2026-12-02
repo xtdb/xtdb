@@ -14,9 +14,12 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import xtdb.TaggedValue
+import xtdb.api.error.Unsupported
 import xtdb.arrow.VectorType.Companion.I64
 import xtdb.arrow.VectorType.Companion.maybe
 import xtdb.arrow.metadata.MetadataFlavour
+import xtdb.kw
 import xtdb.util.Hasher
 
 class DenseUnionVectorTest {
@@ -279,6 +282,43 @@ class DenseUnionVectorTest {
             assertThrows<IllegalStateException> { rdr.readObject() }
             assertThrows<NullPointerException> { duv.getLong(1) }
             assertThrows<NullPointerException> { rdr.readLong() }
+        }
+    }
+
+    @Test
+    fun `a tagged value is written into the leg its tag names, and reads back tagged`() {
+        val rows = listOf(
+            TaggedValue("delete".kw, null),
+            TaggedValue("label".kw, "a"),
+            12L,
+            TaggedValue("delete".kw, null),
+            TaggedValue("label".kw, "b"),
+        )
+
+        openDuv(rows).use { duv ->
+            assertEquals(listOf("delete", "label", "i64"), duv.legNames.toList())
+            assertEquals(listOf(0, 1, 2, 0, 1).map { it.toByte() }, duv.typeIds())
+            assertEquals(listOf(0, 0, 0, 1, 1), duv.offsets())
+            assertEquals(rows, duv.asList)
+
+            openDuv(duv.asList).use { copy -> assertEquals(rows, copy.asList) }
+        }
+    }
+
+    @Test
+    fun `a tagged null widens its existing leg to nullable`() {
+        DenseUnionVector(allocator, listOf("delete"), listOf(NullVector(nullable = false))).use { duv ->
+            duv.writeObject(TaggedValue("delete".kw, null))
+
+            assertEquals(true, duv.childFields.single().isNullable)
+            assertEquals(listOf(TaggedValue("delete".kw, null)), duv.asList)
+        }
+    }
+
+    @Test
+    fun `a tagged value of another type cannot be written into an existing leg`() {
+        openDuv(listOf(TaggedValue("label".kw, "a"))).use { duv ->
+            assertThrows<Unsupported> { duv.writeObject(TaggedValue("label".kw, 12L)) }
         }
     }
 

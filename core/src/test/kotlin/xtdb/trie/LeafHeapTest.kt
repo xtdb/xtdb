@@ -11,7 +11,9 @@ import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import xtdb.TaggedValue
 import xtdb.arrow.Relation
+import xtdb.kw
 import xtdb.util.closeAll
 import java.nio.ByteBuffer
 
@@ -31,7 +33,7 @@ class LeafHeapTest {
         this["_system_from"].writeLong(ev.sysFrom)
         this["_valid_from"].writeLong(ev.key * 1000L + ev.tag)
         this["_valid_to"].writeLong(Long.MAX_VALUE)
-        this["op"].legFor("delete").vector.writeNull()
+        this["op"].writeObject(TaggedValue("delete".kw, null))
         endRow()
     }
 
