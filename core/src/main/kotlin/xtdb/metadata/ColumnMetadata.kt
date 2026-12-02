@@ -20,7 +20,6 @@ import xtdb.arrow.VectorWriter
 import xtdb.arrow.metadata.DoubleMinMax
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.arrow.metadata.MetadataFlavour.*
-import xtdb.arrow.metadata.MetadataFlavour.Companion.metaColName
 import xtdb.arrow.LIST_ELS_NAME
 import xtdb.arrow.toLeg
 import xtdb.bloom.RoaringSerializer
@@ -28,7 +27,6 @@ import xtdb.bloom.bloomPositions
 import xtdb.trie.RowIndex
 import xtdb.util.Hasher
 import java.nio.ByteBuffer
-import kotlin.reflect.KClass
 
 class ColumnMetadata(
     private val al: BufferAllocator, private val colsVec: VectorWriter, private val calculateBlooms: Boolean
@@ -37,9 +35,9 @@ class ColumnMetadata(
     private val rootColVec = colsVec.fieldVector("root-col?")
     private val countVec = colsVec.fieldVector("count")
 
-    private fun writeNumericMetadata(minMax: DoubleMinMax?, type: KClass<out Numeric>) {
+    private fun writeNumericMetadata(minMax: DoubleMinMax?, metaCol: MetaCol) {
         if (minMax != null) {
-            val typeVec = colsVec.fieldVector(type.java.metaColName, STRUCT_TYPE, true)
+            val typeVec = colsVec.fieldVector(metaCol.colName, STRUCT_TYPE, true)
             val minVec = typeVec.fieldVector("min", F64_TYPE, false)
             val maxVec = typeVec.fieldVector("max", F64_TYPE, false)
 
@@ -63,7 +61,7 @@ class ColumnMetadata(
         }
 
     private fun writeBytesMetadata(bloom: ByteBuffer?) {
-        val typeVec = colsVec.fieldVector(Bytes::class.java.metaColName, STRUCT_TYPE, false)
+        val typeVec = colsVec.fieldVector(MetaCol.BYTES.colName, STRUCT_TYPE, false)
         val bloomVec = typeVec.fieldVector("bloom", VAR_BINARY_TYPE, true)
 
         if (bloom != null) bloomVec.writeBytes(bloom)
@@ -125,10 +123,10 @@ class ColumnMetadata(
         rootColVec.writeBoolean(rootCol)
         countVec.writeLong((0 until col.valueCount).count { mask.isSet(it) && !col.isNull(it) }.toLong())
 
-        writeNumericMetadata(numbers, MetadataFlavour.Number::class)
-        writeNumericMetadata(dateTimes, DateTime::class)
-        writeNumericMetadata(times, TimeOfDay::class)
-        writeNumericMetadata(durations, Duration::class)
+        writeNumericMetadata(numbers, MetaCol.NUMBER)
+        writeNumericMetadata(dateTimes, MetaCol.DATE_TIME)
+        writeNumericMetadata(times, MetaCol.TIME_OF_DAY)
+        writeNumericMetadata(durations, MetaCol.DURATION)
 
         if (bytesFlavours.isNotEmpty())
             writeBytesMetadata(if (withBloom) bloomOf(bytesFlavours, mask.selection()) else null)
