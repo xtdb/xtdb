@@ -152,7 +152,7 @@ class LiveTable private constructor(
         return BlockMetadata(
             vecTypes = relation.logRelTypes.orEmpty(),
             rowCount = rowCount,
-            hllDeltas = computeHlls(opVec, 0, rowCount)
+            hllDeltas = computeHlls(al, opVec)
         )
     }
 
@@ -164,7 +164,7 @@ class LiveTable private constructor(
     suspend fun finishBlock(bp: BufferPool, slug: TableSlug, blockIdx: BlockIndex): FinishedBlock {
         val rowCount = relation.rowCount
         val vecTypes = relation.logRelTypes.orEmpty()
-        val hllDeltas = computeHlls(opVec, 0, rowCount)
+        val hllDeltas = computeHlls(al, opVec)
 
         if (rowCount == 0) return FinishedBlock(vecTypes, rowCount, hllDeltas, writtenTrie = null)
 
