@@ -5,7 +5,6 @@ import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.Types.MinorType
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.variableWidthHashes
 import xtdb.util.Hasher
 import java.nio.ByteBuffer
@@ -16,7 +15,7 @@ class Utf8Vector private constructor(
     override var validityBuffer: BitBuffer?,
     override val offsetBuffer: ExtensibleBuffer,
     override val dataBuffer: ExtensibleBuffer
-) : VariableWidthVector(), MetadataFlavour.Bytes {
+) : VariableWidthVector() {
 
     constructor(al: BufferAllocator, nullable: Boolean) :
             this(al, 0, if (nullable) BitBuffer(al) else null, ExtensibleBuffer(al), ExtensibleBuffer.withMaxCapacity(al, MAX_DATA_BYTES))
@@ -29,8 +28,6 @@ class Utf8Vector private constructor(
         value is String -> writeBytes(ByteBuffer.wrap(value.toByteArray()))
         else -> throw InvalidWriteObjectException(this, value)
     }
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun openSlice(al: BufferAllocator) =
         Utf8Vector(

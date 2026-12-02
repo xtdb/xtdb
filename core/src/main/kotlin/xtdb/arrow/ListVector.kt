@@ -11,7 +11,6 @@ import org.apache.arrow.vector.types.pojo.Field
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Listy
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import org.apache.arrow.vector.complex.ListVector as ArrowListVector
@@ -24,7 +23,7 @@ class ListVector private constructor(
     private var validityBuffer: BitBuffer?,
     private val offsetBuffer: ExtensibleBuffer,
     override var valueCount: Int = 0
-) : MonoVector(), MetadataFlavour.List {
+) : MonoVector() {
 
     override var nullable: Boolean
         get() = validityBuffer != null
@@ -127,8 +126,6 @@ class ListVector private constructor(
     override fun getListCount(idx: Int) = getListEndIndex(idx) - getListStartIndex(idx)
     override fun getListStartIndex(idx: Int) = offsetBuffer.getInt(idx)
     internal fun getListEndIndex(idx: Int) = offsetBuffer.getInt(idx + 1)
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun hashCode0(idx: Int, hasher: Hasher) =
         (getListStartIndex(idx) until getListEndIndex(idx)).fold(0) { hash, elIdx ->

@@ -8,7 +8,6 @@ import xtdb.api.query.IKeyFn
 import xtdb.api.query.IKeyFn.KeyFn.KEBAB_CASE_KEYWORD
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.api.error.Unsupported
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
@@ -21,7 +20,7 @@ class DecimalVector private constructor(
     override var valueCount: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer,
     private val decimalType: Decimal
-) : NumericVector(), MetadataFlavour.Number {
+) : NumericVector() {
 
     companion object {
         private val BIT_WIDTHS = setOf(32, 64, 128, 256)

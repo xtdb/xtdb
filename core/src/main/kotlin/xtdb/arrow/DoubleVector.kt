@@ -7,7 +7,6 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.F64
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
 
@@ -15,7 +14,7 @@ class DoubleVector private constructor(
     override val al: BufferAllocator,
     override var valueCount: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : NumericVector(), MetadataFlavour.Number {
+) : NumericVector() {
 
     constructor(al: BufferAllocator, nullable: Boolean)
             : this(al, 0, if (nullable) BitBuffer(al) else null, ExtensibleBuffer(al))

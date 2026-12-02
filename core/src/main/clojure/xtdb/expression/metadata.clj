@@ -10,9 +10,8 @@
            java.util.List
            org.apache.arrow.memory.BufferAllocator
            (xtdb.arrow RelationReader Vector VectorReader VectorType VectorType$Mono)
-           (xtdb.arrow.metadata MetadataFlavour MetadataFlavour$Bytes MetadataFlavour$Presence)
            (xtdb.bloom BloomUtils)
-           (xtdb.metadata MetadataPredicate PageMetadata)))
+           (xtdb.metadata MetaCol MetadataPredicate PageMetadata)))
 
 (set! *unchecked-math* :warn-on-boxed)
 
@@ -54,7 +53,7 @@
                                             :literal (types/value->vec-type (:literal value-expr))
                                             :param (:param-type value-expr))]
                (for [^VectorType leg-type (.getLegs value-type)]
-                 (if (= MetadataFlavour$Bytes (MetadataFlavour/getMetadataFlavour leg-type))
+                 (if (= MetaCol/BYTES (MetaCol/getMetaCol leg-type))
                    {:op :test-bloom,
                     :col col,
                     :value-expr value-expr
@@ -69,7 +68,7 @@
                                             :literal (types/value->vec-type (:literal value-expr))
                                             :param (:param-type value-expr))]
                (for [^VectorType leg-type (.getLegs value-type)]
-                 (if (= MetadataFlavour$Presence (MetadataFlavour/getMetadataFlavour leg-type))
+                 (if (= MetaCol/PRESENCE (MetaCol/getMetaCol leg-type))
                    {:op :test-presence,
                     :col col,
                     :value-type leg-type}
@@ -230,10 +229,10 @@
     #xt/type :f64 (let [col-name (str col)
                         col-sym (gensym 'meta_col)
                         val-type (get-in opts [:local-types val-sym])
-                        flavour-col (MetadataFlavour/getMetaColName (MetadataFlavour/getMetadataFlavour val-type))]
+                        meta-col-name (.getColName (MetaCol/getMetaCol val-type))]
                     {:return-type #xt/type :bool
                      :batch-bindings [[(-> col-sym (expr/with-tag VectorReader))
-                                       `(some-> (.fieldVectorOrNull ~col-rdr-sym ~flavour-col)
+                                       `(some-> (.fieldVectorOrNull ~col-rdr-sym ~meta-col-name)
                                                 (.fieldVectorOrNull ~(name min-or-max)))]]
                      :continue (fn [cont]
                                  (cont #xt/type :bool

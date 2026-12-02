@@ -10,7 +10,6 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.*
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import org.apache.arrow.vector.NullVector as ArrowNullVector
@@ -53,8 +52,6 @@ class NullVector(
     override fun writeObject0(value: Any) = throw InvalidWriteObjectException(this, value)
 
     override fun writeValue0(v: ValueReader) = writeNull()
-
-    override val metadataFlavours get() = emptyList<MetadataFlavour>()
 
     override fun hashCode0(idx: Int, hasher: Hasher) = error("hashCode0 called on NullVector")
 

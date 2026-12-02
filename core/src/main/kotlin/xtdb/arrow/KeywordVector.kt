@@ -5,12 +5,11 @@ import clojure.lang.Keyword
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Scalar
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.arrow.extensions.KeywordType
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 
-class KeywordVector(override val inner: Utf8Vector): ExtensionVector(), MetadataFlavour.Bytes {
+class KeywordVector(override val inner: Utf8Vector): ExtensionVector() {
 
     override val arrowType = KeywordType
     override val monoType = Scalar(arrowType)
@@ -21,8 +20,6 @@ class KeywordVector(override val inner: Utf8Vector): ExtensionVector(), Metadata
         is Keyword -> inner.writeObject(value.sym.toString())
         else -> throw InvalidWriteObjectException(this, value)
     }
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun openSlice(al: BufferAllocator) = KeywordVector(inner.openSlice(al))
 

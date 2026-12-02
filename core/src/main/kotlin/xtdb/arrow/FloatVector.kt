@@ -7,7 +7,6 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
 
@@ -15,7 +14,7 @@ class FloatVector private constructor(
     override val al: BufferAllocator,
     override var valueCount: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : NumericVector(), MetadataFlavour.Number {
+) : NumericVector() {
 
     override val byteWidth = Float.SIZE_BYTES
     override val arrowType: ArrowType = F32_TYPE

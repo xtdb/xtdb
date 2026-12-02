@@ -13,8 +13,6 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Companion.fromLegs
 import xtdb.arrow.agg.GroupMapping
-import xtdb.arrow.metadata.MetadataFlavour
-import xtdb.arrow.metadata.MetadataFlavour.Companion.translatingRows
 import xtdb.api.error.Unsupported
 import xtdb.hash.perRowHashes
 import xtdb.kw
@@ -22,7 +20,6 @@ import xtdb.util.Hasher
 import xtdb.util.safeMap
 import xtdb.util.safelyOpening
 import java.nio.ByteBuffer
-import java.util.BitSet
 import org.apache.arrow.vector.complex.DenseUnionVector as ArrowDenseUnionVector
 
 class DenseUnionVector private constructor(
@@ -242,33 +239,6 @@ class DenseUnionVector private constructor(
             override fun readList() = legReader.readList()
             override fun readStruct() = legReader.readStruct()
         }
-    }
-
-    override val metadataFlavours: Collection<MetadataFlavour>
-        get() = legs.flatMapIndexed { typeId, leg ->
-            leg.vector.metadataFlavours.map { flavour ->
-                flavour.translatingRows({ legMask(typeId.toByte(), it) }, { legSel(typeId.toByte(), it) })
-            }
-        }
-
-    private fun legSel(typeId: Byte, sel: IntArray): IntArray {
-        val legRows = IntArray(sel.size)
-        var n = 0
-        for (idx in sel) if (getTypeId(idx) == typeId) legRows[n++] = getLegOffset(idx)
-        return legRows.copyOf(n)
-    }
-
-    private fun legMask(typeId: Byte, mask: Mask): Mask {
-        val legRowCount = legs[typeId.toInt()].vector.valueCount
-        if (mask.cardinality == mask.rowCount) return Mask.all(legRowCount)
-
-        val legRows = BitSet()
-        repeat(mask.rowCount) { idx ->
-            if (mask.isSet(idx) && getTypeId(idx) == typeId) legRows.set(getLegOffset(idx))
-        }
-
-        // `toLongArray` drops trailing zero words, so pad back out to the one word per 64 leg rows that `ofWords` requires
-        return Mask.ofWords(legRows.toLongArray().copyOf((legRowCount + 63) ushr 6), legRowCount)
     }
 
     override fun hashCode(idx: Int, hasher: Hasher) = leg(idx)!!.hashCode(getLegOffset(idx), hasher)

@@ -11,7 +11,6 @@ import org.apache.arrow.vector.types.pojo.FieldType
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.metadata.MetadataFlavour.Companion.translatingRows
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import xtdb.util.safelyOpening
@@ -72,7 +71,7 @@ class RunEndEncodedVector private constructor(
     val runEnds: VectorReader get() = runEndsVector
 
     /** One value per run, indexed by run rather than by logical row. */
-    val runValues: VectorReader get() = valuesVector
+    val runValues: Vector get() = valuesVector
 
     val runCount get() = runEndsVector.valueCount
 
@@ -144,21 +143,6 @@ class RunEndEncodedVector private constructor(
         throw UnsupportedOperationException(
             "run-encoded columns don't expose their children - their values are indexed by run, not by row"
         )
-
-    /**
-     * Runs cover the same distinct values as the rows they encode, so metadata is the same either way.
-     * A mask over the rows selects every run holding a row it selects, and a selection of rows the run holding each.
-     */
-    override val metadataFlavours get() = valuesVector.metadataFlavours.map { it.translatingRows(::runMask, ::runSel) }
-
-    private fun runSel(rowSel: IntArray) = IntArray(rowSel.size) { runIdx(rowSel[it]) }
-
-    private fun runMask(rowMask: Mask): Mask {
-        val runs = Mask.Builder(valuesVector.valueCount)
-        for (run in 0 until valuesVector.valueCount)
-            if ((runStart(run)..<runEnd(run)).any(rowMask::isSet)) runs.add(run)
-        return runs.build()
-    }
 
     override fun valueReader(): RowValueReader {
         val inner = valuesVector.valueReader()

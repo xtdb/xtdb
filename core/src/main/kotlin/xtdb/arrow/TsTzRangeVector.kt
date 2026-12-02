@@ -4,7 +4,6 @@ import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.TimeUnit.MICROSECOND
 import org.apache.arrow.vector.types.pojo.ArrowType.Timestamp
 import xtdb.api.query.IKeyFn
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.time.microsAsInstant
 import xtdb.types.ZonedDateTimeRange
@@ -13,7 +12,7 @@ import xtdb.util.Hasher
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
-class TsTzRangeVector(override val inner: FixedSizeListVector) : ExtensionVector(), MetadataFlavour.Presence {
+class TsTzRangeVector(override val inner: FixedSizeListVector) : ExtensionVector() {
     companion object {
         private fun Long.toZdt(): ZonedDateTime = microsAsInstant.atZone(ZoneId.of("UTC"))
     }
@@ -42,8 +41,6 @@ class TsTzRangeVector(override val inner: FixedSizeListVector) : ExtensionVector
 
         else -> throw InvalidWriteObjectException(this, value)
     }
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun openSlice(al: BufferAllocator) = TsTzRangeVector(inner.openSlice(al))
 

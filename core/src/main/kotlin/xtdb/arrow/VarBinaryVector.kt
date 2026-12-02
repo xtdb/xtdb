@@ -4,7 +4,6 @@ import java.time.ZoneId
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.VAR_BINARY
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.variableWidthHashes
 import xtdb.util.Hasher
 import java.nio.ByteBuffer
@@ -15,7 +14,7 @@ class VarBinaryVector private constructor(
     override var validityBuffer: BitBuffer?,
     override val offsetBuffer: ExtensibleBuffer,
     override val dataBuffer: ExtensibleBuffer
-) : VariableWidthVector(), MetadataFlavour.Bytes {
+) : VariableWidthVector() {
 
     constructor(al: BufferAllocator, nullable: Boolean) :
             this(al, 0, if (nullable) BitBuffer(al) else null, ExtensibleBuffer(al), ExtensibleBuffer.withMaxCapacity(al, MAX_DATA_BYTES))
@@ -29,8 +28,6 @@ class VarBinaryVector private constructor(
         is ByteBuffer -> writeBytes(value)
         else -> throw InvalidWriteObjectException(this, value)
     }
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun openSlice(al: BufferAllocator) =
         VarBinaryVector(

@@ -6,7 +6,6 @@ import org.apache.arrow.vector.PeriodDuration
 import org.apache.arrow.vector.types.Types.MinorType
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.hash.rawBytesHashes
 import xtdb.time.Interval
@@ -22,7 +21,7 @@ class IntervalYearMonthVector private constructor(
     override val al: BufferAllocator,
     override var valueCount: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : FixedWidthVector(), MetadataFlavour.Presence {
+) : FixedWidthVector() {
 
     override val arrowType: ArrowType = MinorType.INTERVALYEAR.type
     override val byteWidth = Int.SIZE_BYTES
@@ -49,8 +48,6 @@ class IntervalYearMonthVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeObject(v.readObject())
 
-    override val metadataFlavours get() = listOf(this)
-
     override fun openSlice(al: BufferAllocator) =
         IntervalYearMonthVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
@@ -66,7 +63,7 @@ class IntervalDayTimeVector private constructor(
     override val al: BufferAllocator,
     override var valueCount: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : FixedWidthVector(), MetadataFlavour.Presence {
+) : FixedWidthVector() {
 
     override val arrowType: ArrowType = MinorType.INTERVALDAY.type
     override val byteWidth = Long.SIZE_BYTES
@@ -110,8 +107,6 @@ class IntervalDayTimeVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeObject(v.readObject())
 
-    override val metadataFlavours get() = listOf(this)
-
     override fun openSlice(al: BufferAllocator) =
         IntervalDayTimeVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
@@ -125,7 +120,7 @@ class IntervalMonthDayNanoVector private constructor(
     override val al: BufferAllocator,
     override var valueCount: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : FixedWidthVector(), MetadataFlavour.Presence {
+) : FixedWidthVector() {
 
     override val arrowType: ArrowType = MinorType.INTERVALMONTHDAYNANO.type
     override val byteWidth = 16
@@ -180,8 +175,6 @@ class IntervalMonthDayNanoVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeObject(v.readObject())
 
-    override val metadataFlavours get() = listOf(this)
-
     override fun openSlice(al: BufferAllocator) =
         IntervalMonthDayNanoVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
@@ -193,15 +186,13 @@ class IntervalMonthDayNanoVector private constructor(
 
 class IntervalMonthDayMicroVector(
     override val inner: IntervalMonthDayNanoVector
-) : ExtensionVector(), MetadataFlavour.Presence {
+) : ExtensionVector() {
 
     override val arrowType = IntervalMDMType
     override val monoType = VectorType.INTERVAL_MDM
 
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>) = inner.getObject0(idx, keyFn)
     override fun writeObject0(value: Any) = inner.writeObject(value)
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun hashCode0(idx: Int, hasher: Hasher) = inner.hashCode0(idx, hasher)
 

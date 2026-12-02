@@ -7,12 +7,11 @@ import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Listy
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import xtdb.arrow.extensions.SetType
 
-class SetVector(override val inner: ListVector) : ExtensionVector(), MetadataFlavour.Set {
+class SetVector(override val inner: ListVector) : ExtensionVector() {
 
     override val arrowType = SetType
     override val monoType get() = Listy(SetType, inner.listElements.type)
@@ -34,8 +33,6 @@ class SetVector(override val inner: ListVector) : ExtensionVector(), MetadataFla
         return (inner.getListStartIndex(idx) until inner.getListEndIndex(idx))
             .sumOf { elIdx -> elVector.hashCode(elIdx, hasher) }
     }
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun openSlice(al: BufferAllocator) = SetVector(inner.openSlice(al))
 

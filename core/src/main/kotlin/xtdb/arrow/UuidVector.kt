@@ -4,14 +4,13 @@ import java.time.ZoneId
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Scalar
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.arrow.extensions.UuidType
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import java.nio.ByteBuffer
 import java.util.*
 
-class UuidVector(override val inner: FixedSizeBinaryVector) : ExtensionVector(), MetadataFlavour.Bytes {
+class UuidVector(override val inner: FixedSizeBinaryVector) : ExtensionVector() {
 
     override val arrowType = UuidType
     override val monoType = Scalar(arrowType)
@@ -31,8 +30,6 @@ class UuidVector(override val inner: FixedSizeBinaryVector) : ExtensionVector(),
 
         else -> throw InvalidWriteObjectException(this, value)
     }
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun openSlice(al: BufferAllocator) = UuidVector(inner.openSlice(al))
 

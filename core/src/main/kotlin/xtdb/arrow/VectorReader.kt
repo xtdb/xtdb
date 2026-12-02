@@ -11,7 +11,6 @@ import xtdb.arrow.Vector.Companion.openVector
 import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import xtdb.util.closeOnCatch
@@ -149,8 +148,6 @@ interface VectorReader : AutoCloseable {
 
     val asList get() = toList { it }
     fun toList(keyFn: IKeyFn<*>) = List(valueCount) { getObject(it, keyFn) }
-
-    val metadataFlavours: Collection<MetadataFlavour> get() = unsupported("metadataFlavours")
 
     fun rowCopier(dest: VectorWriter): RowCopier
 

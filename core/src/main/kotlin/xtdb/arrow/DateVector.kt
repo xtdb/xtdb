@@ -8,7 +8,6 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.error.Incorrect
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.hash.doubleHashes
 import xtdb.util.Hasher
@@ -34,7 +33,7 @@ class DateDayVector private constructor(
     override val al: BufferAllocator,
     override var valueCount: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : FixedWidthVector(), MetadataFlavour.DateTime {
+) : FixedWidthVector() {
 
     constructor(al: BufferAllocator, nullable: Boolean)
             : this(al, 0, if (nullable) BitBuffer(al) else null, ExtensibleBuffer(al))
@@ -55,7 +54,7 @@ class DateDayVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeInt(v.readInt())
 
-    override fun getMetaDouble(idx: Int) = (getInt(idx) * SECONDS_PER_DAY).toDouble()
+    fun getMetaDouble(idx: Int) = (getInt(idx) * SECONDS_PER_DAY).toDouble()
 
     override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getMetaDouble(idx))
 
@@ -76,7 +75,7 @@ class DateMilliVector internal constructor(
     override val al: BufferAllocator,
     override var valueCount: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : FixedWidthVector(), MetadataFlavour.DateTime {
+) : FixedWidthVector() {
 
     constructor(al: BufferAllocator, nullable: Boolean)
             : this(al, 0, if (nullable) BitBuffer(al) else null, ExtensibleBuffer(al))
@@ -99,7 +98,7 @@ class DateMilliVector internal constructor(
 
     override fun writeValue0(v: ValueReader) = writeLong(v.readLong())
 
-    override fun getMetaDouble(idx: Int) = (getEpochDay(idx) * SECONDS_PER_DAY).toDouble()
+    fun getMetaDouble(idx: Int) = (getEpochDay(idx) * SECONDS_PER_DAY).toDouble()
 
     override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getMetaDouble(idx))
 

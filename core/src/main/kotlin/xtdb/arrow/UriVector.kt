@@ -4,13 +4,12 @@ import java.time.ZoneId
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Scalar
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.arrow.extensions.UriType
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import java.net.URI
 
-class UriVector(override val inner: Utf8Vector) : ExtensionVector(), MetadataFlavour.Bytes {
+class UriVector(override val inner: Utf8Vector) : ExtensionVector() {
 
     override val arrowType = UriType
     override val monoType = Scalar(arrowType)
@@ -24,8 +23,6 @@ class UriVector(override val inner: Utf8Vector) : ExtensionVector(), MetadataFla
     }
 
     override fun writeValue0(v: ValueReader) = writeObject(v.readObject())
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun openSlice(al: BufferAllocator) = UriVector(inner.openSlice(al))
 

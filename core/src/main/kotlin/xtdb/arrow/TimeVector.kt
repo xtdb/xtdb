@@ -6,7 +6,6 @@ import org.apache.arrow.vector.types.TimeUnit
 import org.apache.arrow.vector.types.TimeUnit.*
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.rawBytesHashes
 import xtdb.time.MICRO_HZ
 import xtdb.time.MILLI_HZ
@@ -36,7 +35,7 @@ class Time32Vector private constructor(
     val unit: TimeUnit,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer,
     override var valueCount: Int
-) : FixedWidthVector(), MetadataFlavour.TimeOfDay {
+) : FixedWidthVector() {
 
     override val arrowType = ArrowType.Time(unit, Int.SIZE_BITS)
     override val byteWidth = Int.SIZE_BYTES
@@ -59,7 +58,7 @@ class Time32Vector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeInt(v.readInt())
 
-    override fun getMetaDouble(idx: Int) = when(unit) {
+    fun getMetaDouble(idx: Int) = when(unit) {
         SECOND -> getInt(idx).toDouble()
         MILLISECOND -> getInt(idx) / (MILLI_HZ.toDouble())
         else -> error("invalid unit")
@@ -79,7 +78,7 @@ class Time64Vector private constructor(
     internal val unit: TimeUnit,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer,
     override var valueCount: Int
-) : FixedWidthVector(), MetadataFlavour.TimeOfDay {
+) : FixedWidthVector() {
 
     override val arrowType = ArrowType.Time(unit, Long.SIZE_BITS)
     override val byteWidth = Long.SIZE_BYTES
@@ -100,7 +99,7 @@ class Time64Vector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeLong(v.readLong())
 
-    override fun getMetaDouble(idx: Int) =
+    fun getMetaDouble(idx: Int) =
         getLong(idx) / when (unit) {
             MICROSECOND -> MICRO_HZ
             NANOSECOND -> NANO_HZ

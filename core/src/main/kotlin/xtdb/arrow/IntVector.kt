@@ -7,7 +7,6 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.I32
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
 import xtdb.util.closeOnCatch
@@ -16,7 +15,7 @@ class IntVector private constructor(
     override val al: BufferAllocator,
     override var valueCount: Int,
     override var validityBuffer: BitBuffer?, override val dataBuffer: ExtensibleBuffer
-) : IntegerVector(), MetadataFlavour.Number {
+) : IntegerVector() {
 
     override val arrowType: ArrowType = I32_TYPE
     override val byteWidth = Int.SIZE_BYTES

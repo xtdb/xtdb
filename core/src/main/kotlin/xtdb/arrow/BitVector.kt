@@ -10,7 +10,6 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.BOOL
-import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import org.apache.arrow.vector.BitVector as ArrowBitVector
@@ -20,7 +19,7 @@ class BitVector private constructor(
     private val al: BufferAllocator,
     override var valueCount: Int,
     private var validityBuffer: BitBuffer?, private val dataBuffer: BitBuffer
-) : MonoVector(), MetadataFlavour.Presence {
+) : MonoVector() {
 
     constructor(
         al: BufferAllocator, nullable: Boolean
@@ -84,8 +83,6 @@ class BitVector private constructor(
     }
 
     override fun writeValue0(v: ValueReader) = writeBoolean(v.readBoolean())
-
-    override val metadataFlavours get() = listOf(this)
 
     override fun hashCode0(idx: Int, hasher: Hasher) = if (getBoolean(idx)) 17 else 19
 
