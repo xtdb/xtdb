@@ -31,7 +31,7 @@ class LeafHeapTest {
         this["_system_from"].writeLong(ev.sysFrom)
         this["_valid_from"].writeLong(ev.key * 1000L + ev.tag)
         this["_valid_to"].writeLong(Long.MAX_VALUE)
-        this["op"].legVector("delete").writeNull()
+        this["op"].legFor("delete").vector.writeNull()
         endRow()
     }
 

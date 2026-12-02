@@ -53,13 +53,20 @@ interface VectorWriter : VectorReader, AutoCloseable {
     fun writeValue(v: ValueReader) = if (v.isNull) writeNull() else writeValue0(v)
     fun writeValue0(v: ValueReader)
 
-    override fun legVectorOrNull(name: String): VectorWriter? = unsupported("legVector")
-    override fun legVector(name: String): VectorWriter = legVectorOrNull(name) ?: error("missing leg: $name")
+    /**
+     * A union's leg whose [vector] can be written to: a write appends a row to its union, in this leg.
+     */
+    interface LegWriter : VectorReader.LegReader {
+        override val vector: VectorWriter
+    }
+
+    override fun legForOrNull(name: String): LegWriter? = unsupported("legFor")
+    override fun legFor(name: String): LegWriter = legForOrNull(name) ?: error("missing leg: $name")
 
     /**
      * @return for a union, the leg with the given name, creating it if necessary
      */
-    fun legVector(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = unsupported("legVector")
+    fun legFor(name: String, arrowType: ArrowType, nullable: Boolean): LegWriter = unsupported("legFor")
 
     override fun fieldVectorOrNull(name: String): VectorWriter? = unsupported("fieldVector")
 

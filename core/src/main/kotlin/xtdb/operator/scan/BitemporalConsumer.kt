@@ -79,7 +79,7 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
                 // "no puts here" rather than merging its absent columns in. Checked via the struct's
                 // children rather than `_id`-presence, matching SegmentMerge's emptiness test: not
                 // every table mandates an `_id`, and the two predicates agree for every one that does.
-                rel["op"].legVectorOrNull("put")
+                rel["op"].legForOrNull("put")?.vector
                     ?.takeIf { putVec -> !putVec.fieldNames.isNullOrEmpty() }
                     ?.select(selArray)
 

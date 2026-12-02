@@ -2527,8 +2527,8 @@
                            (into {} (map (juxt identity (fn [_] (gensym 'out-writer))))))]
       {:writer-bindings (into []
                               (mapcat (fn [[^VectorType$Mono vec-type writer-sym]]
-                                        [writer-sym `(.legVector ~out-vec-sym
-                                                                 ~(types/arrow-type->leg (.getArrowType vec-type)))]))
+                                        [writer-sym `(.getVector (.legFor ~out-vec-sym
+                                                                          ~(types/arrow-type->leg (.getArrowType vec-type))))]))
                               writer-syms)
 
        :write-value-out! (fn [vec-type code]

@@ -166,8 +166,8 @@ class RelationTest {
             )
         )
 
-        val i32Leg = duv.legVector("i32")
-        val utf8Leg = duv.legVector("utf8")
+        val i32Leg = duv.legFor("i32").vector
+        val utf8Leg = duv.legFor("utf8").vector
 
         i32Leg.writeInt(12)
         utf8Leg.writeObject("hello")

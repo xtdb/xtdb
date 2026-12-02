@@ -284,7 +284,7 @@ class LiveIndexTest {
                     rel["_system_from"].writeLong(systemTime.asMicros)
                     rel["_valid_from"].writeLong(systemTime.asMicros)
                     rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    rel["op"].legVector("put", STRUCT_TYPE, false).endStruct()
+                    rel["op"].legFor("put", STRUCT_TYPE, false).vector.endStruct()
                     rel.endRow()
                     db.state.commitTx(TransactionKey(txId, systemTime), mapOf(table to rel))
                 }

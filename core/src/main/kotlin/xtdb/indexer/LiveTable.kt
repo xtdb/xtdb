@@ -210,7 +210,7 @@ class LiveTable private constructor(
 
         internal val RelationReader.logRelTypes: Map<String, VectorType>?
             get() {
-                val putVec = vectorFor("op").legVectorOrNull("put") ?: return null
+                val putVec = vectorFor("op").legForOrNull("put")?.vector ?: return null
                 val type = putVec.type
                 check(type is Mono && type.arrowType == STRUCT_TYPE) {
                     "Expected 'put' vector to be STRUCT type, got: $type"

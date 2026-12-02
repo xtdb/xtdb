@@ -241,7 +241,7 @@ class StructVectorTest {
         StructVector(allocator, false, children).use { structVec ->
             val i32Writer = structVec.fieldVector("i32")
             val duvWriter = structVec.fieldVector("duv")
-            val nestedUtf8Writer = duvWriter.legVector("utf8")
+            val nestedUtf8Writer = duvWriter.legFor("utf8").vector
             i32Writer.writeInt(1)
             nestedUtf8Writer.writeObject("one")
             structVec.endStruct()

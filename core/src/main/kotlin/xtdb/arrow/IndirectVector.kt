@@ -38,7 +38,14 @@ class IndirectVector(internal val inner: VectorReader, internal val sel: VectorI
     override val fieldNames get() = inner.fieldNames
     override val legNames get() = inner.legNames
     override fun fieldVectorOrNull(name: String) = inner.fieldVectorOrNull(name)?.let { IndirectVector(it, sel) }
-    override fun legVectorOrNull(name: String) = inner.legVectorOrNull(name)?.let { IndirectVector(it, sel) }
+
+    override fun legForOrNull(name: String): VectorReader.LegReader? = inner.legForOrNull(name)?.let { leg ->
+        object : VectorReader.LegReader {
+            override val name = leg.name
+            override val typeId = leg.typeId
+            override val vector = IndirectVector(leg.vector, sel)
+        }
+    }
 
     override fun getLeg(idx: Int) = inner.getLeg(sel[idx])
     override fun getTypeId(idx: Int) = inner.getTypeId(sel[idx])

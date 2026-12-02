@@ -18,7 +18,7 @@ class UnionLegCopyTest {
 
     private fun oddLegDuv(al: BufferAllocator): DenseUnionVector {
         val duv = DenseUnionVector(al, listOf("weird"), listOf(weirdDecimal(al)))
-        duv.legVector("weird").writeObject(BigDecimal("1.25"))
+        duv.legFor("weird").vector.writeObject(BigDecimal("1.25"))
         return duv
     }
 

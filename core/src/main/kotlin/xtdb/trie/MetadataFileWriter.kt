@@ -60,19 +60,19 @@ class MetadataFileWriter(
     private val recencyVec = dataRel.vectorForOrNull(Trie.RECENCY_COL)
 
     private val opReader = dataRel["op"]
-    private val putReader = opReader.legVectorOrNull("put")
+    private val putReader = opReader.legForOrNull("put")?.vector
 
     private val metaRel = Relation(al, metaRelSchema(recencyBranches = recencyVec != null))
 
     private val nodeWtr = metaRel["nodes"]
-    private val nullBranchWtr = nodeWtr.legVector("nil")
+    private val nullBranchWtr = nodeWtr.legFor("nil").vector
 
-    private val iidBranchWtr = nodeWtr.legVector("branch-iid")
+    private val iidBranchWtr = nodeWtr.legFor("branch-iid").vector
     private val iidBranchElWtr = iidBranchWtr.listElements
 
-    private val recencyBranchWtr = nodeWtr.legVectorOrNull("branch-recency")
+    private val recencyBranchWtr = nodeWtr.legForOrNull("branch-recency")?.vector
 
-    private val leafWtr = nodeWtr.legVector("leaf")
+    private val leafWtr = nodeWtr.legFor("leaf").vector
     private val pageIdxWtr = leafWtr.fieldVector("data-page-idx")
 
     private val colsVec = leafWtr.fieldVector("columns")

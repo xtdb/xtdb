@@ -30,7 +30,7 @@ class LiveTableTest {
                     sourceRel["_system_from"].writeLong(1000L)
                     sourceRel["_valid_from"].writeLong(1000L)
                     sourceRel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    sourceRel["op"].legVector("put", STRUCT_TYPE, false)
+                    sourceRel["op"].legFor("put", STRUCT_TYPE, false).vector
                         .fieldVector("foo", I64.arrowType, false)
                         .writeLong(42)
                     sourceRel.endRow()
@@ -39,7 +39,7 @@ class LiveTableTest {
                     sourceRel["_system_from"].writeLong(1000L)
                     sourceRel["_valid_from"].writeLong(2000L)
                     sourceRel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    sourceRel["op"].legVector("put", STRUCT_TYPE, false)
+                    sourceRel["op"].legFor("put", STRUCT_TYPE, false).vector
                         .fieldVector("foo", I64.arrowType, false)
                         .writeLong(99)
                     sourceRel.endRow()
@@ -69,7 +69,7 @@ class LiveTableTest {
                     rel["_system_from"].writeLong(1000L)
                     rel["_valid_from"].writeLong(1000L)
                     rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    rel["op"].legVector("put", STRUCT_TYPE, false)
+                    rel["op"].legFor("put", STRUCT_TYPE, false).vector
                         .fieldVector("x", I64.arrowType, false)
                         .writeLong(1)
                     rel.endRow()
@@ -82,7 +82,7 @@ class LiveTableTest {
                         rel["_system_from"].writeLong(3000L)
                         rel["_valid_from"].writeLong(3000L)
                         rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                        rel["op"].legVector("put", STRUCT_TYPE, false)
+                        rel["op"].legFor("put", STRUCT_TYPE, false).vector
                             .fieldVector("x", I64.arrowType, false)
                             .writeLong(2)
                         rel.endRow()
@@ -109,7 +109,7 @@ class LiveTableTest {
         rel["_system_from"].writeLong(systemFrom)
         rel["_valid_from"].writeLong(validFrom)
         rel["_valid_to"].writeLong(validTo)
-        rel["op"].legVector("put", STRUCT_TYPE, false).endStruct()
+        rel["op"].legFor("put", STRUCT_TYPE, false).vector.endStruct()
         rel.endRow()
     }
 
@@ -196,7 +196,7 @@ class LiveTableTest {
         iidVec.writeBytes(iid)
         validFromVec.writeLong(0)
         validToVec.writeLong(Long.MAX_VALUE)
-        opVec.legVector("put", STRUCT_TYPE, false).fieldVector("foo", I64.arrowType, false).writeLong(foo)
+        opVec.legFor("put", STRUCT_TYPE, false).vector.fieldVector("foo", I64.arrowType, false).writeLong(foo)
         endOps(1)
     }
 

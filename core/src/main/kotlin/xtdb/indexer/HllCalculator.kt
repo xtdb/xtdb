@@ -10,7 +10,7 @@ import xtdb.util.createHLL
 // put schema (which read back as null at the column's vector position)
 // don't inflate that column's cardinality.
 fun computeHlls(opRdr: VectorReader, fromIdx: Int, toIdx: Int): Map<ColumnName, HLL> {
-    val putRdr = opRdr.legVectorOrNull("put") ?: return emptyMap()
+    val putRdr = opRdr.legForOrNull("put")?.vector ?: return emptyMap()
 
     return putRdr.fieldNames.orEmpty().associateWith { col ->
         val rdr = putRdr.fieldVector(col)

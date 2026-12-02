@@ -15,12 +15,12 @@ class ArrowHashTrie @JvmOverloads constructor(
     private val nodesVec: Vector, private val closeNodesVec: Boolean = false
 ) : HashTrie<ArrowHashTrie.Leaf>, AutoCloseable {
 
-    private val iidBranchVec = nodesVec.legVector(BRANCH_IID)
+    private val iidBranchVec = nodesVec.legFor(BRANCH_IID).vector
     private val iidBranchElVec = iidBranchVec.listElements
 
-    private val recencyBranchVec = nodesVec.legVectorOrNull(BRANCH_RECENCY)
+    private val recencyBranchVec = nodesVec.legForOrNull(BRANCH_RECENCY)?.vector
 
-    private val dataPageIdxVec = nodesVec.legVector(LEAF).fieldVector(DATA_PAGE_IDX)
+    private val dataPageIdxVec = nodesVec.legFor(LEAF).vector.fieldVector(DATA_PAGE_IDX)
 
     sealed interface Node : HashTrie.Node<Leaf>
 

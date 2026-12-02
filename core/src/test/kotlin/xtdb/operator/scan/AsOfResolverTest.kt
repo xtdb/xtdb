@@ -75,8 +75,8 @@ class AsOfResolverTest {
 
         // `writeObject` rather than writing the struct's child directly: writing the grandchild leaves the
         // struct row unfinished, so the union's leg is never set and `op` doesn't read back as "put"
-        if (ev.op == "put") this["op"].legVector("put", STRUCT_TYPE, false).writeObject(mapOf("x" to ev.x))
-        else this["op"].legVector(ev.op).writeNull()
+        if (ev.op == "put") this["op"].legFor("put", STRUCT_TYPE, false).vector.writeObject(mapOf("x" to ev.x))
+        else this["op"].legFor(ev.op).vector.writeNull()
 
         endRow()
     }

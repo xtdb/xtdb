@@ -13,12 +13,12 @@
                  (.toField "my-duv")))))
 
   (with-open [duv (DenseUnionVector. tu/*allocator*)]
-    (let [my-list-wtr (.legVector duv "list" #xt.arrow/type :list false)
-          my-set-wtr (.legVector duv "set" #xt.arrow/type :set false)]
+    (let [my-list-wtr (.getVector (.legFor duv "list" #xt.arrow/type :list false))
+          my-set-wtr (.getVector (.legFor duv "set" #xt.arrow/type :set false))]
 
       (t/is (= #xt/field {"my-duv" [:union [:list :null] [:set :null]]}
                (.toField duv "my-duv"))
-            "legVector creates lists/sets with uninitialized data vectors")
+            "legFor creates lists/sets with uninitialized data vectors")
 
       (.getListElements my-list-wtr #xt.arrow/type :i64 false)
 
@@ -33,7 +33,7 @@
                (.toField duv "my-duv")))))
 
   (with-open [duv (DenseUnionVector. tu/*allocator*)]
-    (let [my-struct-wtr (.legVector duv "struct" #xt.arrow/type :struct false)]
+    (let [my-struct-wtr (.getVector (.legFor duv "struct" #xt.arrow/type :struct false))]
       (t/is (= #xt/field {"my-duv" [:union :struct]}
                (.toField duv "my-duv")))
 
@@ -41,15 +41,15 @@
         (t/is (= #xt/field {"my-duv" [:union [:struct {"a" :union}]]}
                  (.toField duv "my-duv")))
 
-        (.legVector a-wtr "i64" #xt.arrow/type :i64 false)
+        (.legFor a-wtr "i64" #xt.arrow/type :i64 false)
 
         (t/is (= #xt/field {"my-duv" [:union [:struct {"a" [:union :i64]}]]}
                  (.toField duv "my-duv")))
 
         (-> (.fieldVector my-struct-wtr "b" #xt.arrow/type :union false)
-            (.legVector "f64" #xt.arrow/type :f64 false))
+            (.legFor "f64" #xt.arrow/type :f64 false))
 
-        (.legVector a-wtr "utf8" #xt.arrow/type :utf8 false)
+        (.legFor a-wtr "utf8" #xt.arrow/type :utf8 false)
 
         (t/is (= #xt/field {"my-duv" [:union
                                       {"struct" [:struct {"a" [:union {"i64" :i64, "utf8" :utf8}],
@@ -220,7 +220,7 @@
     (let [some-nested-structs [{:foo {:bibble true} :bar {:baz -4113466} :flib {:true false}}
                                {:foo {:bibble true}  :bar {:baz 1001}}]
           col-writer (.vectorFor rel "my-column" #xt.arrow/type :union false)
-          struct-wtr (.legVector col-writer "struct" #xt.arrow/type :struct false)]
+          struct-wtr (.getVector (.legFor col-writer "struct" #xt.arrow/type :struct false))]
       (.writeObject struct-wtr (first some-nested-structs))
       (.endRow rel)
       (.writeObject struct-wtr (second some-nested-structs))

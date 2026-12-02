@@ -57,6 +57,10 @@ sealed class Vector : VectorReader, VectorWriter {
 
     override val childFields: List<Field> get() = emptyList()
 
+    override fun legForOrNull(name: String): DenseUnionVector.Leg? = unsupported("legFor")
+    override fun legFor(name: String): DenseUnionVector.Leg = legForOrNull(name) ?: error("missing leg: $name")
+    override fun legFor(name: String, arrowType: ArrowType, nullable: Boolean): DenseUnionVector.Leg = unsupported("legFor")
+
     abstract override var valueCount: Int
 
     abstract override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?)

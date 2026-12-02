@@ -82,7 +82,7 @@ internal class SourceLogTxIndexer(
     internal inner class ForTx(private val txOpsRdr: VectorReader, private val opts: TxOpts) {
 
         private fun OpenTx.applyPutDocs(opIdx: Int) {
-            val putLeg = txOpsRdr.legVector("put-docs")
+            val putLeg = txOpsRdr.legFor("put-docs").vector
             val iidsRdr = putLeg.fieldVector("iids")
             val iidRdr = iidsRdr.listElements
             val docsRdr = putLeg.fieldVector("documents")
@@ -93,7 +93,7 @@ internal class SourceLogTxIndexer(
             val table = fromSchemaAndTable(legName)
             checkNotForbidden(table)
 
-            val tableDocsRdr = docsRdr.legVector(legName)
+            val tableDocsRdr = docsRdr.legFor(legName).vector
             val docRdr = tableDocsRdr.listElements
             val ks = docRdr.fieldNames ?: emptySet()
 
@@ -150,7 +150,7 @@ internal class SourceLogTxIndexer(
 
 
         private fun OpenTx.applyDeleteDocs(opIdx: Int) {
-            val deleteLeg = txOpsRdr.legVector("delete-docs")
+            val deleteLeg = txOpsRdr.legFor("delete-docs").vector
             val tableRdr = deleteLeg.fieldVector("table")
             val iidsRdr = deleteLeg.fieldVector("iids")
             val iidRdr = iidsRdr.listElements
@@ -181,7 +181,7 @@ internal class SourceLogTxIndexer(
         }
 
         private fun OpenTx.applyEraseDocs(opIdx: Int) {
-            val eraseLeg = txOpsRdr.legVector("erase-docs")
+            val eraseLeg = txOpsRdr.legFor("erase-docs").vector
             val tableRdr = eraseLeg.fieldVector("table")
             val iidsRdr = eraseLeg.fieldVector("iids")
             val iidRdr = iidsRdr.listElements
@@ -208,7 +208,7 @@ internal class SourceLogTxIndexer(
         }
 
         private fun OpenTx.applyPatchDocs(opIdx: Int) {
-            val patchLeg = txOpsRdr.legVector("patch-docs")
+            val patchLeg = txOpsRdr.legFor("patch-docs").vector
             val iidsRdr = patchLeg.fieldVector("iids")
             val iidRdr = iidsRdr.listElements
             val docsRdr = patchLeg.fieldVector("documents")
@@ -217,7 +217,7 @@ internal class SourceLogTxIndexer(
 
             val legName = docsRdr.getLeg(opIdx) ?: error("patch-docs leg missing for op $opIdx")
             val tableRef = fromSchemaAndTable(legName)
-            val tableDocsRdr = docsRdr.legVector(legName)
+            val tableDocsRdr = docsRdr.legFor(legName).vector
             val docRdr = tableDocsRdr.listElements
             val ks = docRdr.fieldNames ?: emptySet()
 
@@ -280,7 +280,7 @@ internal class SourceLogTxIndexer(
         }
 
         private fun OpenTx.applySql(opIdx: Int) {
-            val sqlLeg = txOpsRdr.legVector("sql")
+            val sqlLeg = txOpsRdr.legFor("sql").vector
             val queryRdr = sqlLeg.fieldVector("query")
             val argsRdr = sqlLeg.fieldVector("args")
             val qOpts = QueryOpts(opts.currentTime, opts.defaultTz)

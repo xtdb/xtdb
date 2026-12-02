@@ -68,16 +68,25 @@ interface VectorReader : AutoCloseable {
     val legNames: Set<String>? get() = null
 
     /**
+     * The [vector] reads in the union's rows: a row the union holds in another leg reads as null.
+     */
+    interface LegReader {
+        val name: String
+        val typeId: Byte
+        val vector: VectorReader
+    }
+
+    /**
      * @return for a union, the leg with the given name, or null if it has no such leg
      * @throws UnsupportedOperationException if this isn't a union
      */
-    fun legVectorOrNull(name: String): VectorReader? = unsupported("legVector")
+    fun legForOrNull(name: String): LegReader? = unsupported("legFor")
 
     /**
      * @return for a union, the leg with the given name
      * @throws IllegalStateException if the leg doesn't exist
      */
-    fun legVector(name: String) = legVectorOrNull(name) ?: error("missing leg: $name")
+    fun legFor(name: String): LegReader = legForOrNull(name) ?: error("missing leg: $name")
 
     /**
      * @return an existing vector, or null if a vector doesn't exist with the given name

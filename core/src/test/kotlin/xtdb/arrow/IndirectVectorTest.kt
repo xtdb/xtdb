@@ -128,9 +128,9 @@ class IndirectVectorTest {
             val masked = IndirectVector(vec, mask)
 
             for (leg in listOf("i64", "utf8", "null"))
-                assertEquals(vec.legVector(leg).select(mask.toSelection()).asList, masked.legVector(leg).asList, leg)
+                assertEquals(vec.legFor(leg).vector.select(mask.toSelection()).asList, masked.legFor(leg).vector.asList, leg)
 
-            assertNull(masked.legVectorOrNull("struct"))
+            assertNull(masked.legForOrNull("struct")?.vector)
             assertThrows<UnsupportedOperationException> { masked.fieldVectorOrNull("i64") }
         }
     }

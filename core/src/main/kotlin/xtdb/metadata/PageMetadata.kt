@@ -53,7 +53,7 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
             }
 
         private fun readPageIdxs(rel: RelationReader): PageIdxsMap {
-            val metadataReader = rel["nodes"].legVector("leaf")
+            val metadataReader = rel["nodes"].legFor("leaf").vector
 
             val pageIdxs: PageIdxsMap = ObjectIntHashMap()
             val dataPageIdxReader = metadataReader.fieldVector("data-page-idx")
@@ -85,7 +85,7 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
         }
     }
 
-    val metadataLeafReader: VectorReader = rel["nodes"].legVector("leaf")
+    val metadataLeafReader: VectorReader = rel["nodes"].legFor("leaf").vector
 
     val pageCount get() = metadataLeafReader.valueCount
 
