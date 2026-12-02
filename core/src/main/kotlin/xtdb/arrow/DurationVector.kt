@@ -1,6 +1,5 @@
 package xtdb.arrow
 
-import java.time.ZoneId
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.TimeUnit
 import org.apache.arrow.vector.types.TimeUnit.*
@@ -103,7 +102,4 @@ class DurationVector private constructor(
 
     override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) =
         doubleHashes(this, out, sel, hasher) { it.addDoubles(valueCount, sel) { idx -> if (isNull(idx)) 0.0 else getMetaDouble(idx) } }
-
-    override fun equiRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)?.asEqui()
-    override fun compareRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)
 }

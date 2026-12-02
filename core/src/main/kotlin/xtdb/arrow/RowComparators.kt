@@ -69,12 +69,12 @@ private fun withNulls(
 
 private fun equiLeaf(l: Vector, r: Vector, zone: ZoneId): IntBinaryOperator = when {
     l is NullVector || r is NullVector -> NULL_LEG
-    else -> l.equiRows(r, zone) ?: r.equiRows(l, zone)?.let { flipped -> IntBinaryOperator { lIdx, rIdx -> flipped.applyAsInt(rIdx, lIdx) } } ?: ALWAYS_FALSE
+    else -> equiRows(l, r, zone) ?: ALWAYS_FALSE
 }
 
 private fun orderLeaf(l: Vector, r: Vector, zone: ZoneId): IntBinaryOperator = when {
     l is NullVector || r is NullVector -> NULL_LEG
-    else -> l.compareRows(r, zone)
+    else -> compareRows(l, r, zone)
         ?: throw Incorrect(
             "compare not applicable to types ${l.arrowType.toLeg()} and ${r.arrowType.toLeg()}",
             "xtdb.expression/function-type-mismatch"
