@@ -49,6 +49,7 @@ class IndirectVector(internal val inner: VectorReader, internal val sel: VectorI
 
     override fun getLeg(idx: Int) = inner.getLeg(sel[idx])
     override fun getTypeId(idx: Int) = inner.getTypeId(sel[idx])
+    override fun getLegOffset(idx: Int) = inner.getLegOffset(sel[idx])
 
     override val listElements get() = inner.listElements
     override fun getListStartIndex(idx: Int) = inner.getListStartIndex(sel[idx])

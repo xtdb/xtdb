@@ -55,8 +55,9 @@ private fun interface TxOpWriter<O : TxOp> {
     fun writeOp(op: O)
 }
 
-private class SqlWriter(val al: BufferAllocator, ops: VectorWriter) {
-    private val sqlVec = ops.legFor("sql", STRUCT_TYPE, false).vector
+private class SqlWriter(val al: BufferAllocator, ops: DenseUnionVector) {
+    private val sqlLeg = ops.legFor("sql", STRUCT_TYPE, false)
+    private val sqlVec = sqlLeg.raw
     private val queryVec = sqlVec.fieldVector("query", UTF8_TYPE, false)
     private val argsVec = sqlVec.fieldVector("args", VAR_BINARY_TYPE, false)
 
@@ -66,31 +67,33 @@ private class SqlWriter(val al: BufferAllocator, ops: VectorWriter) {
             args.openDirectSlice(al).use { argsVec.writeObject(it.toArrowStream().toByteArray()) }
         }
         sqlVec.endStruct()
+        sqlLeg.endLeg()
     }
 
     fun writeOp(op: TxOp.SqlBytes) {
         queryVec.writeObject(op.sql)
         if (op.argBytes.isNotEmpty()) argsVec.writeObject(op.argBytes)
         sqlVec.endStruct()
+        sqlLeg.endLeg()
     }
 }
 
-private class PutDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.PutDocs> {
-    private val putVec = ops.legFor("put-docs", STRUCT_TYPE, false).vector
+private class PutDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.PutDocs> {
+    private val putLeg = ops.legFor("put-docs", STRUCT_TYPE, false)
+    private val putVec = putLeg.raw
     private val iidsVec = putVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
-    private val docsVec = putVec.fieldVector("documents", UNION_TYPE, false)
+    private val docsVec = putVec.fieldVector("documents", UNION_TYPE, false) as DenseUnionVector
     private val validFromVec = putVec.fieldVector("_valid_from", INSTANT_TYPE, true)
     private val validToVec = putVec.fieldVector("_valid_to", INSTANT_TYPE, true)
-    private val tableDocWriters = mutableMapOf<String, VectorWriter>()
+    private val tableDocsLegs = mutableMapOf<String, DenseUnionVector.Leg>()
 
     override fun writeOp(op: TxOp.PutDocs) {
         checkNotForbidden(op.schema, op.table)
 
         val schemaAndTable = "${op.schema}/${op.table}"
-        val tableDocsWriter = tableDocWriters.getOrPut(schemaAndTable) {
-            docsVec.legFor(schemaAndTable, LIST_TYPE, false).vector
-        }
+        val tableDocsLeg = tableDocsLegs.getOrPut(schemaAndTable) { docsVec.legFor(schemaAndTable, LIST_TYPE, false) }
+        val tableDocsWriter = tableDocsLeg.raw
 
         val tableDocWriter = tableDocsWriter.getListElements(STRUCT_TYPE, false)
 
@@ -103,30 +106,32 @@ private class PutDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.PutDocs> {
 
         tableDocWriter.appendStructRows(op.docs)
         tableDocsWriter.endList()
+        tableDocsLeg.endLeg()
 
         op.validFrom?.let { validFromVec.writeObject(it) } ?: validFromVec.writeNull()
         op.validTo?.let { validToVec.writeObject(it) } ?: validToVec.writeNull()
 
         putVec.endStruct()
+        putLeg.endLeg()
     }
 }
 
-private class PatchDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.PatchDocs> {
-    private val patchVec = ops.legFor("patch-docs", STRUCT_TYPE, false).vector
+private class PatchDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.PatchDocs> {
+    private val patchLeg = ops.legFor("patch-docs", STRUCT_TYPE, false)
+    private val patchVec = patchLeg.raw
     private val iidsVec = patchVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
-    private val docsVec = patchVec.fieldVector("documents", UNION_TYPE, false)
+    private val docsVec = patchVec.fieldVector("documents", UNION_TYPE, false) as DenseUnionVector
     private val validFromVec = patchVec.fieldVector("_valid_from", INSTANT_TYPE, true)
     private val validToVec = patchVec.fieldVector("_valid_to", INSTANT_TYPE, true)
-    private val tableDocWriters = mutableMapOf<String, VectorWriter>()
+    private val tableDocsLegs = mutableMapOf<String, DenseUnionVector.Leg>()
 
     override fun writeOp(op: TxOp.PatchDocs) {
         checkNotForbidden(op.schema, op.table)
 
         val schemaAndTable = "${op.schema}/${op.table}"
-        val tableDocsWriter = tableDocWriters.getOrPut(schemaAndTable) {
-            docsVec.legFor(schemaAndTable, LIST_TYPE, false).vector
-        }
+        val tableDocsLeg = tableDocsLegs.getOrPut(schemaAndTable) { docsVec.legFor(schemaAndTable, LIST_TYPE, false) }
+        val tableDocsWriter = tableDocsLeg.raw
 
         val tableDocWriter = tableDocsWriter.getListElements(STRUCT_TYPE, false)
 
@@ -139,16 +144,19 @@ private class PatchDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.PatchDocs> {
 
         tableDocWriter.appendStructRows(op.patches)
         tableDocsWriter.endList()
+        tableDocsLeg.endLeg()
 
         op.validFrom?.let { validFromVec.writeObject(it) } ?: validFromVec.writeNull()
         op.validTo?.let { validToVec.writeObject(it) } ?: validToVec.writeNull()
 
         patchVec.endStruct()
+        patchLeg.endLeg()
     }
 }
 
-private class DeleteDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.DeleteDocs> {
-    private val deleteVec = ops.legFor("delete-docs", STRUCT_TYPE, false).vector
+private class DeleteDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.DeleteDocs> {
+    private val deleteLeg = ops.legFor("delete-docs", STRUCT_TYPE, false)
+    private val deleteVec = deleteLeg.raw
     private val tableVec = deleteVec.fieldVector("table", UTF8_TYPE, false)
     private val iidsVec = deleteVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
@@ -172,11 +180,13 @@ private class DeleteDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.DeleteDocs> 
         op.validTo?.let { validToVec.writeObject(it) } ?: validToVec.writeNull()
 
         deleteVec.endStruct()
+        deleteLeg.endLeg()
     }
 }
 
-private class EraseDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.EraseDocs> {
-    private val eraseVec = ops.legFor("erase-docs", STRUCT_TYPE, false).vector
+private class EraseDocsWriter(ops: DenseUnionVector) : TxOpWriter<TxOp.EraseDocs> {
+    private val eraseLeg = ops.legFor("erase-docs", STRUCT_TYPE, false)
+    private val eraseVec = eraseLeg.raw
     private val tableVec = eraseVec.fieldVector("table", UTF8_TYPE, false)
     private val iidsVec = eraseVec.fieldVector("iids", LIST_TYPE, false)
     private val iidWriter = iidsVec.getListElements(IID_TYPE, false)
@@ -195,6 +205,7 @@ private class EraseDocsWriter(ops: VectorWriter) : TxOpWriter<TxOp.EraseDocs> {
         iidsVec.endList()
 
         eraseVec.endStruct()
+        eraseLeg.endLeg()
     }
 }
 
@@ -209,7 +220,7 @@ data class TxOpts @JvmOverloads constructor(
 }
 
 private fun List<TxOp>.writeOpsInto(al: BufferAllocator, rel: Relation) {
-    val txOpVec = rel.vectorFor("tx-ops", UNION_TYPE, false)
+    val txOpVec = rel.vectorFor("tx-ops", UNION_TYPE, false) as DenseUnionVector
 
     val sqlWriter by lazy { SqlWriter(al, txOpVec) }
     val putDocsWriter by lazy { PutDocsWriter(txOpVec) }
@@ -242,7 +253,7 @@ fun List<TxOp>.toArrowBytes(al: BufferAllocator): ByteString =
 fun List<TxOp>.toLegacyBytes(al: BufferAllocator, opts: TxOpts): ByteArray =
     Relation(al, legacyTxSchema).use { rel ->
         val txOpsVec = rel["tx-ops"]
-        val txOpVec = txOpsVec.getListElements(UNION_TYPE, false)
+        val txOpVec = txOpsVec.getListElements(UNION_TYPE, false) as DenseUnionVector
 
         val sqlWriter by lazy { SqlWriter(al, txOpVec) }
         val putDocsWriter by lazy { PutDocsWriter(txOpVec) }

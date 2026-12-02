@@ -20,7 +20,7 @@
            (org.apache.arrow.vector PeriodDuration)
            (org.apache.arrow.vector.types.pojo ArrowType$Decimal)
            (org.apache.commons.codec.binary Hex)
-           (xtdb.arrow CmpOp ListValueReader RelationReader ValueBox ValueReader Vector VectorIndirection$Mask VectorReader VectorType VectorType$Listy VectorType$Mono VectorType$Nothing VectorType$Poly VectorType$Struct)
+           (xtdb.arrow CmpOp DenseUnionVector ListValueReader RelationReader ValueBox ValueReader Vector VectorIndirection$Mask VectorReader VectorType VectorType$Listy VectorType$Mono VectorType$Nothing VectorType$Poly VectorType$Struct)
            (xtdb.expression PgFormat ScalarPredicate ScalarPredicate$And ScalarPredicate$Compare ScalarPredicate$Literal$Bytes ScalarPredicate$Literal$Date ScalarPredicate$Literal$Float64 ScalarPredicate$Literal$Int64 ScalarPredicate$Literal$Null ScalarPredicate$Or ScalarPredicate$Param ScalarPredicateSelection)
            (xtdb.operator ProjectionSpec ProjectionSpec$Factory SelectionSpec SelectionSpec$Factory)
            (xtdb.pgwire PgTypes)
@@ -2523,16 +2523,20 @@
 
 (defn write-value-out-code [^VectorType return-type]
   (if (instance? VectorType$Poly return-type)
-    (let [writer-syms (->> (.getLegs return-type)
-                           (into {} (map (juxt identity (fn [_] (gensym 'out-writer))))))]
+    (let [leg-syms (->> (.getLegs return-type)
+                        (into {} (map (juxt identity (fn [_] [(gensym 'out-leg) (gensym 'out-writer)])))))]
       {:writer-bindings (into []
-                              (mapcat (fn [[^VectorType$Mono vec-type writer-sym]]
-                                        [writer-sym `(.getVector (.legFor ~out-vec-sym
-                                                                          ~(types/arrow-type->leg (.getArrowType vec-type))))]))
-                              writer-syms)
+                              (mapcat (fn [[^VectorType$Mono vec-type [leg-sym writer-sym]]]
+                                        [leg-sym `(.legFor ~(-> out-vec-sym (with-tag DenseUnionVector))
+                                                           ~(types/arrow-type->leg (.getArrowType vec-type)))
+                                         writer-sym `(.getRaw ~leg-sym)]))
+                              leg-syms)
 
        :write-value-out! (fn [vec-type code]
-                           (write-value-code vec-type (get writer-syms vec-type) code))})
+                           (let [[leg-sym writer-sym] (get leg-syms vec-type)]
+                             `(do
+                                ~(write-value-code vec-type writer-sym code)
+                                (.endLeg ~leg-sym))))})
 
     {:write-value-out! (fn [value-type code]
                          (write-value-code value-type out-vec-sym code))}))
