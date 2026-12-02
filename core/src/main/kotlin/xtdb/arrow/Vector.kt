@@ -119,12 +119,6 @@ sealed class Vector : VectorReader, VectorWriter {
 
     internal abstract fun rowCopier0(src: VectorReader): RowCopier
 
-    /**
-     * Divides this vector by [divisorVec] and writes the result into [outVec].
-     * Returns null for any element where the divisor is zero (to avoid NaN).
-     */
-    open fun divideInto(divisorVec: Vector, outVec: Vector): Vector = unsupported("divideInto")
-
     abstract override fun openSlice(al: BufferAllocator): Vector
     override fun openDirectSlice(al: BufferAllocator) = openSlice(al)
 

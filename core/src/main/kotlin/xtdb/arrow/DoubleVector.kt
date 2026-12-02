@@ -35,23 +35,6 @@ class DoubleVector private constructor(
         setDouble(idx, if (isNull(idx)) v else getDouble(idx) + v)
     }
 
-    override fun divideInto(divisorVec: Vector, outVec: Vector): Vector {
-        check(divisorVec is NumericVector) { "Cannot divide DoubleVector by ${divisorVec.arrowType}" }
-        check(outVec is DoubleVector) { "Cannot divide DoubleVector into ${outVec.arrowType}" }
-
-        repeat(valueCount) { idx ->
-            if (isNull(idx) || divisorVec.isNull(idx)) {
-                outVec.writeNull()
-            } else {
-                val dividend = getDouble(idx)
-                val divisor = divisorVec.getAsDouble(idx)
-                if (divisor == 0.0) outVec.writeNull() else outVec.writeDouble(dividend / divisor)
-            }
-        }
-
-        return outVec
-    }
-
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>) = getDouble(idx)
 
     override fun writeObject0(value: Any) {
