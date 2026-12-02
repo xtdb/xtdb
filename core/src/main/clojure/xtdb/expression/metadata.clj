@@ -143,9 +143,9 @@
      (case (:op value-expr)
        :literal (let [lit (:literal value-expr)]
                   (with-open [tmp-vec (Vector/fromList allocator ^List (vector lit))]
-                    (BloomUtils/bloomHashes tmp-vec 0)))
+                    (BloomUtils/bloomPositions tmp-vec allocator (int-array [0]))))
 
-       :param (BloomUtils/bloomHashes (.vectorFor params (str (:param value-expr))) 0)))))
+       :param (BloomUtils/bloomPositions (.vectorFor params (str (:param value-expr))) allocator (int-array [0]))))))
 
 (def ^:private table-metadata-sym (gensym "table-metadata"))
 (def ^:private metadata-rdr-sym (gensym "metadata-rdr"))

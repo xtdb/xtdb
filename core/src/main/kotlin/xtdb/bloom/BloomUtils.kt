@@ -2,6 +2,7 @@
 
 package xtdb.bloom
 
+import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.util.ArrowBufPointer
 import org.roaringbitmap.ImmutableBitmapDataProvider
 import org.roaringbitmap.buffer.ImmutableRoaringBitmap
@@ -40,17 +41,23 @@ fun bloomHashes(col: VectorReader, idx: Int, k: Int = BLOOM_K, bits: Int = BLOOM
 }
 
 /**
- * The positions [bloomHashes] gives each row, from that row's [xxHashes] and [murmur3Hashes] entries, [BLOOM_K] per row in row order.
+ * The bloom positions of each row of [sel], or else of each row of [col]: [BLOOM_K] per row, in row order, the same as [bloomHashes] gives that row.
  */
-fun bloomPositions(xxHashes: IntVector, murmur3Hashes: IntVector): IntArray {
-    val mask = (1 shl BLOOM_BITS) - 1
-    val positions = IntArray(xxHashes.valueCount * BLOOM_K)
+fun bloomPositions(col: VectorReader, al: BufferAllocator, sel: IntArray?): IntArray =
+    IntVector.open(al, false).use { xxHashes ->
+        IntVector.open(al, false).use { murmur3Hashes ->
+            col.hashTo(xxHashes, al, Hasher.Xx(), sel)
+            col.hashTo(murmur3Hashes, al, Hasher.Murmur3(), sel)
 
-    repeat(xxHashes.valueCount) { row ->
-        val hash1 = xxHashes.getInt(row)
-        val hash2 = murmur3Hashes.getInt(row)
-        repeat(BLOOM_K) { n -> positions[row * BLOOM_K + n] = mask and (hash1 + hash2 * n) }
+            val mask = (1 shl BLOOM_BITS) - 1
+            val positions = IntArray(xxHashes.valueCount * BLOOM_K)
+
+            repeat(xxHashes.valueCount) { row ->
+                val hash1 = xxHashes.getInt(row)
+                val hash2 = murmur3Hashes.getInt(row)
+                repeat(BLOOM_K) { n -> positions[row * BLOOM_K + n] = mask and (hash1 + hash2 * n) }
+            }
+
+            positions
+        }
     }
-
-    return positions
-}

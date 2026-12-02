@@ -1,5 +1,6 @@
 package xtdb.metadata
 
+import com.carrotsearch.hppc.IntArrayList
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.arrow.*
@@ -8,7 +9,6 @@ import xtdb.arrow.metadata.DoubleMinMax
 import xtdb.bloom.RoaringSerializer
 import xtdb.bloom.bloomPositions
 import xtdb.trie.RowIndex
-import xtdb.util.Hasher
 import java.nio.ByteBuffer
 import java.util.BitSet
 
@@ -31,19 +31,11 @@ class ColumnMetadata(
         }
     }
 
-    private fun bloomOf(bytes: List<Pair<Vector, Mask>>): ByteBuffer =
-        IntVector.open(al, false).use { xxHashes ->
-            IntVector.open(al, false).use { murmur3Hashes ->
-                for ((vec, mask) in bytes) {
-                    val sel = mask.selection()
-                    vec.hashTo(xxHashes, al, Hasher.Xx(), sel)
-                    vec.hashTo(murmur3Hashes, al, Hasher.Murmur3(), sel)
-                }
-
-                val positions = bloomPositions(xxHashes, murmur3Hashes)
-                RoaringSerializer.serialize(positions, positions.size)
-            }
-        }
+    private fun bloomOf(bytes: List<Pair<Vector, Mask>>): ByteBuffer {
+        val positions = IntArrayList()
+        for ((vec, mask) in bytes) bloomPositions(vec, al, mask.selection()).let { positions.add(it, 0, it.size) }
+        return RoaringSerializer.serialize(positions.buffer, positions.size())
+    }
 
     private fun writeBytesMetadata(bloom: ByteBuffer?) {
         val typeVec = colsVec.fieldVector(MetaCol.BYTES.colName, STRUCT_TYPE, false)
