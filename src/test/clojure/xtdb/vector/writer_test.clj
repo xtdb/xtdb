@@ -37,7 +37,7 @@
       (t/is (= #xt/field {"my-duv" [:union :struct]}
                (.toField duv "my-duv")))
 
-      (let [a-wtr (.fieldVector my-struct-wtr "a" #xt.arrow/type :union false)]
+      (let [^DenseUnionVector a-wtr (.fieldVector my-struct-wtr "a" #xt.arrow/type :union false)]
         (t/is (= #xt/field {"my-duv" [:union [:struct {"a" :union}]]}
                  (.toField duv "my-duv")))
 
@@ -46,8 +46,8 @@
         (t/is (= #xt/field {"my-duv" [:union [:struct {"a" [:union :i64]}]]}
                  (.toField duv "my-duv")))
 
-        (-> (.fieldVector my-struct-wtr "b" #xt.arrow/type :union false)
-            (.legFor "f64" #xt.arrow/type :f64 false))
+        (.legFor ^DenseUnionVector (.fieldVector my-struct-wtr "b" #xt.arrow/type :union false)
+                 "f64" #xt.arrow/type :f64 false)
 
         (.legFor a-wtr "utf8" #xt.arrow/type :utf8 false)
 
@@ -219,11 +219,10 @@
   (with-open [rel (tu/open-rel)]
     (let [some-nested-structs [{:foo {:bibble true} :bar {:baz -4113466} :flib {:true false}}
                                {:foo {:bibble true}  :bar {:baz 1001}}]
-          col-writer (.vectorFor rel "my-column" #xt.arrow/type :union false)
-          struct-wtr (.getVector (.legFor col-writer "struct" #xt.arrow/type :struct false))]
-      (.writeObject struct-wtr (first some-nested-structs))
+          col-writer (.vectorFor rel "my-column" #xt.arrow/type :union false)]
+      (.writeObject col-writer (first some-nested-structs))
       (.endRow rel)
-      (.writeObject struct-wtr (second some-nested-structs))
+      (.writeObject col-writer (second some-nested-structs))
       (.endRow rel)
 
       (t/is (= [{:my-column {:flib {:true false}, :foo {:bibble true}, :bar {:baz -4113466}}}

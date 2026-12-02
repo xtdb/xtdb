@@ -66,7 +66,7 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
             val colNames = HashSet<ColumnName>()
 
             for (idx in 0 until metadataReader.valueCount) {
-                if (metadataReader.isNull(idx) || columnsReader.isNull(idx)) continue
+                if (columnsReader.isNull(idx)) continue
 
                 val colsStartIdx = columnsReader.getListStartIndex(idx)
                 val dataPageIdx = dataPageIdxReader.takeUnless { it.isNull(idx) }?.getInt(idx) ?: -1

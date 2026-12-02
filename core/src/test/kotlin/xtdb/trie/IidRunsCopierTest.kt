@@ -6,11 +6,12 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import xtdb.TaggedValue
 import xtdb.arrow.Encoding
-import xtdb.arrow.NULL_TYPE
 import xtdb.arrow.Relation
 import xtdb.arrow.RunEndEncodedVector
 import xtdb.arrow.RunEndWidth
+import xtdb.kw
 import xtdb.trie.Trie.dataRelSchema
 import java.nio.ByteBuffer
 
@@ -39,7 +40,7 @@ class IidRunsCopierTest {
                 rel["_system_from"].writeLong(firstRow + i)
                 rel["_valid_from"].writeLong(0)
                 rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                rel["op"].legFor("delete", NULL_TYPE, true).vector.writeNull()
+                rel["op"].writeObject(TaggedValue("delete".kw, null))
                 rel.endRow()
             }
         }

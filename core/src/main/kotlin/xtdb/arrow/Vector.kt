@@ -59,7 +59,8 @@ sealed class Vector : VectorReader, VectorWriter {
 
     override fun legForOrNull(name: String): DenseUnionVector.Leg? = unsupported("legFor")
     override fun legFor(name: String): DenseUnionVector.Leg = legForOrNull(name) ?: error("missing leg: $name")
-    override fun legFor(name: String, arrowType: ArrowType, nullable: Boolean): DenseUnionVector.Leg = unsupported("legFor")
+    override fun fieldVectorOrNull(name: String): Vector? = unsupported("fieldVector")
+    override fun fieldVector(name: String): Vector = fieldVectorOrNull(name) ?: error("missing vector: $name")
 
     abstract override var valueCount: Int
 
@@ -112,7 +113,6 @@ sealed class Vector : VectorReader, VectorWriter {
     }
 
     override fun rowCopier(dest: VectorWriter): RowCopier {
-        if (dest is DenseUnionVector.LegVector) return dest.rowCopierFrom(this)
         if (dest is DenseUnionVector) return dest.rowCopier0(this)
 
         check(dest is Vector) { "can only copy to another Vector, got ${dest::class}" }

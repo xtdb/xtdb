@@ -1,8 +1,8 @@
 package xtdb.trie
 
 import org.apache.arrow.memory.BufferAllocator
+import xtdb.arrow.DenseUnionVector
 import xtdb.arrow.Relation
-import xtdb.arrow.RelationReader
 import xtdb.arrow.VectorType
 import xtdb.arrow.VectorType.Companion.BOOL
 import xtdb.arrow.VectorType.Companion.I32
@@ -26,7 +26,7 @@ import xtdb.table.TableSlug
 class MetadataFileWriter(
     al: BufferAllocator, private val bp: BufferPool,
     private val slug: TableSlug, private val trieKey: TrieKey,
-    private val dataRel: RelationReader,
+    private val dataRel: Relation,
     calculateBlooms: Boolean
 ) : AutoCloseable {
     companion object {
@@ -64,15 +64,17 @@ class MetadataFileWriter(
 
     private val metaRel = Relation(al, metaRelSchema(recencyBranches = recencyVec != null))
 
-    private val nodeWtr = metaRel["nodes"]
-    private val nullBranchWtr = nodeWtr.legFor("nil").vector
+    private val nodeWtr = metaRel["nodes"] as DenseUnionVector
+    private val nullBranchLeg = nodeWtr.legFor("nil")
 
-    private val iidBranchWtr = nodeWtr.legFor("branch-iid").vector
+    private val iidBranchLeg = nodeWtr.legFor("branch-iid")
+    private val iidBranchWtr = iidBranchLeg.vector
     private val iidBranchElWtr = iidBranchWtr.listElements
 
-    private val recencyBranchWtr = nodeWtr.legForOrNull("branch-recency")?.vector
+    private val recencyBranchLeg = recencyVec?.let { nodeWtr.legFor("branch-recency") }
 
-    private val leafWtr = nodeWtr.legFor("leaf").vector
+    private val leafLeg = nodeWtr.legFor("leaf")
+    private val leafWtr = leafLeg.vector
     private val pageIdxWtr = leafWtr.fieldVector("data-page-idx")
 
     private val colsVec = leafWtr.fieldVector("columns")
@@ -85,7 +87,8 @@ class MetadataFileWriter(
 
     fun writeNull(): RowIndex {
         val pos = nodeWtr.valueCount
-        nullBranchWtr.writeNull()
+        nullBranchLeg.vector.writeNull()
+        nullBranchLeg.endLeg()
         return pos
     }
 
@@ -96,6 +99,7 @@ class MetadataFileWriter(
             if (idx < 0) iidBranchElWtr.writeNull() else iidBranchElWtr.writeInt(idx)
 
         iidBranchWtr.endList()
+        iidBranchLeg.endLeg()
         metaRel.endRow()
 
         return rowIdx
@@ -105,7 +109,8 @@ class MetadataFileWriter(
      * @param buckets each bucket's inclusive recency upper bound, ascending, with its subtree's [RowIndex]
      */
     fun writeRecencyBranch(buckets: List<Pair<RecencyMicros, RowIndex>>): RowIndex {
-        val recencyBranchWtr = checkNotNull(recencyBranchWtr) { "data without ${Trie.RECENCY_COL} can't branch on recency" }
+        val recencyBranchLeg = checkNotNull(recencyBranchLeg) { "data without ${Trie.RECENCY_COL} can't branch on recency" }
+        val recencyBranchWtr = recencyBranchLeg.vector
         val bucketWtr = recencyBranchWtr.listElements
         val rowIdx = nodeWtr.valueCount
 
@@ -116,6 +121,7 @@ class MetadataFileWriter(
         }
 
         recencyBranchWtr.endList()
+        recencyBranchLeg.endLeg()
         metaRel.endRow()
 
         return rowIdx
@@ -141,6 +147,7 @@ class MetadataFileWriter(
 
         pageIdxWtr.writeInt(pageIdx++)
         leafWtr.endStruct()
+        leafLeg.endLeg()
         metaRel.endRow()
 
         return metaPos

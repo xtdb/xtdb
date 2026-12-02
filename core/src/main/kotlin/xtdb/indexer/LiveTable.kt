@@ -73,7 +73,7 @@ class LiveTable private constructor(
         internal val iidVec = relation["_iid"]
         internal val validFromVec = relation["_valid_from"]
         internal val validToVec = relation["_valid_to"]
-        internal val opVec = relation["op"]
+        internal val opVec = relation["op"] as DenseUnionVector
 
         private val systemFromVec = relation["_system_from"]
 

@@ -122,13 +122,18 @@ class IndirectVectorTest {
     }
 
     @Test
-    fun `a union's legs are masked by the same rows`(al: BufferAllocator) {
+    fun `a union's legs come back unmasked, and the masked rows reach them through their leg offsets`(al: BufferAllocator) {
         vectors.getValue("union with absent rows").open(al).use { vec ->
             val mask = rowMask(ROWS) { it % 3 != 1 }
             val masked = IndirectVector(vec, mask)
 
-            for (leg in listOf("i64", "utf8", "null"))
-                assertEquals(vec.legFor(leg).vector.select(mask.toSelection()).asList, masked.legFor(leg).vector.asList, leg)
+            for (leg in listOf("i64", "utf8", "null")) {
+                val legVec = masked.legFor(leg).vector
+                assertSame(vec.legFor(leg).vector, legVec, leg)
+
+                val legRows = (0 until masked.valueCount).filter { masked.getLeg(it) == leg }
+                assertEquals(legRows.map { masked.getObject(it) }, legRows.map { legVec.getObject(masked.getLegOffset(it)) }, leg)
+            }
 
             assertNull(masked.legForOrNull("struct")?.vector)
             assertThrows<UnsupportedOperationException> { masked.fieldVectorOrNull("i64") }

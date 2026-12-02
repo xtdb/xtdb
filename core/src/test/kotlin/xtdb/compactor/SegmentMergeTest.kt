@@ -14,12 +14,12 @@ import xtdb.api.TableRef
 import xtdb.api.query.IKeyFn.KeyFn.SNAKE_CASE_STRING
 import xtdb.arrow.Relation
 import xtdb.arrow.RunEndEncodedVector
-import xtdb.arrow.STRUCT_TYPE
 import xtdb.arrow.VectorType.Companion.INSTANT
 import xtdb.arrow.VectorType.Companion.ofType
 import org.apache.arrow.vector.types.pojo.Schema
 import xtdb.compactor.SegmentMerge.RecencyPartitioning
 import xtdb.indexer.LiveTable
+import xtdb.kw
 import xtdb.segment.MemorySegment
 import xtdb.storage.MemoryStorage
 import xtdb.table.TableSlug
@@ -66,7 +66,7 @@ class SegmentMergeTest {
                 rel["_system_from"].writeLong(systemFrom)
                 rel["_valid_from"].writeLong(systemFrom)
                 rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                rel["op"].legFor("put", STRUCT_TYPE, false).vector.writeObject(mapOf("_id" to id, "v" to v))
+                rel["op"].writeObject(TaggedValue("put".kw, mapOf("_id" to id, "v" to v)))
                 rel.endRow()
             }
             base.importData(systemFrom, rel)
@@ -81,7 +81,7 @@ class SegmentMergeTest {
                 rel["_system_from"].writeLong(systemFrom)
                 rel["_valid_from"].writeLong(year(validFrom).toInstant().asMicros)
                 rel["_valid_to"].writeLong(year(validTo).toInstant().asMicros)
-                rel["op"].legFor("put", STRUCT_TYPE, false).vector.writeObject(mapOf("_id" to "foo", "v" to v))
+                rel["op"].writeObject(TaggedValue("put".kw, mapOf("_id" to "foo", "v" to v)))
                 rel.endRow()
             }
             base.importData(systemFrom, rel)

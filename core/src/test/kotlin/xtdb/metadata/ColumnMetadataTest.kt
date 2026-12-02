@@ -6,16 +6,18 @@ import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.Schema
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import xtdb.TaggedValue
 import xtdb.arrow.IntVector
 import xtdb.arrow.Relation
-import xtdb.arrow.STRUCT_TYPE
 import xtdb.arrow.StructVector
+import xtdb.arrow.Vector
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorReader
 import xtdb.arrow.metadata.DoubleMinMax
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.bloom.bloomContains
 import xtdb.bloom.bloomHashes
+import xtdb.kw
 import xtdb.test.AllocatorResolver
 import xtdb.trie.MetadataFileWriter
 import xtdb.trie.Trie
@@ -111,7 +113,7 @@ class ColumnMetadataTest {
         else -> this
     }
 
-    private fun metadata(al: BufferAllocator, cols: Map<String, VectorReader>): List<Any?> =
+    private fun metadata(al: BufferAllocator, cols: Map<String, Vector>): List<Any?> =
         Relation(al, MetadataFileWriter.metaRelSchema(recencyBranches = false)).use { metaRel ->
             val colsVec = metaRel["nodes"].legFor("leaf").vector.fieldVector("columns").listElements
             val colMeta = ColumnMetadata(al, colsVec, calculateBlooms = true)
@@ -126,10 +128,9 @@ class ColumnMetadataTest {
     private fun loadedPage(al: BufferAllocator, events: List<Any>): Relation =
         Relation(al, Schema(listOf(Trie.dataRelSchema(null).findField("op")))).use { rel ->
             val opVec = rel["op"]
-            val putVec = opVec.legFor("put", STRUCT_TYPE, false).vector
 
             for (event in events) {
-                if (event is Map<*, *>) putVec.writeObject(event) else opVec.legFor(event as String).vector.writeNull()
+                opVec.writeObject(if (event is Map<*, *>) TaggedValue("put".kw, event) else TaggedValue((event as String).kw, null))
                 rel.endRow()
             }
 

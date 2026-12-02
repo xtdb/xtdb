@@ -8,6 +8,7 @@ import xtdb.arrow.IntVector
 import xtdb.arrow.LIST_TYPE
 import xtdb.arrow.STRUCT_TYPE
 import xtdb.arrow.VAR_BINARY_TYPE
+import xtdb.arrow.Vector
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorReader
 import xtdb.arrow.VectorType
@@ -139,7 +140,7 @@ class ColumnMetadata(
         return colsVec.valueCount - 1
     }
 
-    fun writeMetadata(name: String, col: VectorReader) = writeMetadata(name, col, true, Mask.all(col.valueCount))
+    fun writeMetadata(name: String, col: Vector): RowIndex = writeMetadata(name, col, true, Mask.all(col.valueCount))
 }
 
 private fun Mask.selection(): IntArray? = if (cardinality == rowCount) null else toSelection()

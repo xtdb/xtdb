@@ -68,7 +68,7 @@ interface VectorReader : AutoCloseable {
     val legNames: Set<String>? get() = null
 
     /**
-     * The [vector] reads in the union's rows: a row the union holds in another leg reads as null.
+     * The [vector] is in the leg's own rows, not the union's: union row `idx` is the leg's row [getLegOffset]`(idx)`, where [getTypeId]`(idx)` is this leg's [typeId].
      */
     interface LegReader {
         val name: String
@@ -112,6 +112,9 @@ interface VectorReader : AutoCloseable {
      * Type ids belong to this vector: the same leg can have a different type id in another.
      */
     fun getTypeId(idx: Int): Byte = unsupported("getTypeId")
+
+    /** For a union, the row at [idx] within the rows of the leg [getTypeId] names. */
+    fun getLegOffset(idx: Int): Int = unsupported("getLegOffset")
 
     /**
      * Reads this vector's rows: set [ValueReader.pos] to read a row, or iterate to walk them in order.
