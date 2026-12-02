@@ -52,34 +52,6 @@ class DoubleVector private constructor(
         return outVec
     }
 
-    override fun squareInto(outVec: Vector): MonoVector {
-        check(outVec is DoubleVector) { "Cannot square DoubleVector into ${outVec.arrowType}" }
-        repeat(valueCount) { idx ->
-            if (isNull(idx)) {
-                outVec.writeNull()
-            } else {
-                val value = getDouble(idx)
-                outVec.writeDouble(value * value)
-            }
-        }
-
-        return outVec
-    }
-
-    override fun sqrtInto(outVec: Vector): Vector {
-        check(outVec is DoubleVector) { "Cannot sqrt DoubleVector into ${outVec.arrowType}" }
-        repeat(valueCount) { idx ->
-            if (isNull(idx)) {
-                outVec.writeNull()
-            } else {
-                val value = getDouble(idx)
-                outVec.writeDouble(kotlin.math.sqrt(value))
-            }
-        }
-
-        return outVec
-    }
-
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>) = getDouble(idx)
 
     override fun writeObject0(value: Any) {

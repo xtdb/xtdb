@@ -178,7 +178,4 @@ interface VectorReader : ILookup, AutoCloseable {
 
     override fun valAt(key: Any?): Any? = valAt(key, null)
     override fun valAt(key: Any?, notFound: Any?) = this.vectorForOrNull(key as String) ?: notFound
-
-    fun squareInto(outVec: Vector): VectorReader = unsupported("squareInto")
-    fun sqrtInto(outVec: Vector): VectorReader = unsupported("sqrtInto")
 }

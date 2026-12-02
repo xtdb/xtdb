@@ -105,9 +105,5 @@ class IndirectVector(internal val inner: VectorReader, internal val sel: VectorI
         }
     }
 
-    override fun squareInto(outVec: Vector): VectorReader = IndirectVector(inner.squareInto(outVec), sel)
-
-    override fun sqrtInto(outVec: Vector): VectorReader = IndirectVector(inner.sqrtInto(outVec), sel)
-
     override fun close() = inner.close()
 }
