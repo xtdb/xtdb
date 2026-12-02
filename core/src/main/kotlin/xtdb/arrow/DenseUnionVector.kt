@@ -96,7 +96,7 @@ class DenseUnionVector private constructor(
         override fun getListCount(idx: Int) = inner.getListCount(getOffset(idx))
         override fun getListStartIndex(idx: Int) = inner.getListStartIndex(getOffset(idx))
 
-        override val keyNames: Set<String>? get() = inner.keyNames
+        override val fieldNames: Set<String>? get() = inner.fieldNames
         override val legNames get() = inner.legNames
 
         override val mapKeys get() = inner.mapKeys
@@ -200,14 +200,21 @@ class DenseUnionVector private constructor(
 
         override val listElements get() = inner.listElements
 
-        override fun vectorForOrNull(name: String) =
-            inner.vectorForOrNull(name)?.let { LegVector(typeId, it, true) }
+        override fun fieldVectorOrNull(name: String) =
+            inner.fieldVectorOrNull(name)?.let { LegVector(typeId, it, true) }
 
-        override fun vectorFor(name: String) = vectorForOrNull(name) ?: error("missing vector: $name")
-        override fun get(name: String) = vectorFor(name)
+        override fun fieldVector(name: String) = fieldVectorOrNull(name) ?: error("missing vector: $name")
 
-        override fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean) =
-            LegVector(typeId, inner.vectorFor(name, arrowType, nullable), true)
+        override fun fieldVector(name: String, arrowType: ArrowType, nullable: Boolean) =
+            LegVector(typeId, inner.fieldVector(name, arrowType, nullable), true)
+
+        override fun legVectorOrNull(name: String) =
+            inner.legVectorOrNull(name)?.let { LegVector(typeId, it, true) }
+
+        override fun legVector(name: String) = legVectorOrNull(name) ?: error("missing leg: $name")
+
+        override fun legVector(name: String, arrowType: ArrowType, nullable: Boolean) =
+            LegVector(typeId, inner.legVector(name, arrowType, nullable), true)
 
         override val mapKeys get() = inner.mapKeys
         override val mapValues get() = inner.mapValues
@@ -296,7 +303,7 @@ class DenseUnionVector private constructor(
     override fun writeUndefined() = appendSlot(-1, 0)
 
     override fun writeNull() {
-        legWriter(NULL_TYPE, true).writeNull()
+        legVector(NULL_TYPE, true).writeNull()
     }
 
     override fun getObject(idx: Int, keyFn: IKeyFn<*>): Any? {
@@ -310,11 +317,11 @@ class DenseUnionVector private constructor(
     }
 
     override fun writeObject(obj: Any?) =
-        legWriter(obj.toArrowType(), false).writeObject(obj)
+        legVector(obj.toArrowType(), false).writeObject(obj)
 
     // DUV overrides the nullable one because DUVs themselves can't be null.
     override fun writeValue(v: ValueReader) {
-        vectorFor(v.leg!!).writeValue(v)
+        legVector(v.leg!!).writeValue(v)
     }
 
     override fun writeValue0(v: ValueReader) = throw UnsupportedOperationException()
@@ -323,7 +330,7 @@ class DenseUnionVector private constructor(
 
     override val legNames: Set<String> get() = names.toCollection(linkedSetOf())
 
-    override fun vectorForOrNull(name: String): VectorWriter? {
+    override fun legVectorOrNull(name: String): VectorWriter? {
         val typeId = names.indexOf(name)
         return if (typeId < 0) null else LegVector(typeId.toByte(), legVectors[typeId])
     }
@@ -343,10 +350,10 @@ class DenseUnionVector private constructor(
         return LegVector(typeId, legVec)
     }
 
-    override fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = legVectorFor(name, arrowType, nullable)
-    fun vectorFor(arrowType: ArrowType, nullable: Boolean) = vectorFor(arrowType.toLeg(), arrowType, nullable)
+    operator fun get(name: String) = legVector(name)
 
-    private fun legWriter(arrowType: ArrowType, nullable: Boolean) = vectorFor(arrowType.toLeg(), arrowType, nullable)
+    override fun legVector(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = legVectorFor(name, arrowType, nullable)
+    fun legVector(arrowType: ArrowType, nullable: Boolean) = legVector(arrowType.toLeg(), arrowType, nullable)
 
     override fun valueReader(): RowValueReader {
         val legReaders = Array(legVectors.size) { legVectors[it].valueReader() }
@@ -639,7 +646,7 @@ class DenseUnionVector private constructor(
 
     override fun maybePromote(al: BufferAllocator, targetType: ArrowType, targetNullable: Boolean) = apply {
         if (targetType != arrowType)
-            legWriter(targetType, targetNullable)
+            legVector(targetType, targetNullable)
     }
 
     override fun clear() {

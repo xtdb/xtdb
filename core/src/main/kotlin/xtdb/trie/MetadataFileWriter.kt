@@ -60,22 +60,22 @@ class MetadataFileWriter(
     private val recencyVec = dataRel.vectorForOrNull(Trie.RECENCY_COL)
 
     private val opReader = dataRel["op"]
-    private val putReader = opReader.vectorForOrNull("put")
+    private val putReader = opReader.legVectorOrNull("put")
 
     private val metaRel = Relation(al, metaRelSchema(recencyBranches = recencyVec != null))
 
     private val nodeWtr = metaRel["nodes"]
-    private val nullBranchWtr = nodeWtr["nil"]
+    private val nullBranchWtr = nodeWtr.legVector("nil")
 
-    private val iidBranchWtr = nodeWtr["branch-iid"]
+    private val iidBranchWtr = nodeWtr.legVector("branch-iid")
     private val iidBranchElWtr = iidBranchWtr.listElements
 
-    private val recencyBranchWtr = nodeWtr.vectorForOrNull("branch-recency")
+    private val recencyBranchWtr = nodeWtr.legVectorOrNull("branch-recency")
 
-    private val leafWtr = nodeWtr["leaf"]
-    private val pageIdxWtr = leafWtr["data-page-idx"]
+    private val leafWtr = nodeWtr.legVector("leaf")
+    private val pageIdxWtr = leafWtr.fieldVector("data-page-idx")
 
-    private val colsVec = leafWtr["columns"]
+    private val colsVec = leafWtr.fieldVector("columns")
     private val colMetaWriter = ColumnMetadata(al, colsVec.listElements, calculateBlooms)
 
     private var pageIdx = 0
@@ -110,8 +110,8 @@ class MetadataFileWriter(
         val rowIdx = nodeWtr.valueCount
 
         for ((maxRecency, idx) in buckets) {
-            bucketWtr["max-recency"].writeLong(maxRecency)
-            bucketWtr["idx"].writeInt(idx)
+            bucketWtr.fieldVector("max-recency").writeLong(maxRecency)
+            bucketWtr.fieldVector("idx").writeInt(idx)
             bucketWtr.endStruct()
         }
 
@@ -133,8 +133,8 @@ class MetadataFileWriter(
         rowCount += dataRel.rowCount
         temporalMetaBuilder?.update(validFromVec, validToVec, systemFromVec)
 
-        for (colName in putReader?.keyNames.orEmpty()) {
-            putReader?.vectorForOrNull(colName)?.let { colMetaWriter.writeMetadata(colName, it) }
+        for (colName in putReader?.fieldNames.orEmpty()) {
+            putReader?.fieldVectorOrNull(colName)?.let { colMetaWriter.writeMetadata(colName, it) }
         }
 
         colsVec.endList()

@@ -188,7 +188,7 @@ internal class PageTrieWriterTest {
                             plainRel["_system_from"].writeLong(row.systemFrom)
                             plainRel["_valid_from"].writeLong(row.systemFrom)
                             plainRel["_valid_to"].writeLong(Long.MAX_VALUE)
-                            plainRel["op"]["delete"].writeNull()
+                            plainRel["op"].legVector("delete").writeNull()
                             if (withRecency) plainRel[Trie.RECENCY_COL].writeLong(row.recency)
                             plainRel.endRow()
                         }

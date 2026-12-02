@@ -102,7 +102,7 @@
                         rel (.loadPage ldr 0 al)]
               (t/is (= [[{"_id" 3, "version" 0}] [{"_id" 4, "version" 0}]]
                        (-> (.vectorFor rel "$data$")
-                           (.vectorFor "put-docs")
-                           (.vectorFor "documents")
-                           (.vectorFor "public/foo")
+                           (.legVector "put-docs")
+                           (.fieldVector "documents")
+                           (.legVector "public/foo")
                            (.getAsList))))))))))

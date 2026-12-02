@@ -1,5 +1,6 @@
 package xtdb.arrow
 
+import clojure.lang.RT
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.types.pojo.Field
@@ -7,6 +8,7 @@ import org.apache.arrow.vector.types.pojo.FieldType
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import xtdb.arrow.I32_TYPE
@@ -40,6 +42,16 @@ class StructVectorTest {
     }
 
     @Test
+    fun `a struct's fields are looked up by name in Kotlin, not through Clojure's get`() {
+        StructVector(allocator, false).use { struct ->
+            struct.writeObject(mapOf("a" to 1L))
+
+            assertSame(struct.fieldVector("a"), struct["a"])
+            assertNull(RT.get(struct, "a"))
+        }
+    }
+
+    @Test
     fun structVectorValues() {
         val children = linkedMapOf<String, Vector>(
             "i32" to IntVector.open(allocator, false),
@@ -67,8 +79,8 @@ class StructVectorTest {
         )
 
         StructVector(allocator, false, children).use { structVec ->
-            val i32Writer = structVec.vectorFor("i32")
-            val utf8Writer = structVec.vectorFor("utf8")
+            val i32Writer = structVec.fieldVector("i32")
+            val utf8Writer = structVec.fieldVector("utf8")
 
             i32Writer.writeInt(4)
             utf8Writer.writeObject("Hello")
@@ -95,12 +107,12 @@ class StructVectorTest {
     @Test
     fun createsMissingVectors() {
         StructVector(allocator, false).use { structVec ->
-            val i32Writer = structVec.vectorFor("i32", I32_TYPE, false)
+            val i32Writer = structVec.fieldVector("i32", I32_TYPE, false)
 
             i32Writer.writeInt(4)
             structVec.endStruct()
 
-            val utf8Writer = structVec.vectorFor("utf8", UTF8_TYPE, false)
+            val utf8Writer = structVec.fieldVector("utf8", UTF8_TYPE, false)
 
             i32Writer.writeInt(8)
             utf8Writer.writeObject("Hello")
@@ -189,7 +201,7 @@ class StructVectorTest {
             structVec.ensureCapacity(100)
             structVec.valueCount shouldBe 0
 
-            val child = structVec.vectorFor("i64") as LongVector
+            val child = structVec.fieldVector("i64") as LongVector
             child.setLong(99, 42)
             child.valueCount = 100
             child.getLong(99) shouldBe 42L
@@ -227,9 +239,9 @@ class StructVectorTest {
             )))
 
         StructVector(allocator, false, children).use { structVec ->
-            val i32Writer = structVec.vectorFor("i32")
-            val duvWriter = structVec.vectorFor("duv")
-            val nestedUtf8Writer = duvWriter.vectorFor("utf8")
+            val i32Writer = structVec.fieldVector("i32")
+            val duvWriter = structVec.fieldVector("duv")
+            val nestedUtf8Writer = duvWriter.legVector("utf8")
             i32Writer.writeInt(1)
             nestedUtf8Writer.writeObject("one")
             structVec.endStruct()
@@ -395,13 +407,13 @@ class StructVectorTest {
     @Test
     fun `a bottom-typed child and a non-null struct row cannot coexist`() {
         StructVector(allocator, true, linkedMapOf("a" to NullVector(false))).use { structVec ->
-            assertEquals(VectorType.Nothing, structVec.vectorFor("a").type)
+            assertEquals(VectorType.Nothing, structVec.fieldVector("a").type)
 
             structVec.writeNull()
-            assertEquals(VectorType.Nothing, structVec.vectorFor("a").type, "a null row writes undefineds")
+            assertEquals(VectorType.Nothing, structVec.fieldVector("a").type, "a null row writes undefineds")
 
             structVec.endStruct()
-            assertEquals(VectorType.Null, structVec.vectorFor("a").type, "a non-null row pads with writeNull()")
+            assertEquals(VectorType.Null, structVec.fieldVector("a").type, "a non-null row pads with writeNull()")
         }
     }
 
@@ -412,7 +424,7 @@ class StructVectorTest {
                 StructVector(allocator, false).use { src ->
                     src.rowCopier(dest)
 
-                    assertEquals(UTF8, dest.vectorFor("name").type)
+                    assertEquals(UTF8, dest.fieldVector("name").type)
                 }
             }
     }
@@ -426,7 +438,7 @@ class StructVectorTest {
 
                     src.rowCopier(dest)
 
-                    assertEquals(maybe(UTF8), dest.vectorFor("name").type)
+                    assertEquals(maybe(UTF8), dest.fieldVector("name").type)
                 }
             }
     }

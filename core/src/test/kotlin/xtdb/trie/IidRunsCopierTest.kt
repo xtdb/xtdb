@@ -39,7 +39,7 @@ class IidRunsCopierTest {
                 rel["_system_from"].writeLong(firstRow + i)
                 rel["_valid_from"].writeLong(0)
                 rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                rel["op"].vectorFor("delete", NULL_TYPE, true).writeNull()
+                rel["op"].legVector("delete", NULL_TYPE, true).writeNull()
                 rel.endRow()
             }
         }

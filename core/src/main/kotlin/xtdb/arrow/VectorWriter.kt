@@ -53,15 +53,22 @@ interface VectorWriter : VectorReader, AutoCloseable {
     fun writeValue(v: ValueReader) = if (v.isNull) writeNull() else writeValue0(v)
     fun writeValue0(v: ValueReader)
 
-    override fun vectorForOrNull(name: String): VectorWriter? = unsupported("vectorFor")
+    override fun legVectorOrNull(name: String): VectorWriter? = unsupported("legVector")
+    override fun legVector(name: String): VectorWriter = legVectorOrNull(name) ?: error("missing leg: $name")
 
-    override fun vectorFor(name: String): VectorWriter = vectorForOrNull(name) ?: error("missing vector: $name")
-    override fun get(name: String) = vectorFor(name)
+    /**
+     * @return for a union, the leg with the given name, creating it if necessary
+     */
+    fun legVector(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = unsupported("legVector")
+
+    override fun fieldVectorOrNull(name: String): VectorWriter? = unsupported("fieldVector")
+
+    override fun fieldVector(name: String): VectorWriter = fieldVectorOrNull(name) ?: error("missing vector: $name")
 
     /**
      * @return a vector with the given name, creating/promoting if necessary
      */
-    fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = unsupported("vectorFor")
+    fun fieldVector(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = unsupported("fieldVector")
 
     fun endStruct(): Unit = unsupported("endStruct")
 
@@ -88,7 +95,7 @@ interface VectorWriter : VectorReader, AutoCloseable {
 
 /** Appends each row of [rel] as one struct row, the columns as its children. */
 internal fun VectorWriter.appendStructRows(rel: RelationReader) {
-    val copiers = rel.cols.map { (name, v) -> v.rowCopier(vectorFor(name, v.arrowType, v.nullable)) }
+    val copiers = rel.cols.map { (name, v) -> v.rowCopier(fieldVector(name, v.arrowType, v.nullable)) }
     repeat(rel.rowCount) { idx ->
         copiers.forEach { it.copyRow(idx) }
         endStruct()

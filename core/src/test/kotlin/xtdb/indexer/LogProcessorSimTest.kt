@@ -493,8 +493,8 @@ class LogProcessorSimTest : SimulationTestBase() {
             for (tableSnap in snap.table(docsTable)) {
                 val rel = tableSnap.relation
                 val op = rel["op"]
-                val put = op.vectorForOrNull("put") ?: continue
-                val txIdVec = put.vectorFor("tx_id")
+                val put = op.legVectorOrNull("put") ?: continue
+                val txIdVec = put.fieldVector("tx_id")
 
                 for (i in 0 until rel.rowCount) {
                     if (op.getLeg(i) == "put") {

@@ -53,15 +53,15 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
             }
 
         private fun readPageIdxs(rel: RelationReader): PageIdxsMap {
-            val metadataReader = rel["nodes"]["leaf"]
+            val metadataReader = rel["nodes"].legVector("leaf")
 
             val pageIdxs: PageIdxsMap = ObjectIntHashMap()
-            val dataPageIdxReader = metadataReader["data-page-idx"]
+            val dataPageIdxReader = metadataReader.fieldVector("data-page-idx")
 
-            val columnsReader = metadataReader["columns"]
+            val columnsReader = metadataReader.fieldVector("columns")
             val columnReader = columnsReader.listElements
-            val colNameReader = columnReader["col-name"]
-            val rootColReader = columnReader["root-col?"]
+            val colNameReader = columnReader.fieldVector("col-name")
+            val rootColReader = columnReader.fieldVector("root-col?")
 
             val colNames = HashSet<ColumnName>()
 
@@ -85,7 +85,7 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
         }
     }
 
-    val metadataLeafReader: VectorReader = rel["nodes"]["leaf"]
+    val metadataLeafReader: VectorReader = rel["nodes"].legVector("leaf")
 
     val pageCount get() = metadataLeafReader.valueCount
 
@@ -95,12 +95,12 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
     init {
         val temporalColTypesReader =
             metadataLeafReader
-                .vectorForOrNull("columns")
+                .fieldVectorOrNull("columns")
                 ?.listElements
-                ?.vectorForOrNull("date-times")
+                ?.fieldVectorOrNull("date-times")
 
-        minReader = temporalColTypesReader?.vectorForOrNull("min")
-        maxReader = temporalColTypesReader?.vectorForOrNull("max")
+        minReader = temporalColTypesReader?.fieldVectorOrNull("min")
+        maxReader = temporalColTypesReader?.fieldVectorOrNull("max")
     }
 
     internal data class PageIndexKey(val columnName: String, val pageIdx: Int)

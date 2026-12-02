@@ -70,11 +70,11 @@ class RenamedRelationTest {
         al.openRel().use { rel ->
             val renamed = rel.renamedTo("b")
 
-            renamed.openAsStruct(al).use { it.keyNames shouldBe setOf("b") }
+            renamed.openAsStruct(al).use { it.fieldNames shouldBe setOf("b") }
 
             al.openVector(structOf("b" to I64)).use { dest ->
                 dest.appendStructRows(renamed)
-                dest.keyNames shouldBe setOf("b")
+                dest.fieldNames shouldBe setOf("b")
                 dest.getObject(0) shouldBe mapOf("b" to 1L)
             }
         }

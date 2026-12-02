@@ -28,8 +28,8 @@ class PolygonCalculatorTest {
         this["_valid_from"].writeLong(validFrom)
         this["_valid_to"].writeLong(validTo)
 
-        if (op == "put") this["op"].vectorFor("put", STRUCT_TYPE, false).writeObject(mapOf("x" to 0L))
-        else this["op"][op].writeNull()
+        if (op == "put") this["op"].legVector("put", STRUCT_TYPE, false).writeObject(mapOf("x" to 0L))
+        else this["op"].legVector(op).writeNull()
 
         endRow()
     }

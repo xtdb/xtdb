@@ -146,12 +146,12 @@ class OpenTx
         liveTable.writeId(txId)
         liveTable.writeDefaultValidTime()
 
-        docWriter.vectorFor("_id", I64.arrowType, false).writeLong(txId)
-        docWriter.vectorFor("system_time", INSTANT.arrowType, false).writeLong(systemTimeMicros)
-        docWriter.vectorFor("committed", BOOL.arrowType, false).writeBoolean(error == null)
-        docWriter.vectorFor("user_metadata", VectorType.structOf().arrowType, true).writeObject(userMetadata)
+        docWriter.fieldVector("_id", I64.arrowType, false).writeLong(txId)
+        docWriter.fieldVector("system_time", INSTANT.arrowType, false).writeLong(systemTimeMicros)
+        docWriter.fieldVector("committed", BOOL.arrowType, false).writeBoolean(error == null)
+        docWriter.fieldVector("user_metadata", VectorType.structOf().arrowType, true).writeObject(userMetadata)
 
-        val errorWriter = docWriter.vectorFor("error", TRANSIT.arrowType, true)
+        val errorWriter = docWriter.fieldVector("error", TRANSIT.arrowType, true)
 
         if (error == null) {
             errorWriter.writeNull()
@@ -376,8 +376,8 @@ class OpenTx
             table.endDelete()
         } else {
             table.putDocWriter.apply {
-                vectorFor("user", VectorType.UTF8.arrowType, false).writeObject(user)
-                vectorFor("role", VectorType.UTF8.arrowType, false).writeObject(role)
+                fieldVector("user", VectorType.UTF8.arrowType, false).writeObject(user)
+                fieldVector("role", VectorType.UTF8.arrowType, false).writeObject(role)
                 endStruct()
             }
 
@@ -461,15 +461,15 @@ class OpenTx
         private val validFromVec = tx.validFromVec
         private val validToVec = tx.validToVec
         private val opVec = tx.opVec
-        private val putVec by lazy(LazyThreadSafetyMode.NONE) { opVec.vectorFor("put", STRUCT_TYPE, false) }
-        private val deleteVec = opVec["delete"]
-        private val eraseVec = opVec["erase"]
+        private val putVec by lazy(LazyThreadSafetyMode.NONE) { opVec.legVector("put", STRUCT_TYPE, false) }
+        private val deleteVec = opVec.legVector("delete")
+        private val eraseVec = opVec.legVector("erase")
 
         /** The document-column sink for a put: write the doc's columns here, between the id/valid-time writes and [endPut]. */
         val putDocWriter: VectorWriter by lazy(LazyThreadSafetyMode.NONE) { putVec }
 
         internal fun declareColumns(colNames: List<String>) {
-            for (colName in colNames) putDocWriter.vectorFor(colName, NULL_TYPE, false)
+            for (colName in colNames) putDocWriter.fieldVector(colName, NULL_TYPE, false)
         }
 
         internal fun writeIid(iid: ByteBuffer) = iidVec.writeBytes(iid)

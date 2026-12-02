@@ -79,8 +79,8 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
                 // "no puts here" rather than merging its absent columns in. Checked via the struct's
                 // children rather than `_id`-presence, matching SegmentMerge's emptiness test: not
                 // every table mandates an `_id`, and the two predicates agree for every one that does.
-                rel["op"].vectorForOrNull("put")
-                    ?.takeIf { putVec -> !putVec.keyNames.isNullOrEmpty() }
+                rel["op"].legVectorOrNull("put")
+                    ?.takeIf { putVec -> !putVec.fieldNames.isNullOrEmpty() }
                     ?.select(selArray)
 
             val cols = linkedMapOf<String, VectorReader>()
@@ -88,7 +88,7 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
             for (colName in contentColNames)
                 cols[colName] =
                     if (colName == "_iid") rel["_iid"].select(selArray)
-                    else putReader?.vectorForOrNull(colName) ?: NullVector(true, selArray.size)
+                    else putReader?.fieldVectorOrNull(colName) ?: NullVector(true, selArray.size)
 
             validFromVec?.let { cols["_valid_from"] = temporal(it) }
             validToVec?.let { cols["_valid_to"] = temporal(it) }

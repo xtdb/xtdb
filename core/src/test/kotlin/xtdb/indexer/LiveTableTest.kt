@@ -30,8 +30,8 @@ class LiveTableTest {
                     sourceRel["_system_from"].writeLong(1000L)
                     sourceRel["_valid_from"].writeLong(1000L)
                     sourceRel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    sourceRel["op"].vectorFor("put", STRUCT_TYPE, false)
-                        .vectorFor("foo", I64.arrowType, false)
+                    sourceRel["op"].legVector("put", STRUCT_TYPE, false)
+                        .fieldVector("foo", I64.arrowType, false)
                         .writeLong(42)
                     sourceRel.endRow()
 
@@ -39,8 +39,8 @@ class LiveTableTest {
                     sourceRel["_system_from"].writeLong(1000L)
                     sourceRel["_valid_from"].writeLong(2000L)
                     sourceRel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    sourceRel["op"].vectorFor("put", STRUCT_TYPE, false)
-                        .vectorFor("foo", I64.arrowType, false)
+                    sourceRel["op"].legVector("put", STRUCT_TYPE, false)
+                        .fieldVector("foo", I64.arrowType, false)
                         .writeLong(99)
                     sourceRel.endRow()
 
@@ -69,8 +69,8 @@ class LiveTableTest {
                     rel["_system_from"].writeLong(1000L)
                     rel["_valid_from"].writeLong(1000L)
                     rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                    rel["op"].vectorFor("put", STRUCT_TYPE, false)
-                        .vectorFor("x", I64.arrowType, false)
+                    rel["op"].legVector("put", STRUCT_TYPE, false)
+                        .fieldVector("x", I64.arrowType, false)
                         .writeLong(1)
                     rel.endRow()
                     base.importData(1000L, rel)
@@ -82,8 +82,8 @@ class LiveTableTest {
                         rel["_system_from"].writeLong(3000L)
                         rel["_valid_from"].writeLong(3000L)
                         rel["_valid_to"].writeLong(Long.MAX_VALUE)
-                        rel["op"].vectorFor("put", STRUCT_TYPE, false)
-                            .vectorFor("x", I64.arrowType, false)
+                        rel["op"].legVector("put", STRUCT_TYPE, false)
+                            .fieldVector("x", I64.arrowType, false)
                             .writeLong(2)
                         rel.endRow()
                         afterFirst.importData(3000L, rel)
@@ -109,7 +109,7 @@ class LiveTableTest {
         rel["_system_from"].writeLong(systemFrom)
         rel["_valid_from"].writeLong(validFrom)
         rel["_valid_to"].writeLong(validTo)
-        rel["op"].vectorFor("put", STRUCT_TYPE, false).endStruct()
+        rel["op"].legVector("put", STRUCT_TYPE, false).endStruct()
         rel.endRow()
     }
 
@@ -196,7 +196,7 @@ class LiveTableTest {
         iidVec.writeBytes(iid)
         validFromVec.writeLong(0)
         validToVec.writeLong(Long.MAX_VALUE)
-        opVec.vectorFor("put", STRUCT_TYPE, false).vectorFor("foo", I64.arrowType, false).writeLong(foo)
+        opVec.legVector("put", STRUCT_TYPE, false).fieldVector("foo", I64.arrowType, false).writeLong(foo)
         endOps(1)
     }
 

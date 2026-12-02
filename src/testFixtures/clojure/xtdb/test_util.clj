@@ -421,7 +421,7 @@
    `system-from` (micros) is stamped on every row. A nil :doc writes an empty put struct."
   ^Relation [^BufferAllocator allocator ^long system-from puts]
   (util/with-close-on-catch [^Relation rel (Trie/openLogDataWriter allocator (Trie/dataRelSchema nil))]
-    (let [^Vector put-wtr (.vectorFor ^Vector (.vectorFor rel "op") "put" ArrowType$Struct/INSTANCE false)
+    (let [^Vector put-wtr (.legVector ^Vector (.vectorFor rel "op") "put" ArrowType$Struct/INSTANCE false)
           ^Vector iid-wtr (.vectorFor rel "_iid")
           ^Vector sys-from-wtr (.vectorFor rel "_system_from")
           ^Vector valid-from-wtr (.vectorFor rel "_valid_from")

@@ -1,6 +1,5 @@
 package xtdb.arrow
 
-import clojure.lang.ILookup
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.util.ArrowBufPointer
 import org.apache.arrow.vector.types.pojo.ArrowType
@@ -20,7 +19,7 @@ import java.nio.ByteBuffer
 import java.time.ZoneId
 import java.util.function.IntBinaryOperator
 
-interface VectorReader : ILookup, AutoCloseable {
+interface VectorReader : AutoCloseable {
     val valueCount: Int
 
     val arrowType: ArrowType
@@ -63,26 +62,33 @@ interface VectorReader : ILookup, AutoCloseable {
     val mapKeys: VectorReader get() = unsupported("mapKeys")
     val mapValues: VectorReader get() = unsupported("mapValueReader")
 
-    val keyNames: Set<String>? get() = null
+    val fieldNames: Set<String>? get() = null
 
     /** For a union, the names of its legs in type-id order. */
     val legNames: Set<String>? get() = null
 
     /**
+     * @return for a union, the leg with the given name, or null if it has no such leg
+     * @throws UnsupportedOperationException if this isn't a union
+     */
+    fun legVectorOrNull(name: String): VectorReader? = unsupported("legVector")
+
+    /**
+     * @return for a union, the leg with the given name
+     * @throws IllegalStateException if the leg doesn't exist
+     */
+    fun legVector(name: String) = legVectorOrNull(name) ?: error("missing leg: $name")
+
+    /**
      * @return an existing vector, or null if a vector doesn't exist with the given name
      */
-    fun vectorForOrNull(name: String): VectorReader? = unsupported("vectorFor")
+    fun fieldVectorOrNull(name: String): VectorReader? = unsupported("fieldVector")
 
     /**
      * @return an existing vector
      * @throws IllegalStateException if the vector doesn't exist
      */
-    fun vectorFor(name: String) = vectorForOrNull(name) ?: error("missing vector: $name")
-
-    /**
-     * convenience for `vectorFor(name)`
-     */
-    operator fun get(name: String) = vectorFor(name)
+    fun fieldVector(name: String) = fieldVectorOrNull(name) ?: error("missing vector: $name")
 
     /**
      * convenience for `getObject(idx)`
@@ -173,9 +179,6 @@ interface VectorReader : ILookup, AutoCloseable {
             return "(${this::class.simpleName}[$valueCount]$content)"
         }
     }
-
-    override fun valAt(key: Any?): Any? = valAt(key, null)
-    override fun valAt(key: Any?, notFound: Any?) = this.vectorForOrNull(key as String) ?: notFound
 
     /**
      * Adds each row of [mask] into [outVec]'s row `groupMapping[i]`.

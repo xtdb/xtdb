@@ -33,22 +33,22 @@ class ColumnMetadataTest {
             docs.forEach { structVec.writeObject(it) }
 
             Relation(al, MetadataFileWriter.metaRelSchema(recencyBranches = false)).use { metaRel ->
-                val colsVec = metaRel["nodes"]["leaf"]["columns"].listElements
+                val colsVec = metaRel["nodes"].legVector("leaf").fieldVector("columns").listElements
                 ColumnMetadata(al, colsVec, calculateBlooms).writeMetadata("struct", structVec)
 
-                val idx = (0 until colsVec.valueCount).single { colsVec["col-name"].getObject(it) == childName }
+                val idx = (0 until colsVec.valueCount).single { colsVec.fieldVector("col-name").getObject(it) == childName }
                 read(structVec, colsVec, idx)
             }
         }
 
     private fun childStats(al: BufferAllocator, docs: List<Map<String, Any>?>, childName: String): Stats =
         childMetadata(al, docs, childName, false) { _, colsVec, idx ->
-            val numbers: VectorReader? = colsVec.vectorForOrNull("numbers")
+            val numbers: VectorReader? = colsVec.fieldVectorOrNull("numbers")
 
             Stats(
-                colsVec["count"].getLong(idx),
-                numbers?.takeUnless { it.isNull(idx) }?.let { it["min"].getDouble(idx) },
-                numbers?.takeUnless { it.isNull(idx) }?.let { it["max"].getDouble(idx) },
+                colsVec.fieldVector("count").getLong(idx),
+                numbers?.takeUnless { it.isNull(idx) }?.let { it.fieldVector("min").getDouble(idx) },
+                numbers?.takeUnless { it.isNull(idx) }?.let { it.fieldVector("max").getDouble(idx) },
             )
         }
 
@@ -97,7 +97,7 @@ class ColumnMetadataTest {
         val docs = listOf(mapOf("a" to "foo"), null, mapOf("a" to "bar"))
 
         childMetadata(al, docs, "a", true) { structVec, colsVec, idx ->
-            val bloomVec = colsVec["bytes"]["bloom"]
+            val bloomVec = colsVec.fieldVector("bytes").fieldVector("bloom")
             val childVec = structVec["a"]
 
             listOf(0, 1, 2).map { bloomContains(bloomVec, idx, bloomHashes(childVec, it)) }
@@ -113,7 +113,7 @@ class ColumnMetadataTest {
 
     private fun metadata(al: BufferAllocator, cols: Map<String, VectorReader>): List<Any?> =
         Relation(al, MetadataFileWriter.metaRelSchema(recencyBranches = false)).use { metaRel ->
-            val colsVec = metaRel["nodes"]["leaf"]["columns"].listElements
+            val colsVec = metaRel["nodes"].legVector("leaf").fieldVector("columns").listElements
             val colMeta = ColumnMetadata(al, colsVec, calculateBlooms = true)
             cols.forEach { (name, col) -> colMeta.writeMetadata(name, col) }
             colsVec.asList.map { it.withBytesAsLists() }
@@ -126,10 +126,10 @@ class ColumnMetadataTest {
     private fun loadedPage(al: BufferAllocator, events: List<Any>): Relation =
         Relation(al, Schema(listOf(Trie.dataRelSchema(null).findField("op")))).use { rel ->
             val opVec = rel["op"]
-            val putVec = opVec.vectorFor("put", STRUCT_TYPE, false)
+            val putVec = opVec.legVector("put", STRUCT_TYPE, false)
 
             for (event in events) {
-                if (event is Map<*, *>) putVec.writeObject(event) else opVec[event as String].writeNull()
+                if (event is Map<*, *>) putVec.writeObject(event) else opVec.legVector(event as String).writeNull()
                 rel.endRow()
             }
 
@@ -149,10 +149,10 @@ class ColumnMetadataTest {
             docs.forEach { puts.writeObject(it) }
 
             loadedPage(al, listOf("delete") + docs.flatMap { listOf(it, "delete", "erase", "delete") }).use { page ->
-                val putLeg = page["op"]["put"]
+                val putLeg = page["op"].legVector("put")
 
-                metadata(al, putLeg.keyNames!!.associateWith { putLeg[it] }) shouldBe
-                        metadata(al, puts.keyNames.associateWith { puts[it] })
+                metadata(al, putLeg.fieldNames!!.associateWith { putLeg.fieldVector(it) }) shouldBe
+                        metadata(al, puts.fieldNames.associateWith { puts[it] })
             }
         }
     }

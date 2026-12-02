@@ -29,9 +29,9 @@ internal class ArrowHashTrieTest {
 
         fun leaf(): Int {
             val idx = nodes.valueCount
-            val leaf = nodes["leaf"]
-            leaf["data-page-idx"].writeInt(pageIdx++)
-            leaf["columns"].endList()
+            val leaf = nodes.legVector("leaf")
+            leaf.fieldVector("data-page-idx").writeInt(pageIdx++)
+            leaf.fieldVector("columns").endList()
             leaf.endStruct()
             rel.endRow()
             return idx
@@ -39,7 +39,7 @@ internal class ArrowHashTrieTest {
 
         fun iidBranch(vararg children: Int): Int {
             val idx = nodes.valueCount
-            val branch = nodes["branch-iid"]
+            val branch = nodes.legVector("branch-iid")
             for (child in children) if (child < 0) branch.listElements.writeNull() else branch.listElements.writeInt(child)
             branch.endList()
             rel.endRow()
@@ -48,10 +48,10 @@ internal class ArrowHashTrieTest {
 
         fun recencyBranch(vararg buckets: Int): Int {
             val idx = nodes.valueCount
-            val branch = nodes["branch-recency"]
+            val branch = nodes.legVector("branch-recency")
             buckets.forEachIndexed { i, child ->
-                branch.listElements["max-recency"].writeLong(i.toLong())
-                branch.listElements["idx"].writeInt(child)
+                branch.listElements.fieldVector("max-recency").writeLong(i.toLong())
+                branch.listElements.fieldVector("idx").writeInt(child)
                 branch.listElements.endStruct()
             }
             branch.endList()

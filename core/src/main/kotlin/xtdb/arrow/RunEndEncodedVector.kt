@@ -137,10 +137,10 @@ class RunEndEncodedVector private constructor(
 
     // A child here is indexed by run, not by row, so nothing is handed out or advertised - composite
     // values still read whole, through [getObject].
-    override val keyNames: Set<String>? get() = null
+    override val fieldNames: Set<String>? get() = null
     override val legNames: Set<String>? get() = null
 
-    override fun vectorForOrNull(name: String): VectorWriter =
+    override fun fieldVectorOrNull(name: String): VectorWriter =
         throw UnsupportedOperationException(
             "run-encoded columns don't expose their children - their values are indexed by run, not by row"
         )

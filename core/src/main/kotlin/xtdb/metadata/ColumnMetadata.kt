@@ -32,15 +32,15 @@ import kotlin.reflect.KClass
 class ColumnMetadata(
     private val al: BufferAllocator, private val colsVec: VectorWriter, private val calculateBlooms: Boolean
 ) {
-    private val colNameVec = colsVec["col-name"]
-    private val rootColVec = colsVec["root-col?"]
-    private val countVec = colsVec["count"]
+    private val colNameVec = colsVec.fieldVector("col-name")
+    private val rootColVec = colsVec.fieldVector("root-col?")
+    private val countVec = colsVec.fieldVector("count")
 
     private fun writeNumericMetadata(minMax: DoubleMinMax?, type: KClass<out Numeric>) {
         if (minMax != null) {
-            val typeVec = colsVec.vectorFor(type.java.metaColName, STRUCT_TYPE, true)
-            val minVec = typeVec.vectorFor("min", F64_TYPE, false)
-            val maxVec = typeVec.vectorFor("max", F64_TYPE, false)
+            val typeVec = colsVec.fieldVector(type.java.metaColName, STRUCT_TYPE, true)
+            val minVec = typeVec.fieldVector("min", F64_TYPE, false)
+            val maxVec = typeVec.fieldVector("max", F64_TYPE, false)
 
             if (minMax.min != Double.POSITIVE_INFINITY) minVec.writeDouble(minMax.min)
             if (minMax.max != Double.NEGATIVE_INFINITY) maxVec.writeDouble(minMax.max)
@@ -62,8 +62,8 @@ class ColumnMetadata(
         }
 
     private fun writeBytesMetadata(bloom: ByteBuffer?) {
-        val typeVec = colsVec.vectorFor(Bytes::class.java.metaColName, STRUCT_TYPE, false)
-        val bloomVec = typeVec.vectorFor("bloom", VAR_BINARY_TYPE, true)
+        val typeVec = colsVec.fieldVector(Bytes::class.java.metaColName, STRUCT_TYPE, false)
+        val bloomVec = typeVec.fieldVector("bloom", VAR_BINARY_TYPE, true)
 
         if (bloom != null) bloomVec.writeBytes(bloom)
 
@@ -88,19 +88,19 @@ class ColumnMetadata(
             when (flavour) {
                 is MetadataFlavour.List -> {
                     val childIdx = writeMetadata(LIST_ELS_NAME, flavour.listElements, false, Mask.all(flavour.listElements.valueCount))
-                    childRefWrites += { colsVec.vectorFor("list", I32_TYPE, true).writeInt(childIdx) }
+                    childRefWrites += { colsVec.fieldVector("list", I32_TYPE, true).writeInt(childIdx) }
                 }
 
                 is MetadataFlavour.Set -> {
                     val childIdx = writeMetadata(LIST_ELS_NAME, flavour.listElements, false, Mask.all(flavour.listElements.valueCount))
-                    childRefWrites += { colsVec.vectorFor("set", I32_TYPE, true).writeInt(childIdx) }
+                    childRefWrites += { colsVec.fieldVector("set", I32_TYPE, true).writeInt(childIdx) }
                 }
 
                 is Struct -> {
                     val childMask = flavour.childMask(mask)
                     val childIdxs = flavour.children.map { (childName, child) -> writeMetadata(childName, child, false, childMask) }
                     childRefWrites += {
-                        val keysVec = colsVec.vectorFor("struct", LIST_TYPE, true)
+                        val keysVec = colsVec.fieldVector("struct", LIST_TYPE, true)
                         val keyVec = keysVec.getListElements(I32_TYPE, false)
                         childIdxs.forEach { keyVec.writeInt(it) }
                         keysVec.endList()
@@ -132,7 +132,7 @@ class ColumnMetadata(
         if (bytesFlavours.isNotEmpty())
             writeBytesMetadata(if (withBloom) bloomOf(bytesFlavours, mask.selection()) else null)
 
-        presence.forEach { colsVec.vectorFor(it.arrowType.toLeg(), BOOL_TYPE, true).writeBoolean(true) }
+        presence.forEach { colsVec.fieldVector(it.arrowType.toLeg(), BOOL_TYPE, true).writeBoolean(true) }
 
         colsVec.endStruct()
 

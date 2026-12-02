@@ -15,12 +15,12 @@ class ArrowHashTrie @JvmOverloads constructor(
     private val nodesVec: Vector, private val closeNodesVec: Boolean = false
 ) : HashTrie<ArrowHashTrie.Leaf>, AutoCloseable {
 
-    private val iidBranchVec = nodesVec[BRANCH_IID]
+    private val iidBranchVec = nodesVec.legVector(BRANCH_IID)
     private val iidBranchElVec = iidBranchVec.listElements
 
-    private val recencyBranchVec = nodesVec.vectorForOrNull(BRANCH_RECENCY)
+    private val recencyBranchVec = nodesVec.legVectorOrNull(BRANCH_RECENCY)
 
-    private val dataPageIdxVec = nodesVec[LEAF][DATA_PAGE_IDX]
+    private val dataPageIdxVec = nodesVec.legVector(LEAF).fieldVector(DATA_PAGE_IDX)
 
     sealed interface Node : HashTrie.Node<Leaf>
 
@@ -43,8 +43,8 @@ class ArrowHashTrie @JvmOverloads constructor(
     ) : Node, HashTrie.RecencyBranch<Leaf> {
         private val startIdx = recencyBranchVec.getListStartIndex(branchVecIdx)
         private val count = recencyBranchVec.getListCount(branchVecIdx)
-        private val maxRecencyVec = recencyBranchVec.listElements[MAX_RECENCY]
-        private val childIdxVec = recencyBranchVec.listElements[IDX]
+        private val maxRecencyVec = recencyBranchVec.listElements.fieldVector(MAX_RECENCY)
+        private val childIdxVec = recencyBranchVec.listElements.fieldVector(IDX)
 
         override val buckets: List<HashTrie.RecencyBranch.Bucket<Leaf>>
             get() = List(count) { bucket ->

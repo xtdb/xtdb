@@ -181,15 +181,15 @@
      :->out-rel (fn [{:keys [^BufferAllocator allocator, ^RelationReader args]}]
                   (let [vec-rdr (.vectorForOrNull args (str (symbol param)))
                         list-rdr (cond-> vec-rdr
-                                   (instance? ArrowType$Union (.getArrowType vec-rdr)) (.vectorFor "list"))
+                                   (instance? ArrowType$Union (.getArrowType vec-rdr)) (.legVector "list"))
                         el-rdr (some-> list-rdr (.getListElements))
                         el-struct-rdr (cond-> el-rdr
-                                              (instance? ArrowType$Union (.getArrowType el-rdr)) (.vectorFor "struct"))]
+                                              (instance? ArrowType$Union (.getArrowType el-rdr)) (.legVector "struct"))]
 
                     (util/with-close-on-catch [slices (java.util.LinkedHashMap.)]
-                      (doseq [k (.getKeyNames el-struct-rdr)
+                      (doseq [k (.getFieldNames el-struct-rdr)
                               :when (contains? vec-types (symbol k))]
-                        (.put slices k (.openSlice (.vectorFor el-struct-rdr k) allocator)))
+                        (.put slices k (.openSlice (.fieldVector el-struct-rdr k) allocator)))
                       (vr/keyed-rel-reader slices (.getValueCount el-rdr)))))}))
 
 (defmethod lp/emit-expr :table [{:keys [opts]} emit-opts]

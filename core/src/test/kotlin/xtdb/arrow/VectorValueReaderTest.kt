@@ -138,7 +138,7 @@ class VectorValueReaderTest {
     @Test
     fun `a dense union's leg reads through its value reader, directly and through selections`(al: BufferAllocator) {
         Vector.fromList(al, listOf(1L, "a", 2L, "b", 3L)).use { union ->
-            val leg = union.vectorFor("i64")
+            val leg = union.legVector("i64")
             checkAgainstGetObject(leg, "i64 leg, direct")
             checkSelections(leg, "i64 leg")
         }
