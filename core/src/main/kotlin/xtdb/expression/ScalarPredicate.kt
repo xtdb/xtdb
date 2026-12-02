@@ -9,6 +9,8 @@ import xtdb.arrow.RelationReader
 import xtdb.arrow.Vector
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorReader
+import xtdb.arrow.compare
+import xtdb.arrow.notNull
 import xtdb.operator.SelectionSpec
 import java.time.LocalDate
 

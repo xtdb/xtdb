@@ -12,8 +12,6 @@ sealed class IntegerVector : NumericVector() {
 
     abstract override fun openSlice(al: BufferAllocator): IntegerVector
 
-    abstract override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask): Mask
-
     override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
         when (outVec) {
             is ByteVector -> TODO("sumInto ByteVector not implemented")

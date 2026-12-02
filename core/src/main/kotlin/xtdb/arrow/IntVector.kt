@@ -69,9 +69,6 @@ class IntVector private constructor(
         }
     }
 
-    override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask) = cmpLongs(op, rhs, sel, mask) { dataBuffer.getInt(it).toLong() }
-    override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getInt(it).toDouble() }
-
     fun increment(idx: Int, v: Int) {
         setInt(idx, if (isNull(idx)) v else getInt(idx) + v)
     }

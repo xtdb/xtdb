@@ -46,10 +46,6 @@ class DecimalVector private constructor(
     override fun getAsFloat(idx: Int): Float = getDecimal(idx).toFloat()
     override fun getAsDouble(idx: Int): Double = getDecimal(idx).toDouble()
 
-    // a decimal compares exactly, which comparing its double wouldn't
-    override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask): Mask? = null
-    override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask): Mask? = null
-
     override fun setBigDecimal(idx: Int, v: BigDecimal) {
         setNotNull(idx)
         dataBuffer.setBigDecimal(idx, v, byteWidth)
