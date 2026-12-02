@@ -39,7 +39,7 @@ class EventRowPointerTest {
             this["_valid_to"].writeLong(10)
 
             if (op == PUT) this["op"].legVector("put", STRUCT_TYPE, false).writeObject(mapOf("x" to 0L))
-            else this["op"][op.name.lowercase()].writeNull()
+            else this["op"].legVector(op.name.lowercase()).writeNull()
 
             endRow()
         }

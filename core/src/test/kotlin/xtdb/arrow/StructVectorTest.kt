@@ -1,5 +1,6 @@
 package xtdb.arrow
 
+import clojure.lang.RT
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.types.pojo.Field
@@ -7,6 +8,7 @@ import org.apache.arrow.vector.types.pojo.FieldType
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import xtdb.arrow.I32_TYPE
@@ -37,6 +39,16 @@ class StructVectorTest {
     @AfterEach
     fun tearDown() {
         allocator.close()
+    }
+
+    @Test
+    fun `a struct's fields are looked up by name in Kotlin, not through Clojure's get`() {
+        StructVector(allocator, false).use { struct ->
+            struct.writeObject(mapOf("a" to 1L))
+
+            assertSame(struct.fieldVector("a"), struct["a"])
+            assertNull(RT.get(struct, "a"))
+        }
     }
 
     @Test

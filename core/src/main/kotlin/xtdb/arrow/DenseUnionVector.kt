@@ -204,7 +204,6 @@ class DenseUnionVector private constructor(
             inner.fieldVectorOrNull(name)?.let { LegVector(typeId, it, true) }
 
         override fun fieldVector(name: String) = fieldVectorOrNull(name) ?: error("missing vector: $name")
-        override fun get(name: String) = fieldVector(name)
 
         override fun fieldVector(name: String, arrowType: ArrowType, nullable: Boolean) =
             LegVector(typeId, inner.fieldVector(name, arrowType, nullable), true)
@@ -351,7 +350,7 @@ class DenseUnionVector private constructor(
         return LegVector(typeId, legVec)
     }
 
-    override fun get(name: String) = legVector(name)
+    operator fun get(name: String) = legVector(name)
 
     override fun legVector(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = legVectorFor(name, arrowType, nullable)
     fun legVector(arrowType: ArrowType, nullable: Boolean) = legVector(arrowType.toLeg(), arrowType, nullable)

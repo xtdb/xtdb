@@ -1,6 +1,5 @@
 package xtdb.arrow
 
-import clojure.lang.ILookup
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.util.ArrowBufPointer
 import org.apache.arrow.vector.types.pojo.ArrowType
@@ -20,7 +19,7 @@ import java.nio.ByteBuffer
 import java.time.ZoneId
 import java.util.function.IntBinaryOperator
 
-interface VectorReader : ILookup, AutoCloseable {
+interface VectorReader : AutoCloseable {
     val valueCount: Int
 
     val arrowType: ArrowType
@@ -90,11 +89,6 @@ interface VectorReader : ILookup, AutoCloseable {
      * @throws IllegalStateException if the vector doesn't exist
      */
     fun fieldVector(name: String) = fieldVectorOrNull(name) ?: error("missing vector: $name")
-
-    /**
-     * convenience for `fieldVector(name)`
-     */
-    operator fun get(name: String) = fieldVector(name)
 
     /**
      * convenience for `getObject(idx)`
@@ -185,9 +179,6 @@ interface VectorReader : ILookup, AutoCloseable {
             return "(${this::class.simpleName}[$valueCount]$content)"
         }
     }
-
-    override fun valAt(key: Any?): Any? = valAt(key, null)
-    override fun valAt(key: Any?, notFound: Any?) = this.fieldVectorOrNull(key as String) ?: notFound
 
     /**
      * Adds each row of [mask] into [outVec]'s row `groupMapping[i]`.

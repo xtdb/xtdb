@@ -80,6 +80,8 @@ class StructVector private constructor(
 
     override fun fieldVector(name: String) = childWriters[name] ?: error("missing child vector: $name")
 
+    operator fun get(name: String) = fieldVector(name)
+
     override fun fieldVector(name: String, arrowType: ArrowType, nullable: Boolean) =
         childWriters.compute(name) { _, existingChild ->
             when {

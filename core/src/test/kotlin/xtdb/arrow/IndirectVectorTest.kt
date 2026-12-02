@@ -117,7 +117,7 @@ class IndirectVectorTest {
             val expected = vec.select(mask.toSelection())
 
             for (key in listOf("fooBar", "baz"))
-                checkAgrees(al, masked[key], expected[key], key)
+                checkAgrees(al, masked.fieldVector(key), expected.fieldVector(key), key)
         }
     }
 

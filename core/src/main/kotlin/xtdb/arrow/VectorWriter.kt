@@ -64,7 +64,6 @@ interface VectorWriter : VectorReader, AutoCloseable {
     override fun fieldVectorOrNull(name: String): VectorWriter? = unsupported("fieldVector")
 
     override fun fieldVector(name: String): VectorWriter = fieldVectorOrNull(name) ?: error("missing vector: $name")
-    override fun get(name: String) = fieldVector(name)
 
     /**
      * @return a vector with the given name, creating/promoting if necessary

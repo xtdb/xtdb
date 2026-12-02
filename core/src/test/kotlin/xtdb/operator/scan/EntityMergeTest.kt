@@ -35,7 +35,7 @@ class EntityMergeTest {
         this["_system_from"].writeLong(ev.sysFrom)
         this["_valid_from"].writeLong(ev.key * 1000L + ev.tag)
         this["_valid_to"].writeLong(Long.MAX_VALUE)
-        this["op"]["delete"].writeNull()
+        this["op"].legVector("delete").writeNull()
         endRow()
     }
 

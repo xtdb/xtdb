@@ -5,6 +5,7 @@ import io.kotest.property.Arb
 import io.kotest.property.arbitrary.*
 import io.kotest.property.checkAll
 import kotlinx.coroutines.test.runTest
+import clojure.lang.RT
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.AfterEach
@@ -96,10 +97,20 @@ class DenseUnionVectorTest {
                 .fieldVector("a", UNION_TYPE, false)
                 .legVector("i64", I64_TYPE, false)
 
-            val aLeg = duv.legVector("struct")["a"]
+            val aLeg = duv.legVector("struct").fieldVector("a")
             assertEquals(I64, aLeg.legVector("i64").type)
             assertNull(aLeg.legVectorOrNull("utf8"))
             assertThrows<UnsupportedOperationException> { aLeg.fieldVectorOrNull("i64") }
+        }
+    }
+
+    @Test
+    fun `a union's legs are looked up by name in Kotlin, not through Clojure's get`() {
+        DenseUnionVector(allocator).use { duv ->
+            duv.legVector("i64", I64_TYPE, false).writeLong(1)
+
+            assertEquals(listOf(1L), duv["i64"].asList)
+            assertNull(RT.get(duv, "i64"))
         }
     }
 

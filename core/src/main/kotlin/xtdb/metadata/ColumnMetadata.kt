@@ -32,9 +32,9 @@ import kotlin.reflect.KClass
 class ColumnMetadata(
     private val al: BufferAllocator, private val colsVec: VectorWriter, private val calculateBlooms: Boolean
 ) {
-    private val colNameVec = colsVec["col-name"]
-    private val rootColVec = colsVec["root-col?"]
-    private val countVec = colsVec["count"]
+    private val colNameVec = colsVec.fieldVector("col-name")
+    private val rootColVec = colsVec.fieldVector("root-col?")
+    private val countVec = colsVec.fieldVector("count")
 
     private fun writeNumericMetadata(minMax: DoubleMinMax?, type: KClass<out Numeric>) {
         if (minMax != null) {
