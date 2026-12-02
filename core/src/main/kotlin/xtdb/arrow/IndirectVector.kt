@@ -112,9 +112,6 @@ class IndirectVector(internal val inner: VectorReader, internal val sel: VectorI
     override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) =
         inner.sumInto(outVec, groupMapping, innerSel(sel, mask), mask)
 
-    override fun countInto(outVec: LongVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) =
-        inner.countInto(outVec, groupMapping, innerSel(sel, mask), mask)
-
     override fun squareInto(outVec: Vector): VectorReader = IndirectVector(inner.squareInto(outVec), sel)
 
     override fun sqrtInto(outVec: Vector): VectorReader = IndirectVector(inner.sqrtInto(outVec), sel)

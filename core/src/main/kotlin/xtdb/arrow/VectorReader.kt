@@ -187,18 +187,6 @@ interface VectorReader : ILookup, AutoCloseable {
      */
     fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask): Unit = unsupported("sumInto")
 
-    /**
-     * Adds one into [outVec]'s row `groupMapping[i]` for each row of [mask] whose value isn't null, with [sel] and [mask] as for [sumInto].
-     * [outVec] MUST already cover every group [groupMapping] names.
-     */
-    fun countInto(outVec: LongVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
-        for (i in 0 until mask.rowCount) {
-            if (mask.isSet(i) && !isNull(if (sel == null) i else sel[i])) {
-                val groupIdx = groupMapping.getInt(i)
-                outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
-            }
-        }
-    }
     fun squareInto(outVec: Vector): VectorReader = unsupported("squareInto")
     fun sqrtInto(outVec: Vector): VectorReader = unsupported("sqrtInto")
 }

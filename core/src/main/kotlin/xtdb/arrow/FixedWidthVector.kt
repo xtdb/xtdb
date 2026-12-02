@@ -11,7 +11,6 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import org.apache.arrow.vector.types.TimeUnit
 import xtdb.arrow.VectorType.Scalar
-import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.util.Hasher
 import java.nio.ByteBuffer
@@ -46,16 +45,6 @@ sealed class FixedWidthVector : MonoVector() {
     final override fun valueReader(): RowValueReader = FixedWidthRows(this)
 
     override fun notNull(sel: IntArray?, mask: Mask): Mask = notNullBits(validityBuffer, valueCount, sel, mask)
-
-    final override fun countInto(outVec: LongVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
-        val validity = validityBuffer
-        for (i in 0 until mask.rowCount) {
-            if (mask.isSet(i) && (validity == null || validity.getBoolean(if (sel == null) i else sel[i]))) {
-                val groupIdx = groupMapping.getInt(i)
-                outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
-            }
-        }
-    }
 
     final override fun writeUndefined() {
         val idx = nextIdx()
