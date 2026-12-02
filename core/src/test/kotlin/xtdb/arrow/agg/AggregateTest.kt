@@ -12,6 +12,7 @@ import xtdb.arrow.*
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Companion.F64
 import xtdb.arrow.VectorType.Companion.I32
+import xtdb.arrow.VectorType.Companion.I64
 import xtdb.arrow.VectorType.Companion.maybe
 import xtdb.arrow.VectorType.Companion.scalar
 import org.apache.arrow.vector.types.TimeUnit
@@ -395,6 +396,51 @@ class AggregateTest {
                     }
                 }
             }
+        }
+    }
+
+    private fun minMaxOf(valuesVec: VectorReader, mask: Mask): List<Any?> =
+        listOf(true, false).map { isMin ->
+            Vector.fromList(allocator, I32, List(mask.rowCount) { 0 }).use { groupMapping ->
+                FixedWidthMinMax("values", "out", maybe(I64), false, isMin).build(allocator, RelationReader.DUAL).use { agg ->
+                    agg.aggregate(RelationReader.from(mapOf("values" to valuesVec), mask.rowCount), groupMapping, mask)
+                    agg.openFinishedVector().use { it.getObject(0) }
+                }
+            }
+        }
+
+    @Test
+    fun `min and max of a selected run-end-encoded column read each row's run`() {
+        RunEndEncodedVector(allocator, LongVector(allocator, true)).use { valuesVec ->
+            listOf(5L to 2, null to 1, 9L to 2, 1L to 1).forEach { (v, len) -> valuesVec.writeRun(v, len) }
+
+            val notFirstRow = Mask.Builder(4).apply { add(1); add(2); add(3) }.build()
+            assertEquals(listOf(5L, 9L), minMaxOf(valuesVec.select(intArrayOf(5, 3, 2, 0)), notFirstRow))
+        }
+    }
+
+    @Test
+    fun `min and max of a union column skip its undefined slots`() {
+        DenseUnionVector(allocator).use { valuesVec ->
+            valuesVec.writeObject(3L)
+            valuesVec.writeUndefined()
+            valuesVec.writeObject(7L)
+
+            assertEquals(listOf(3L, 7L), minMaxOf(valuesVec, Mask.all(3)))
+        }
+    }
+
+    @Test
+    fun `min and max of a selected run-end-encoded union column read each row's run, skipping its undefined slots`() {
+        RunEndEncodedVector(allocator, DenseUnionVector(allocator)).use { valuesVec ->
+            valuesVec.writeRun(4L, 2)
+            valuesVec.writeUndefined()
+            valuesVec.writeUndefined()
+            valuesVec.writeRun(9, 1)
+            valuesVec.writeRun(1L, 1)
+
+            val notFirstRow = Mask.Builder(5).apply { add(1); add(2); add(3); add(4) }.build()
+            assertEquals(listOf(4L, 9L), minMaxOf(valuesVec.select(intArrayOf(5, 2, 4, 0, 3)), notFirstRow))
         }
     }
 }

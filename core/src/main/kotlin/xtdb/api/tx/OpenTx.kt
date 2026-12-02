@@ -461,12 +461,12 @@ class OpenTx
         private val validFromVec = tx.validFromVec
         private val validToVec = tx.validToVec
         private val opVec = tx.opVec
-        private val putVec by lazy(LazyThreadSafetyMode.NONE) { opVec.vectorFor("put", STRUCT_TYPE, false) }
-        private val deleteVec = opVec["delete"]
-        private val eraseVec = opVec["erase"]
+        private val putLeg by lazy(LazyThreadSafetyMode.NONE) { opVec.vectorFor("put", STRUCT_TYPE, false) }
+        private val deleteLeg = opVec["delete"]
+        private val eraseLeg = opVec["erase"]
 
         /** The document-column sink for a put: write the doc's columns here, between the id/valid-time writes and [endPut]. */
-        val putDocWriter: VectorWriter by lazy(LazyThreadSafetyMode.NONE) { putVec }
+        val putDocWriter: VectorWriter by lazy(LazyThreadSafetyMode.NONE) { putLeg }
 
         internal fun declareColumns(colNames: List<String>) {
             for (colName in colNames) putDocWriter.vectorFor(colName, NULL_TYPE, false)
@@ -522,7 +522,10 @@ class OpenTx
 
         private fun endOps(count: Int) = tx.endOps(count)
 
-        fun endPuts(count: Int) = endOps(count)
+        fun endPuts(count: Int) {
+            opVec.endLeg(putLeg, count)
+            endOps(count)
+        }
         fun endPut() = endPuts(1)
 
         /**
@@ -583,7 +586,8 @@ class OpenTx
          * - [count] valid times, via [writeValidTimes] / [writeValidTimeMicros] / [writeDefaultValidTime]
          */
         fun endDeletes(count: Int) {
-            repeat(count) { deleteVec.writeNull() }
+            repeat(count) { deleteLeg.writeNull() }
+            opVec.endLeg(deleteLeg, count)
             endOps(count)
         }
 
@@ -633,7 +637,8 @@ class OpenTx
          * - [count] ids, via either [writeId] / [writeIid]
          */
         fun endErases(count: Int) {
-            repeat(count) { eraseVec.writeNull() }
+            repeat(count) { eraseLeg.writeNull() }
+            opVec.endLeg(eraseLeg, count)
             endOps(count)
         }
 

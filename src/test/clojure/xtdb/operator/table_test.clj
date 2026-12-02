@@ -7,7 +7,8 @@
             [xtdb.time :as time]
             [xtdb.util :as util])
   (:import java.time.Duration
-           java.util.Map))
+           (java.util LinkedHashMap Map)
+           (xtdb.arrow DenseUnionVector ListVector Relation)))
 
 (t/use-fixtures :each tu/with-allocator tu/with-node)
 
@@ -178,6 +179,16 @@
            (tu/query-ra '[:table {:column {b nil}}]
                         {:with-types? true}))
         "nil value - #4075"))
+
+(t/deftest test-table-param-of-struct-and-null-elements
+  (let [al tu/*allocator*
+        els (DenseUnionVector. al)]
+    (doto els (.writeObject {"a" 1}) (.writeNull) (.writeObject {"a" 2}))
+
+    (let [table (doto (ListVector. al false els) (.endList))]
+      (t/is (= [{:a 1} {} {:a 2}]
+               (tu/query-ra '[:table {:param ?table}]
+                            {:args (Relation. al (doto (LinkedHashMap.) (.put "?table" table)) 1)}))))))
 
 (t/deftest test-table-with-map-params
   (t/is (= [{:a 4.2} {:b "1", :c 2, :a 0} {:b 2, :a 1}]

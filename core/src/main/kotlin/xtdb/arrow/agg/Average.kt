@@ -49,3 +49,48 @@ class Average(val fromName: FieldName, fromType: VectorType, override val colNam
         }
     }
 }
+
+internal fun Vector.divideInto(divisorVec: Vector, outVec: Vector): Vector =
+    when (this) {
+        is DoubleVector -> {
+            check(divisorVec is NumericVector) { "Cannot divide DoubleVector by ${divisorVec.arrowType}" }
+            check(outVec is DoubleVector) { "Cannot divide DoubleVector into ${outVec.arrowType}" }
+
+            repeat(valueCount) { idx ->
+                if (isNull(idx) || divisorVec.isNull(idx)) {
+                    outVec.writeNull()
+                } else {
+                    val dividend = getDouble(idx)
+                    val divisor = divisorVec.getAsDouble(idx)
+                    if (divisor == 0.0) outVec.writeNull() else outVec.writeDouble(dividend / divisor)
+                }
+            }
+
+            outVec
+        }
+
+        is DurationVector -> {
+            check(divisorVec is IntegerVector) { "Cannot divide DurationVector by ${divisorVec.arrowType}" }
+            check(outVec is DurationVector) { "Cannot divide DurationVector into ${outVec.arrowType}" }
+
+            repeat(valueCount) { idx ->
+                if (isNull(idx) || divisorVec.isNull(idx)) {
+                    outVec.writeNull()
+                } else {
+                    val dividend = getLong(idx)
+                    val divisor = divisorVec.getAsLong(idx)
+                    if (divisor == 0L) outVec.writeNull() else outVec.writeLong(dividend / divisor)
+                }
+            }
+
+            outVec
+        }
+
+        is ByteVector, is ShortVector, is IntVector, is LongVector, is FloatVector, is DecimalVector,
+        is DateDayVector, is DateMilliVector, is TimestampLocalVector, is TimestampTzVector,
+        is FixedSizeBinaryVector, is Time32Vector, is Time64Vector,
+        is IntervalYearMonthVector, is IntervalDayTimeVector, is IntervalMonthDayNanoVector,
+        is NullVector, is VariableWidthVector, is ExtensionVector, is BitVector,
+        is ListVector, is FixedSizeListVector, is StructVector, is MapVector,
+        is DenseUnionVector, is RunEndEncodedVector -> unsupported("divideInto")
+    }

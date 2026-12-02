@@ -82,6 +82,7 @@ internal class SourceLogTxIndexer(
     internal inner class ForTx(private val txOpsRdr: VectorReader, private val opts: TxOpts) {
 
         private fun OpenTx.applyPutDocs(opIdx: Int) {
+            val legIdx = txOpsRdr.getLegOffset(opIdx)
             val putLeg = txOpsRdr.vectorFor("put-docs")
             val iidsRdr = putLeg.vectorFor("iids")
             val iidRdr = iidsRdr.listElements
@@ -89,11 +90,12 @@ internal class SourceLogTxIndexer(
             val validFromRdr = putLeg.vectorFor("_valid_from")
             val validToRdr = putLeg.vectorFor("_valid_to")
 
-            val legName = docsRdr.getLeg(opIdx) ?: error("put-docs leg missing for op $opIdx")
+            val legName = docsRdr.getLeg(legIdx) ?: error("put-docs leg missing for op $opIdx")
             val table = fromSchemaAndTable(legName)
             checkNotForbidden(table)
 
             val tableDocsRdr = docsRdr.vectorFor(legName)
+            val tableIdx = docsRdr.getLegOffset(legIdx)
             val docRdr = tableDocsRdr.listElements
             val ks = docRdr.keyNames ?: emptySet()
 
@@ -108,18 +110,18 @@ internal class SourceLogTxIndexer(
                 )
             }
 
-            val docStartIdx = tableDocsRdr.getListStartIndex(opIdx)
-            val docCount = tableDocsRdr.getListCount(opIdx)
+            val docStartIdx = tableDocsRdr.getListStartIndex(tableIdx)
+            val docCount = tableDocsRdr.getListCount(tableIdx)
 
             val docCols = ks.filter { it != "_valid_from" && it != "_valid_to" }.associateWith { docRdr.vectorFor(it) }
 
-            val idRdr = if (iidsRdr.isNull(opIdx)) docRdr.vectorFor("_id") else null
+            val idRdr = if (iidsRdr.isNull(legIdx)) docRdr.vectorFor("_id") else null
 
             val rowVfRdr = docRdr.vectorForOrNull("_valid_from")?.also { assertTimestampColType("_valid_from", it) }
             val rowVtRdr = docRdr.vectorForOrNull("_valid_to")?.also { assertTimestampColType("_valid_to", it) }
 
-            val validFrom = if (validFromRdr.isNull(opIdx)) opts.systemTime else validFromRdr.getLong(opIdx)
-            val validTo = if (validToRdr.isNull(opIdx)) Long.MAX_VALUE else validToRdr.getLong(opIdx)
+            val validFrom = if (validFromRdr.isNull(legIdx)) opts.systemTime else validFromRdr.getLong(legIdx)
+            val validTo = if (validToRdr.isNull(legIdx)) Long.MAX_VALUE else validToRdr.getLong(legIdx)
 
             val liveTable = table(table)
             crashLogger.withCrashLog(
@@ -135,7 +137,7 @@ internal class SourceLogTxIndexer(
                 if (idRdr != null)
                     repeat(docCount) { liveTable.writeIid(idRdr.getObject(docStartIdx + it).asIid) }
                 else
-                    liveTable.writeIids(iidRdr, iidsRdr.getListStartIndex(opIdx), docCount)
+                    liveTable.writeIids(iidRdr, iidsRdr.getListStartIndex(legIdx), docCount)
 
                 liveTable.writeValidTimes(rowVfRdr, rowVtRdr, docStartIdx, docCount, validFrom, validTo)
 
@@ -150,6 +152,7 @@ internal class SourceLogTxIndexer(
 
 
         private fun OpenTx.applyDeleteDocs(opIdx: Int) {
+            val legIdx = txOpsRdr.getLegOffset(opIdx)
             val deleteLeg = txOpsRdr.vectorFor("delete-docs")
             val tableRdr = deleteLeg.vectorFor("table")
             val iidsRdr = deleteLeg.vectorFor("iids")
@@ -157,7 +160,7 @@ internal class SourceLogTxIndexer(
             val validFromRdr = deleteLeg.vectorFor("_valid_from")
             val validToRdr = deleteLeg.vectorFor("_valid_to")
 
-            val table = fromSchemaAndTable(tableRdr.getObject(opIdx) as String)
+            val table = fromSchemaAndTable(tableRdr.getObject(legIdx) as String)
             checkNotForbidden(table)
 
             val openTxTable = table(table)
@@ -169,24 +172,25 @@ internal class SourceLogTxIndexer(
                 txOpsRdr = txOpsRdr,
                 data = mapOf("table" to table, "tx-key" to opts.txKey, "tx-op-idx" to opIdx),
             ) {
-                val validFrom = if (validFromRdr.isNull(opIdx)) opts.systemTime else validFromRdr.getLong(opIdx)
-                val validTo = if (validToRdr.isNull(opIdx)) Long.MAX_VALUE else validToRdr.getLong(opIdx)
-                val iidCount = iidsRdr.getListCount(opIdx)
+                val validFrom = if (validFromRdr.isNull(legIdx)) opts.systemTime else validFromRdr.getLong(legIdx)
+                val validTo = if (validToRdr.isNull(legIdx)) Long.MAX_VALUE else validToRdr.getLong(legIdx)
+                val iidCount = iidsRdr.getListCount(legIdx)
                 if (iidCount == 0) return@withCrashLog
 
-                openTxTable.writeIids(iidRdr, iidsRdr.getListStartIndex(opIdx), iidCount)
+                openTxTable.writeIids(iidRdr, iidsRdr.getListStartIndex(legIdx), iidCount)
                 openTxTable.writeValidTimes(null, null, 0, iidCount, validFrom, validTo)
                 openTxTable.endDeletes(iidCount)
             }
         }
 
         private fun OpenTx.applyEraseDocs(opIdx: Int) {
+            val legIdx = txOpsRdr.getLegOffset(opIdx)
             val eraseLeg = txOpsRdr.vectorFor("erase-docs")
             val tableRdr = eraseLeg.vectorFor("table")
             val iidsRdr = eraseLeg.vectorFor("iids")
             val iidRdr = iidsRdr.listElements
 
-            val table = fromSchemaAndTable(tableRdr.getObject(opIdx) as String)
+            val table = fromSchemaAndTable(tableRdr.getObject(legIdx) as String)
             checkNotForbidden(table)
 
             val liveTable = table(table)
@@ -198,16 +202,17 @@ internal class SourceLogTxIndexer(
                 txOpsRdr = txOpsRdr,
                 data = mapOf("table" to table, "tx-key" to opts.txKey, "tx-op-idx" to opIdx),
             ) {
-                val iidCount = iidsRdr.getListCount(opIdx)
+                val iidCount = iidsRdr.getListCount(legIdx)
                 if (iidCount == 0) return@withCrashLog
 
-                liveTable.writeIids(iidRdr, iidsRdr.getListStartIndex(opIdx), iidCount)
+                liveTable.writeIids(iidRdr, iidsRdr.getListStartIndex(legIdx), iidCount)
                 repeat(iidCount) { liveTable.writeValidTimeMicros(Long.MIN_VALUE, Long.MAX_VALUE) }
                 liveTable.endErases(iidCount)
             }
         }
 
         private fun OpenTx.applyPatchDocs(opIdx: Int) {
+            val legIdx = txOpsRdr.getLegOffset(opIdx)
             val patchLeg = txOpsRdr.vectorFor("patch-docs")
             val iidsRdr = patchLeg.vectorFor("iids")
             val iidRdr = iidsRdr.listElements
@@ -215,9 +220,10 @@ internal class SourceLogTxIndexer(
             val validFromRdr = patchLeg.vectorFor("_valid_from")
             val validToRdr = patchLeg.vectorFor("_valid_to")
 
-            val legName = docsRdr.getLeg(opIdx) ?: error("patch-docs leg missing for op $opIdx")
+            val legName = docsRdr.getLeg(legIdx) ?: error("patch-docs leg missing for op $opIdx")
             val tableRef = fromSchemaAndTable(legName)
             val tableDocsRdr = docsRdr.vectorFor(legName)
+            val tableIdx = docsRdr.getLegOffset(legIdx)
             val docRdr = tableDocsRdr.listElements
             val ks = docRdr.keyNames ?: emptySet()
 
@@ -236,15 +242,15 @@ internal class SourceLogTxIndexer(
                 // the SQL planner writes the start-of-time µs sentinel explicitly (see sql.clj
                 // #visitPatchStatementValidTimePortion).
                 val validFrom: InstantMicros =
-                    if (validFromRdr.isNull(opIdx)) opts.systemTime else validFromRdr.getLong(opIdx)
+                    if (validFromRdr.isNull(legIdx)) opts.systemTime else validFromRdr.getLong(legIdx)
 
                 val validTo: InstantMicros =
-                    if (validToRdr.isNull(opIdx)) Long.MAX_VALUE else validToRdr.getLong(opIdx)
+                    if (validToRdr.isNull(legIdx)) Long.MAX_VALUE else validToRdr.getLong(legIdx)
 
-                val iidCount = iidsRdr.getListCount(opIdx)
+                val iidCount = iidsRdr.getListCount(legIdx)
 
-                iidRdr.openRange(allocator, iidsRdr.getListStartIndex(opIdx), iidCount).use { iids ->
-                    docRdr.openRange(allocator, tableDocsRdr.getListStartIndex(opIdx), tableDocsRdr.getListCount(opIdx))
+                iidRdr.openRange(allocator, iidsRdr.getListStartIndex(legIdx), iidCount).use { iids ->
+                    docRdr.openRange(allocator, tableDocsRdr.getListStartIndex(tableIdx), tableDocsRdr.getListCount(tableIdx))
                         .use { docVec ->
                             val docs = RelationReader.from(mapOf("_iid" to iids, "doc" to docVec), iidCount)
 
@@ -280,17 +286,18 @@ internal class SourceLogTxIndexer(
         }
 
         private fun OpenTx.applySql(opIdx: Int) {
+            val legIdx = txOpsRdr.getLegOffset(opIdx)
             val sqlLeg = txOpsRdr.vectorFor("sql")
             val queryRdr = sqlLeg.vectorFor("query")
             val argsRdr = sqlLeg.vectorFor("args")
             val qOpts = QueryOpts(opts.currentTime, opts.defaultTz)
 
-            val queryStr = queryRdr.getObject(opIdx) as String
+            val queryStr = queryRdr.getObject(legIdx) as String
 
             wrapAnomaly(mapOf("sql" to queryStr, "tx-op-idx" to opIdx, "tx-key" to opts.txKey)) {
                 val argsLoader: Relation.ILoader? =
-                    if (argsRdr.isNull(opIdx)) null
-                    else Relation.streamLoader(allocator, argsRdr.getObject(opIdx) as ByteArray)
+                    if (argsRdr.isNull(legIdx)) null
+                    else Relation.streamLoader(allocator, argsRdr.getObject(legIdx) as ByteArray)
 
                 argsLoader.use {
                     tracer.withSpan("xtdb.transaction.sql") { span ->

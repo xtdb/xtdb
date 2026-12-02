@@ -108,7 +108,6 @@ sealed class Vector : VectorReader, VectorWriter {
     }
 
     override fun rowCopier(dest: VectorWriter): RowCopier {
-        if (dest is DenseUnionVector.LegVector) return dest.rowCopierFrom(this)
         if (dest is DenseUnionVector) return dest.rowCopier0(this)
 
         check(dest is Vector) { "can only copy to another Vector, got ${dest::class}" }
@@ -119,14 +118,6 @@ sealed class Vector : VectorReader, VectorWriter {
     }
 
     internal abstract fun rowCopier0(src: VectorReader): RowCopier
-
-    /**
-     * Divides this vector by [divisorVec] and writes the result into [outVec].
-     * Returns null for any element where the divisor is zero (to avoid NaN).
-     */
-    open fun divideInto(divisorVec: Vector, outVec: Vector): Vector = unsupported("divideInto")
-    override fun squareInto(outVec: Vector): Vector = unsupported("squareInto")
-    override fun sqrtInto(outVec: Vector): Vector = unsupported("sqrtInto")
 
     abstract override fun openSlice(al: BufferAllocator): Vector
     override fun openDirectSlice(al: BufferAllocator) = openSlice(al)

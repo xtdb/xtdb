@@ -11,7 +11,6 @@ import xtdb.TaggedValue
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Companion.fromLegs
-import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.arrow.metadata.MetadataFlavour.Companion.translatingRows
 import xtdb.api.error.Unsupported
@@ -58,208 +57,19 @@ class DenseUnionVector private constructor(
     private val names = legNames.toMutableList()
     private val legVectors = legVectors.toMutableList()
 
+    private var legsEnded = IntArray(legVectors.size) { legVectors[it].valueCount }
+
+    private fun reseedLegsEnded() {
+        legsEnded = IntArray(legVectors.size) { legVectors[it].valueCount }
+    }
+
     override val vectors: Iterable<Vector> get() = legVectors
     override val childFields get() = legVectors.mapIndexed { typeId, leg -> leg.toField(names[typeId]) }
-
-    internal class LegReader(
-        override val valueCount: Int,
-        private val typeBuffer: ExtensibleBuffer, private val offsetBuffer: ExtensibleBuffer,
-        private val closeBuffers: Boolean,
-        val typeId: Byte, val inner: VectorReader, val nested: Boolean = false
-    ) : VectorReader {
-        override val nullable get() = inner.nullable
-        override val arrowType: ArrowType get() = inner.arrowType
-        override fun toField(name: String) = inner.toField(name)
-        override val childFields get() = inner.childFields
-        override val type: VectorType get() = inner.type
-
-        private fun unionTypeId(idx: Int) = typeBuffer.getByte(idx)
-        fun getOffset(idx: Int) = offsetBuffer.getInt(idx)
-
-        override fun isNull(idx: Int) = unionTypeId(idx) != typeId || inner.isNull(getOffset(idx))
-        override fun getBoolean(idx: Int) = inner.getBoolean(getOffset(idx))
-        override fun getByte(idx: Int) = inner.getByte(getOffset(idx))
-        override fun getShort(idx: Int) = inner.getShort(getOffset(idx))
-        override fun getInt(idx: Int) = inner.getInt(getOffset(idx))
-        override fun getLong(idx: Int) = inner.getLong(getOffset(idx))
-        override fun getFloat(idx: Int) = inner.getFloat(getOffset(idx))
-        override fun getDouble(idx: Int) = inner.getDouble(getOffset(idx))
-        override fun getAsLong(idx: Int) = inner.getAsLong(getOffset(idx))
-        override fun getAsDouble(idx: Int) = inner.getAsDouble(getOffset(idx))
-        override fun getBytes(idx: Int): ByteBuffer = inner.getBytes(getOffset(idx))
-        override fun getObject(idx: Int, keyFn: IKeyFn<*>) = inner.getObject(getOffset(idx), keyFn)
-
-        override fun hashCode(idx: Int, hasher: Hasher) = inner.hashCode(getOffset(idx), hasher)
-
-        override val listElements get() = inner.listElements
-
-        override fun getListCount(idx: Int) = inner.getListCount(getOffset(idx))
-        override fun getListStartIndex(idx: Int) = inner.getListStartIndex(getOffset(idx))
-
-        override val keyNames: Set<String>? get() = inner.keyNames
-        override val legNames get() = inner.legNames
-
-        override val mapKeys get() = inner.mapKeys
-        override val mapValues get() = inner.mapValues
-
-        override fun getLeg(idx: Int) = inner.getLeg(getOffset(idx))
-
-        override fun rowCopier(dest: VectorWriter): RowCopier {
-            val innerCopier = inner.rowCopier(dest)
-            return RowCopier { srcIdx -> innerCopier.copyRow(getOffset(srcIdx)) }
-        }
-
-        override fun valueReader(): RowValueReader {
-            val inner = inner.valueReader()
-            val offLegReader = ValueReader.ForVector(this)
-
-            return object : RowValueReader {
-                lateinit var rdr: ValueReader
-
-                private val rowCount = valueCount
-                override fun hasNext() = pos + 1 < rowCount
-
-                override var pos: Int = -1
-                    set(value) {
-                        field = value
-                        rdr =
-                            if (unionTypeId(value) == typeId) inner.also { it.pos = getOffset(value) }
-                            else offLegReader.also { it.pos = value }
-                    }
-
-                override val leg get() = rdr.leg
-                override val isNull get() = rdr.isNull
-                override fun readBoolean() = rdr.readBoolean()
-                override fun readByte() = rdr.readByte()
-                override fun readShort() = rdr.readShort()
-                override fun readInt() = rdr.readInt()
-                override fun readLong() = rdr.readLong()
-                override fun readFloat() = rdr.readFloat()
-                override fun readDouble() = rdr.readDouble()
-                override fun readAsLong() = rdr.readAsLong()
-                override fun readAsDouble() = rdr.readAsDouble()
-                override fun readBytes() = rdr.readBytes()
-                override fun readObject(keyFn: IKeyFn<*>) = rdr.readObject(keyFn)
-                override fun readList() = rdr.readList()
-                override fun readStruct() = rdr.readStruct()
-            }
-        }
-
-        override fun select(idxs: IntArray): VectorReader =
-            inner.select(IntArray(idxs.size) { selIdx -> getOffset(idxs[selIdx]) })
-
-        override fun openSlice(al: BufferAllocator): VectorReader = safelyOpening {
-            val typeSlice = open { typeBuffer.openSlice(al) }
-            val offsetSlice = open { offsetBuffer.openSlice(al) }
-            val innerSlice = open { inner.openSlice(al) }
-            LegReader(valueCount, typeSlice, offsetSlice, true, typeId, innerSlice, nested)
-        }
-
-        /**
-         * The leg's flavours read the leg's rows, while this reader's rows are the union's,
-         * so a mask or selection over the union's rows reaches them as the leg rows it selects.
-         */
-        override val metadataFlavours: Collection<MetadataFlavour>
-            get() = inner.metadataFlavours.map { it.translatingRows(::legMask, ::legSel) }
-
-        private fun legSel(sel: IntArray): IntArray {
-            val legRows = IntArray(sel.size)
-            var n = 0
-            for (idx in sel) if (unionTypeId(idx) == typeId) legRows[n++] = getOffset(idx)
-            return legRows.copyOf(n)
-        }
-
-        private fun legMask(mask: Mask): Mask {
-            val legRowCount = inner.valueCount
-            if (mask.cardinality == mask.rowCount) return Mask.all(legRowCount)
-
-            val legRows = BitSet()
-            repeat(mask.rowCount) { idx ->
-                if (mask.isSet(idx) && unionTypeId(idx) == typeId) legRows.set(getOffset(idx))
-            }
-
-            // `toLongArray` drops trailing zero words, so pad back out to the one word per 64 leg rows that `ofWords` requires
-            return Mask.ofWords(legRows.toLongArray().copyOf((legRowCount + 63) ushr 6), legRowCount)
-        }
-
-        override fun close() {
-            if (closeBuffers) {
-                typeBuffer.close()
-                offsetBuffer.close()
-                inner.close()
-            }
-        }
-
-        override val asList get() = inner.asList
-    }
-
-    internal inner class LegVector(
-        internal val typeId: Byte, internal val inner: VectorWriter, private val nested: Boolean = false,
-        internal val reader: LegReader = LegReader(valueCount, typeBuffer, offsetBuffer, false, typeId, inner, nested)
-    ) : VectorReader by reader, VectorWriter {
-
-        override val listElements get() = inner.listElements
-
-        override fun vectorForOrNull(name: String) =
-            inner.vectorForOrNull(name)?.let { LegVector(typeId, it, true) }
-
-        override fun vectorFor(name: String) = vectorForOrNull(name) ?: error("missing vector: $name")
-        override fun get(name: String) = vectorFor(name)
-
-        override fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean) =
-            LegVector(typeId, inner.vectorFor(name, arrowType, nullable), true)
-
-        override val mapKeys get() = inner.mapKeys
-        override val mapValues get() = inner.mapValues
-
-        private fun writeValueThen(): VectorWriter {
-            if (!nested) appendSlot(typeId, inner.valueCount)
-
-            return inner
-        }
-
-        override fun ensureCapacity(valueCount: Int) = inner.ensureCapacity(valueCount)
-
-        override fun writeUndefined() = writeValueThen().writeUndefined()
-        override fun writeNull() = writeValueThen().writeNull()
-
-        override fun writeBoolean(v: Boolean) = writeValueThen().writeBoolean(v)
-        override fun writeByte(v: Byte) = writeValueThen().writeByte(v)
-        override fun writeShort(v: Short) = writeValueThen().writeShort(v)
-        override fun writeInt(v: Int) = writeValueThen().writeInt(v)
-        override fun writeLong(v: Long) = writeValueThen().writeLong(v)
-        override fun writeFloat(v: Float) = writeValueThen().writeFloat(v)
-        override fun writeDouble(v: Double) = writeValueThen().writeDouble(v)
-
-        override fun writeBytes(v: ByteBuffer) = writeValueThen().writeBytes(v)
-        override fun writeObject(obj: Any?) = writeValueThen().writeObject(obj)
-
-        override fun writeValue0(v: ValueReader) = writeValueThen().writeValue0(v)
-
-        override fun endStruct() = writeValueThen().endStruct()
-
-        override fun getListElements(arrowType: ArrowType, nullable: Boolean) = inner.getListElements(arrowType, nullable)
-        override fun endList() = writeValueThen().endList()
-
-        override fun getMapKeys(arrowType: ArrowType, nullable: Boolean) = inner.getMapKeys(arrowType, nullable)
-        override fun getMapValues(arrowType: ArrowType, nullable: Boolean) = inner.getMapValues(arrowType, nullable)
-
-        override fun openSlice(al: BufferAllocator) = reader.openSlice(al)
-        override fun valueReader() = reader.valueReader()
-
-        fun rowCopierFrom(src: VectorReader): RowCopier {
-            val innerCopier = src.rowCopier(inner)
-            return RowCopier { srcIdx -> writeValueThen(); innerCopier.copyRow(srcIdx) }
-        }
-
-        override fun clear() = inner.clear()
-        override fun close() = reader.close()
-    }
 
     override fun getTypeId(idx: Int) = typeBuffer.getByte(idx)
     internal fun typeIds() = (0 until valueCount).map { typeBuffer.getByte(it) }
 
-    internal fun getOffset(idx: Int) = offsetBuffer.getInt(idx)
+    override fun getLegOffset(idx: Int) = offsetBuffer.getInt(idx)
     internal fun offsets() = (0 until valueCount).map { offsetBuffer.getInt(it) }
 
     internal val legCount get() = legVectors.size
@@ -267,18 +77,18 @@ class DenseUnionVector private constructor(
 
     private fun leg(idx: Int) = getTypeId(idx).takeIf { it >= 0 }?.let { legVectors[it.toInt()] }
 
-    override fun isNull(idx: Int) = leg(idx)?.isNull(getOffset(idx)) ?: true
+    override fun isNull(idx: Int) = leg(idx)?.isNull(getLegOffset(idx)) ?: true
 
-    override fun getBoolean(idx: Int): Boolean = leg(idx)!!.getBoolean(getOffset(idx))
-    override fun getByte(idx: Int): Byte = leg(idx)!!.getByte(getOffset(idx))
-    override fun getShort(idx: Int): Short = leg(idx)!!.getShort(getOffset(idx))
-    override fun getInt(idx: Int): Int = leg(idx)!!.getInt(getOffset(idx))
-    override fun getLong(idx: Int): Long = leg(idx)!!.getLong(getOffset(idx))
-    override fun getFloat(idx: Int): Float = leg(idx)!!.getFloat(getOffset(idx))
-    override fun getDouble(idx: Int): Double = leg(idx)!!.getDouble(getOffset(idx))
-    override fun getAsLong(idx: Int): Long = leg(idx)!!.getAsLong(getOffset(idx))
-    override fun getAsDouble(idx: Int): Double = leg(idx)!!.getAsDouble(getOffset(idx))
-    override fun getBytes(idx: Int): ByteBuffer = leg(idx)!!.getBytes(getOffset(idx))
+    override fun getBoolean(idx: Int): Boolean = leg(idx)!!.getBoolean(getLegOffset(idx))
+    override fun getByte(idx: Int): Byte = leg(idx)!!.getByte(getLegOffset(idx))
+    override fun getShort(idx: Int): Short = leg(idx)!!.getShort(getLegOffset(idx))
+    override fun getInt(idx: Int): Int = leg(idx)!!.getInt(getLegOffset(idx))
+    override fun getLong(idx: Int): Long = leg(idx)!!.getLong(getLegOffset(idx))
+    override fun getFloat(idx: Int): Float = leg(idx)!!.getFloat(getLegOffset(idx))
+    override fun getDouble(idx: Int): Double = leg(idx)!!.getDouble(getLegOffset(idx))
+    override fun getAsLong(idx: Int): Long = leg(idx)!!.getAsLong(getLegOffset(idx))
+    override fun getAsDouble(idx: Int): Double = leg(idx)!!.getAsDouble(getLegOffset(idx))
+    override fun getBytes(idx: Int): ByteBuffer = leg(idx)!!.getBytes(getLegOffset(idx))
 
     override fun ensureCapacity(valueCount: Int) {
         typeBuffer.ensureCapacity(valueCount.toLong())
@@ -293,10 +103,43 @@ class DenseUnionVector private constructor(
         valueCount = idx + 1
     }
 
+    private fun endLeg(typeId: Int, count: Int) {
+        val legStart = legsEnded[typeId]
+        val leg = legVectors[typeId]
+        check(legStart + count <= leg.valueCount) {
+            "can't end $count more row(s) of leg ${names[typeId]}: $legStart of its ${leg.valueCount} already ended"
+        }
+
+        val start = valueCount
+        ensureCapacity(start + count)
+        repeat(count) { i ->
+            typeBuffer[start + i] = typeId.toByte()
+            offsetBuffer[start + i] = legStart + i
+        }
+
+        legsEnded[typeId] = legStart + count
+        valueCount = start + count
+    }
+
+    /**
+     * Appends [count] slots pointing at [leg]'s next [count] rows not yet pointed at, in order.
+     *
+     * [leg] is one of this union's own leg vectors, as from [vectorFor]: write the values into it first, then end them here.
+     * Throws if [leg] holds fewer than [count] such rows.
+     */
+    @JvmOverloads
+    fun endLeg(leg: VectorWriter, count: Int = 1) {
+        val typeId = legVectors.indexOfFirst { it === leg }
+        require(typeId >= 0) { "not a leg of this union" }
+        endLeg(typeId, count)
+    }
+
     override fun writeUndefined() = appendSlot(-1, 0)
 
     override fun writeNull() {
-        legWriter(NULL_TYPE, true).writeNull()
+        val typeId = legTypeIdFor(NULL_TYPE.toLeg(), NULL_TYPE, true)
+        legVectors[typeId].writeNull()
+        endLeg(typeId, 1)
     }
 
     override fun getObject(idx: Int, keyFn: IKeyFn<*>): Any? {
@@ -304,17 +147,33 @@ class DenseUnionVector private constructor(
         check(typeId >= 0) { "no leg for index $idx" }
         val legName = names[typeId]
         val leg = legVectors[typeId]
-        val value = leg.getObject(getOffset(idx), keyFn)
+        val value = leg.getObject(getLegOffset(idx), keyFn)
 
         return if (legName == leg.arrowType.toLeg()) value else TaggedValue(legName.kw, value)
     }
 
-    override fun writeObject(obj: Any?) =
-        legWriter(obj.toArrowType(), false).writeObject(obj)
+    override fun writeObject(obj: Any?) {
+        val typeId = if (obj is TaggedValue) {
+            val value = obj.value
+            legTypeIdFor(obj.tag.sym.toString(), value.toArrowType(), value == null)
+                .also { legVectors[it].writeObject(value) }
+        } else {
+            val arrowType = obj.toArrowType()
+            legTypeIdFor(arrowType.toLeg(), arrowType, false)
+                .also { legVectors[it].writeObject(obj) }
+        }
+
+        endLeg(typeId, 1)
+    }
 
     // DUV overrides the nullable one because DUVs themselves can't be null.
     override fun writeValue(v: ValueReader) {
-        vectorFor(v.leg!!).writeValue(v)
+        val name = v.leg!!
+        val typeId = names.indexOf(name)
+        check(typeId >= 0) { "missing vector: $name" }
+
+        legVectors[typeId].writeValue(v)
+        endLeg(typeId, 1)
     }
 
     override fun writeValue0(v: ValueReader) = throw UnsupportedOperationException()
@@ -323,30 +182,30 @@ class DenseUnionVector private constructor(
 
     override val legNames: Set<String> get() = names.toCollection(linkedSetOf())
 
-    override fun vectorForOrNull(name: String): VectorWriter? {
-        val typeId = names.indexOf(name)
-        return if (typeId < 0) null else LegVector(typeId.toByte(), legVectors[typeId])
-    }
+    /** The leg named [name], in the leg's own rows: union row `idx` is its row `getLegOffset(idx)`, when `getTypeId(idx)` is this leg's. */
+    override fun vectorForOrNull(name: String): Vector? = names.indexOf(name).takeIf { it >= 0 }?.let { legVectors[it] }
 
-    private fun legVectorFor(name: String, arrowType: ArrowType, nullable: Boolean): LegVector {
+    private fun legTypeIdFor(name: String, arrowType: ArrowType, nullable: Boolean): Int {
         val existing = names.indexOf(name)
         if (existing >= 0) {
             val leg = legVectors[existing]
             if (leg.arrowType != arrowType) throw Unsupported("cannot promote DUV leg")
             leg.nullable = leg.nullable || nullable
 
-            return LegVector(existing.toByte(), leg)
+            return existing
         }
 
-        val typeId = legVectors.size.toByte()
-        val legVec = allocator.openVector(arrowType, nullable).also { names.add(name); legVectors.add(it) }
-        return LegVector(typeId, legVec)
+        val typeId = legVectors.size
+        allocator.openVector(arrowType, nullable).also { names.add(name); legVectors.add(it) }
+        legsEnded = legsEnded.copyOf(typeId + 1)
+        return typeId
     }
 
-    override fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean): VectorWriter = legVectorFor(name, arrowType, nullable)
-    fun vectorFor(arrowType: ArrowType, nullable: Boolean) = vectorFor(arrowType.toLeg(), arrowType, nullable)
+    /** The leg named [name], creating it, or making it nullable, without appending a slot: write to it, then [endLeg] it. */
+    override fun vectorFor(name: String, arrowType: ArrowType, nullable: Boolean): Vector =
+        legVectors[legTypeIdFor(name, arrowType, nullable)]
 
-    private fun legWriter(arrowType: ArrowType, nullable: Boolean) = vectorFor(arrowType.toLeg(), arrowType, nullable)
+    fun vectorFor(arrowType: ArrowType, nullable: Boolean) = vectorFor(arrowType.toLeg(), arrowType, nullable)
 
     override fun valueReader(): RowValueReader {
         val legReaders = Array(legVectors.size) { legVectors[it].valueReader() }
@@ -368,7 +227,7 @@ class DenseUnionVector private constructor(
                         legReader = absentReader.also { it.pos = value }
                     } else {
                         leg = names[typeId]
-                        legReader = legReaders[typeId].also { it.pos = getOffset(value) }
+                        legReader = legReaders[typeId].also { it.pos = getLegOffset(value) }
                     }
                 }
 
@@ -391,140 +250,170 @@ class DenseUnionVector private constructor(
 
     override val metadataFlavours: Collection<MetadataFlavour>
         get() = legVectors.flatMapIndexed { typeId, leg ->
-            LegVector(typeId.toByte(), leg).metadataFlavours
+            leg.metadataFlavours.map { flavour ->
+                flavour.translatingRows({ legMask(typeId.toByte(), it) }, { legSel(typeId.toByte(), it) })
+            }
         }
 
-    override fun hashCode(idx: Int, hasher: Hasher) = leg(idx)!!.hashCode(getOffset(idx), hasher)
+    private fun legSel(typeId: Byte, sel: IntArray): IntArray {
+        val legRows = IntArray(sel.size)
+        var n = 0
+        for (idx in sel) if (getTypeId(idx) == typeId) legRows[n++] = getLegOffset(idx)
+        return legRows.copyOf(n)
+    }
+
+    private fun legMask(typeId: Byte, mask: Mask): Mask {
+        val legRowCount = legVectors[typeId.toInt()].valueCount
+        if (mask.cardinality == mask.rowCount) return Mask.all(legRowCount)
+
+        val legRows = BitSet()
+        repeat(mask.rowCount) { idx ->
+            if (mask.isSet(idx) && getTypeId(idx) == typeId) legRows.set(getLegOffset(idx))
+        }
+
+        // `toLongArray` drops trailing zero words, so pad back out to the one word per 64 leg rows that `ofWords` requires
+        return Mask.ofWords(legRows.toLongArray().copyOf((legRowCount + 63) ushr 6), legRowCount)
+    }
+
+    override fun hashCode(idx: Int, hasher: Hasher) = leg(idx)!!.hashCode(getLegOffset(idx), hasher)
 
     override fun rowCopier0(src: VectorReader): RowCopier =
-        when {
-            src is DenseUnionVector -> {
-                class LegCopier(val src: VectorReader, val dest: LegVector) {
-                    // TODO cut down on double rowCopiers here
-                    val copier = this.src.rowCopier(this.dest)
-                    val innerCopier = this.src.rowCopier(this.dest.inner)
+        when (src) {
+            is DenseUnionVector -> {
+                val destTypeIds = IntArray(src.legVectors.size) { srcTypeId ->
+                    val srcLeg = src.legVectors[srcTypeId]
+                    legTypeIdFor(src.names[srcTypeId], srcLeg.arrowType, srcLeg.nullable)
                 }
+                val legCopiers = Array(destTypeIds.size) { src.legVectors[it].rowCopier(legVectors[destTypeIds[it]]) }
 
                 object : RowCopier {
-                    val pairs = src.legVectors.mapIndexed { typeId, leg -> leg to legVectorFor(src.names[typeId], leg.arrowType, leg.nullable) }
-                    val destTypeIds = ByteArray(pairs.size) { pairs[it].second.typeId }
-                    val copiers = pairs.map { (srcLeg, destLeg) -> LegCopier(srcLeg, destLeg) }
-
                     override fun copyRow(srcIdx: Int) {
-                        val typeId = src.getTypeId(srcIdx).toInt()
-
-                        if (typeId < 0) writeUndefined() else copiers[typeId].copier.copyRow(src.getOffset(srcIdx))
+                        val srcTypeId = src.getTypeId(srcIdx).toInt()
+                        if (srcTypeId < 0) {
+                            writeUndefined()
+                        } else {
+                            legCopiers[srcTypeId].copyRow(src.getLegOffset(srcIdx))
+                            endLeg(destTypeIds[srcTypeId], 1)
+                        }
                     }
 
                     override fun copyRows(sel: IntArray) {
-                        val destTypeBuffer = this@DenseUnionVector.typeBuffer
-                        val destOffsetBuffer = this@DenseUnionVector.offsetBuffer
-
-                        val legSelSizes = IntArray(copiers.size)
+                        val legSelSizes = IntArray(legCopiers.size)
                         for (srcIdx in sel) {
                             val srcTypeId = src.getTypeId(srcIdx).toInt()
                             if (srcTypeId >= 0) legSelSizes[srcTypeId]++
                         }
 
-                        val legSels = Array(copiers.size) { IntArray(legSelSizes[it]) }
-                        val legSelIdxs = IntArray(copiers.size)
-                        val destOffsets = IntArray(copiers.size) { copiers[it].dest.inner.valueCount }
+                        val legSels = Array(legCopiers.size) { IntArray(legSelSizes[it]) }
+                        val legSelIdxs = IntArray(legCopiers.size)
 
-                        val destStart = this@DenseUnionVector.valueCount
+                        val destStart = valueCount
                         ensureCapacity(destStart + sel.size)
 
                         for ((i, srcIdx) in sel.withIndex()) {
                             val destIdx = destStart + i
                             val srcTypeId = src.getTypeId(srcIdx).toInt()
                             if (srcTypeId < 0) {
-                                destTypeBuffer[destIdx] = (-1).toByte()
-                                destOffsetBuffer[destIdx] = 0
+                                typeBuffer[destIdx] = (-1).toByte()
+                                offsetBuffer[destIdx] = 0
                             } else {
+                                val destTypeId = destTypeIds[srcTypeId]
                                 val legSelIdx = legSelIdxs[srcTypeId]++
-                                destTypeBuffer[destIdx] = destTypeIds[srcTypeId]
-                                destOffsetBuffer[destIdx] = destOffsets[srcTypeId] + legSelIdx
-                                legSels[srcTypeId][legSelIdx] = src.getOffset(srcIdx)
+                                typeBuffer[destIdx] = destTypeId.toByte()
+                                offsetBuffer[destIdx] = legsEnded[destTypeId] + legSelIdx
+                                legSels[srcTypeId][legSelIdx] = src.getLegOffset(srcIdx)
                             }
                         }
 
-                        copiers.forEachIndexed { srcTypeId, legCopier -> legCopier.innerCopier.copyRows(legSels[srcTypeId]) }
+                        legCopiers.forEachIndexed { srcTypeId, legCopier ->
+                            legCopier.copyRows(legSels[srcTypeId])
+                            legsEnded[destTypeIds[srcTypeId]] += legSelSizes[srcTypeId]
+                        }
 
-                        this@DenseUnionVector.valueCount = destStart + sel.size
+                        valueCount = destStart + sel.size
                     }
 
                     override fun copyRange(startIdx: Int, len: Int) {
-                        if (startIdx == 0 && len == src.valueCount) {
-                            val srcTypeBuffer = src.typeBuffer
-                            val destTypeBuffer = this@DenseUnionVector.typeBuffer
-                            val srcOffsetBuffer = src.offsetBuffer
-                            val destOffsetBuffer = this@DenseUnionVector.offsetBuffer
-                            val destOffsets = IntArray(pairs.size) { pairs[it].second.inner.valueCount }
+                        if (startIdx != 0 || len != src.valueCount) return copyRows(IntArray(len) { startIdx + it })
 
-                            val destStart = this@DenseUnionVector.valueCount
-                            ensureCapacity(destStart + len)
+                        val destStart = valueCount
+                        ensureCapacity(destStart + len)
 
-                            repeat(len) { srcIdx ->
-                                val destIdx = destStart + srcIdx
-                                val srcTypeId = srcTypeBuffer.getByte(srcIdx).toInt()
-                                if (srcTypeId < 0) {
-                                    destTypeBuffer[destIdx] = (-1).toByte()
-                                    destOffsetBuffer[destIdx] = 0
-                                } else {
-                                    destTypeBuffer[destIdx] = destTypeIds[srcTypeId]
-                                    destOffsetBuffer[destIdx] = srcOffsetBuffer.getInt(srcIdx) + destOffsets[srcTypeId]
-                                }
+                        repeat(len) { srcIdx ->
+                            val destIdx = destStart + srcIdx
+                            val srcTypeId = src.typeBuffer.getByte(srcIdx).toInt()
+                            if (srcTypeId < 0) {
+                                typeBuffer[destIdx] = (-1).toByte()
+                                offsetBuffer[destIdx] = 0
+                            } else {
+                                val destTypeId = destTypeIds[srcTypeId]
+                                typeBuffer[destIdx] = destTypeId.toByte()
+                                offsetBuffer[destIdx] = src.offsetBuffer.getInt(srcIdx) + legsEnded[destTypeId]
                             }
-
-                            copiers.forEach {
-                                it.innerCopier.copyRange(0, it.src.valueCount)
-                            }
-
-                            this@DenseUnionVector.valueCount = destStart + len
-                        } else {
-                            copyRows(IntArray(len) { startIdx + it })
                         }
-                    }
-                }}
-            
 
-            else -> src.rowCopier(legVectorFor(src.arrowType.toLeg(), src.arrowType, src.nullable))
+                        legCopiers.forEachIndexed { srcTypeId, legCopier ->
+                            val srcLegCount = src.legVectors[srcTypeId].valueCount
+                            legCopier.copyRange(0, srcLegCount)
+                            legsEnded[destTypeIds[srcTypeId]] += srcLegCount
+                        }
+
+                        valueCount = destStart + len
+                    }
+                }
+            }
+
+            else -> {
+                val typeId = legTypeIdFor(src.arrowType.toLeg(), src.arrowType, src.nullable)
+                val legCopier = src.rowCopier(legVectors[typeId])
+
+                object : RowCopier {
+                    override fun copyRow(srcIdx: Int) {
+                        legCopier.copyRow(srcIdx)
+                        endLeg(typeId, 1)
+                    }
+
+                    override fun copyRows(sel: IntArray) {
+                        legCopier.copyRows(sel)
+                        endLeg(typeId, sel.size)
+                    }
+
+                    override fun copyRange(startIdx: Int, len: Int) {
+                        legCopier.copyRange(startIdx, len)
+                        endLeg(typeId, len)
+                    }
+                }
+            }
         }
 
     override fun rowCopier(dest: VectorWriter) =
         when {
-            legVectors.size == 1 -> LegVector(0, legVectors.first()).rowCopier(dest)
+            legVectors.size == 1 -> {
+                val copier = legVectors.first().rowCopier(dest)
+                RowCopier { srcIdx -> copier.copyRow(getLegOffset(srcIdx)) }
+            }
 
             legVectors.size == 2 && legVectors.filter { it.arrowType == NULL_TYPE }.size == 1 -> {
-                val copier = legVectors
-                    .mapIndexed { i, v -> Pair(i, v) }
-                    .first { it.second.arrowType != NULL_TYPE }
-                    .let { (i, v) -> LegVector(i.toByte(), v).rowCopier(dest) }
+                val copier = legVectors.first { it.arrowType != NULL_TYPE }.rowCopier(dest)
 
                 RowCopier { srcIdx ->
-                    if (isNull(srcIdx)) dest.writeNull() else copier.copyRow(srcIdx)
+                    if (isNull(srcIdx)) dest.writeNull() else copier.copyRow(getLegOffset(srcIdx))
                 }
             }
 
             else -> super.rowCopier(dest)
         }
 
-    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
-        val offsets = IntArray(mask.rowCount)
-        val legMasks = Array(legVectors.size) { Mask.Builder(mask.rowCount) }
-
-        for (i in 0 until mask.rowCount) {
-            if (!mask.isSet(i)) continue
-            val idx = if (sel == null) i else sel[i]
-            offsets[i] = getOffset(idx)
-            legMasks[getTypeId(idx).toInt()].add(i)
-        }
-
+    private fun checkLegsEnded() {
         legVectors.forEachIndexed { typeId, leg ->
-            leg.sumInto(outVec, groupMapping, offsets, legMasks[typeId].build())
+            check(legsEnded[typeId] == leg.valueCount) {
+                "leg ${names[typeId]} has ${leg.valueCount - legsEnded[typeId]} row(s) no slot points at - end them with endLeg"
+            }
         }
     }
 
     override fun unloadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {
+        checkLegsEnded()
         nodes.add(ArrowFieldNode(valueCount.toLong(), -1))
         typeBuffer.unloadBuffer(buffers, valueCount.toLong())
         offsetBuffer.unloadBuffer(buffers, valueCount.toLong() * Int.SIZE_BYTES)
@@ -534,6 +423,7 @@ class DenseUnionVector private constructor(
 
     override fun unloadPage(target: Field, unloader: ConformingUnloader) {
         if (target.type !is ArrowType.Union) return unloader.copy(this, target)
+        checkLegsEnded()
 
         val targetLegIdxs = legVectors.mapIndexed { typeId, leg ->
             target.children.indexOfFirst { it.name == names[typeId] }.also { if (it < 0) unloader.notInTarget(names[typeId], leg, target) }
@@ -557,6 +447,7 @@ class DenseUnionVector private constructor(
 
     @InternalApi
     override fun write(out: PageOutput, startIdx: Int, len: Int) {
+        checkLegsEnded()
         out.writeNode(len, -1)
 
         typeBuffer.writePage(out, startIdx.toLong(), len.toLong())
@@ -569,8 +460,7 @@ class DenseUnionVector private constructor(
             return
         }
 
-        // every write to a leg appends to it (`LegVector.writeValueThen`), so a leg's offsets ascend by one
-        // each time it appears, and its rows within a row range are themselves a row range of that leg
+        // a leg's offsets ascend by one each time it appears, so its rows within a row range are themselves a row range of that leg
         val legStarts = IntArray(legVectors.size) { -1 }
         val legLens = IntArray(legVectors.size)
 
@@ -578,7 +468,7 @@ class DenseUnionVector private constructor(
             val typeId = getTypeId(idx).toInt()
             if (typeId < 0) continue
 
-            val offset = getOffset(idx)
+            val offset = getLegOffset(idx)
             if (legStarts[typeId] < 0) legStarts[typeId] = offset
 
             check(offset == legStarts[typeId] + legLens[typeId]) {
@@ -598,7 +488,7 @@ class DenseUnionVector private constructor(
             out.writeBuffer(offsetBytes) { dst ->
                 for (i in 0 until len) {
                     val typeId = getTypeId(startIdx + i).toInt()
-                    val rebased = if (typeId < 0) 0 else getOffset(startIdx + i) - legStarts[typeId]
+                    val rebased = if (typeId < 0) 0 else getLegOffset(startIdx + i) - legStarts[typeId]
                     dst.setIntLE(i * Int.SIZE_BYTES, rebased)
                 }
             }
@@ -614,6 +504,7 @@ class DenseUnionVector private constructor(
         typeBuffer.loadBuffer(buffers.removeFirstOrNull() ?: throw IllegalStateException("missing type buffer"))
         offsetBuffer.loadBuffer(buffers.removeFirstOrNull() ?: throw IllegalStateException("missing offset buffer"))
         legVectors.forEach { it.loadPage(nodes, buffers) }
+        reseedLegsEnded()
 
         valueCount = node.length
     }
@@ -626,6 +517,7 @@ class DenseUnionVector private constructor(
         offsetBuffer.loadBuffer(vec.offsetBuffer)
 
         legVectors.forEachIndexed { typeId, leg -> leg.loadFromArrow(vec.getChild(names[typeId])) }
+        reseedLegsEnded()
 
         valueCount = vc
     }
@@ -639,13 +531,14 @@ class DenseUnionVector private constructor(
 
     override fun maybePromote(al: BufferAllocator, targetType: ArrowType, targetNullable: Boolean) = apply {
         if (targetType != arrowType)
-            legWriter(targetType, targetNullable)
+            legTypeIdFor(targetType.toLeg(), targetType, targetNullable)
     }
 
     override fun clear() {
         typeBuffer.clear()
         offsetBuffer.clear()
         legVectors.forEach { it.clear() }
+        reseedLegsEnded()
         valueCount = 0
     }
 
@@ -653,6 +546,7 @@ class DenseUnionVector private constructor(
         typeBuffer.close()
         offsetBuffer.close()
         legVectors.forEach { it.close() }
+        legsEnded.fill(0)
         valueCount = 0
     }
 

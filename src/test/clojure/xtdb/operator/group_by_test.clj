@@ -193,6 +193,42 @@
                            []]]))
         "empty if there's a grouping key"))
 
+(t/deftest test-count-over-mixed-type-column
+  (t/is (= #{{:a 1, :n 3} {:a 2, :n 1} {:a 3, :n 0}}
+           (set (tu/query-ra '[:group-by {:columns [a {n (count b)}]}
+                               [::tu/pages
+                                [[{:a 1, :b 1}
+                                  {:a 1, :b "one"}
+                                  {:a 1, :b nil}
+                                  {:a 2, :b nil}
+                                  {:a 3, :b nil}]
+                                 [{:a 1, :b 1.5}
+                                  {:a 2, :b "two"}
+                                  {:a 2, :b nil}]]]])))))
+
+(t/deftest test-count-over-selected-rows
+  (t/is (= #{{:a 1, :n 2} {:a 3, :n 0}}
+           (set (tu/query-ra '[:group-by {:columns [a {n (count b)}]}
+                               [:select {:predicate (<> a 2)}
+                                [::tu/pages {a #xt/type :i64, b #xt/type [:? :i64]}
+                                 [[{:a 1, :b 1}
+                                   {:a 2, :b 2}
+                                   {:a 1, :b nil}
+                                   {:a 3, :b nil}
+                                   {:a 1, :b 3}]]]]])))
+        "fixed-width input behind a selection")
+
+  (t/is (= #{{:a 1, :n 2} {:a 3, :n 0}}
+           (set (tu/query-ra '[:group-by {:columns [a {n (count b)}]}
+                               [:select {:predicate (<> a 2)}
+                                [::tu/pages
+                                 [[{:a 1, :b 1}
+                                   {:a 2, :b "two"}
+                                   {:a 1, :b nil}
+                                   {:a 3, :b nil}
+                                   {:a 1, :b "three"}]]]]])))
+        "union input behind a selection"))
+
 (t/deftest test-sum-empty-null-behaviour
   (t/is (= [{}]
            (tu/query-ra '[:group-by {:columns [{n (sum a)}]}
@@ -532,6 +568,19 @@
                           [::tu/pages
                            [[{:b nil}]]]]))))
 
+(t/deftest test-bool-aggs-refuse-a-non-boolean-input
+  (doseq [agg '[bool-and bool-or]]
+    (t/is (anomalous? [:incorrect :xtdb.group-by/non-boolean-bool-agg-input #"expected a boolean"]
+                      (tu/query-ra [:group-by {:columns [{'res (list agg 'v)}]}
+                                    '[::tu/pages [[{:v true} {:v 1} {:v false}]]]]))
+          (str agg))))
+
+(t/deftest test-bool-aggs-take-no-input-from-a-row-the-filter-excludes
+  (t/is (= [{:all-vs true, :any-vs true}]
+           (tu/query-ra '[:group-by {:columns [{all-vs (bool-and v {:filter (< k 2)})}
+                                               {any-vs (bool-or v {:filter (< k 2)})}]}
+                          [::tu/pages [[{:k 1, :v true} {:k 2, :v 1}]]]]))))
+
 (t/deftest test-distinct
   (t/is (= {:res #{{:k :a,
                     :cnt 3, :cnt-distinct 2,
@@ -615,9 +664,112 @@
                (update :res set)))))
 
 (t/deftest test-throws-for-incomparable-minmax-340
-  (t/is (thrown-with-msg? RuntimeException #"Incomparable types in min/max aggregate"
-                          (tu/query-ra '[:group-by {:columns [{min (min a)}]}
-                                         [:table {:rows [{:a 32} {:a "foo"}]}]]))))
+  (t/is (anomalous? [:incorrect :xtdb.group-by/incomparable-min-max-types #"Incomparable types in min/max aggregate"]
+                    (tu/query-ra '[:group-by {:columns [{min (min a)}]}
+                                   [:table {:rows [{:a 32} {:a "foo"}]}]]))))
+
+(t/deftest test-min-max-refuses-an-unordered-type
+  (doseq [agg '[min max]]
+    (t/is (anomalous? [:unsupported :xtdb.group-by/unsupported-min-max-type #"Unsupported type in min/max aggregate"]
+                      (tu/query-ra [:group-by {:columns [{'n (list agg 'a)}]}
+                                    '[::tu/pages {a #xt/type :bool} [[{:a true} {:a false}]]]]))
+          (str agg))))
+
+(t/deftest test-min-max-f64-nan-and-signed-zero
+  (t/is (= #{["nan-first" "NaN" "NaN"]
+             ["nan-later" "1.0" "3.0"]
+             ["neg-zero-first" "-0.0" "-0.0"]
+             ["pos-zero-first" "0.0" "0.0"]}
+           (->> (tu/query-ra '[:group-by {:columns [g {mn (min v)} {mx (max v)}]}
+                               [::tu/pages {g #xt/type :utf8, v #xt/type :f64}
+                                [[{:g "nan-first" :v ##NaN} {:g "nan-first" :v 3.0}
+                                  {:g "nan-later" :v 3.0} {:g "nan-later" :v ##NaN} {:g "nan-later" :v 1.0}
+                                  {:g "neg-zero-first" :v -0.0} {:g "neg-zero-first" :v 0.0}
+                                  {:g "pos-zero-first" :v 0.0} {:g "pos-zero-first" :v -0.0}]]]])
+                ;; compared as strings: `=` equates -0.0 with 0.0, and never NaN with itself
+                (into #{} (map (fn [{:keys [g mn mx]}] [g (str mn) (str mx)])))))))
+
+(defn- min-max-every-variant [rel]
+  (-> (tu/query-ra [:group-by {:columns '[g {mn (min a)} {mx (max a)}
+                                          {mn-d (min-distinct a)} {mx-d (max-distinct a)}]}
+                    rel]
+                   {:with-types? true})
+      (update :res set)))
+
+(t/deftest test-min-max-over-mixed-numeric-types-compares-at-their-lub
+  (t/is (= {:res #{{:g 1, :mn -3.0, :mx 10.0, :mn-d -3.0, :mx-d 10.0}
+                   {:g 2, :mn 2.5, :mx 2.5, :mn-d 2.5, :mx-d 2.5}}
+            :types '{g #xt/type :i64, mn #xt/type [:? :f64], mx #xt/type [:? :f64]
+                     mn-d #xt/type [:? :f64], mx-d #xt/type [:? :f64]}}
+           (min-max-every-variant '[:select {:predicate (> g 0)}
+                                    [::tu/pages {g #xt/type :i64, a #xt/type #{:i64 :f64 :null}}
+                                     [[{:g 1, :a 10} {:g 0, :a 99} {:g 1, :a 2.5} {:g 2, :a 2.5}]
+                                      [{:g 1, :a -3} {:g 1, :a nil} {:g 1, :a 10}]]]]))
+        "i64 and f64, one dense-union column, under a selection")
+
+  (t/is (= {:res #{{:g 1, :mn -3.00M, :mx 10.00M, :mn-d -3.00M, :mx-d 10.00M}}
+            :types '{g #xt/type :i64, mn #xt/type [:? :decimal 4 2 128], mx #xt/type [:? :decimal 4 2 128]
+                     mn-d #xt/type [:? :decimal 4 2 128], mx-d #xt/type [:? :decimal 4 2 128]}}
+           (min-max-every-variant '[::tu/pages {g #xt/type :i64, a #xt/type #{[:decimal 4 2 128] :i64}}
+                                    [[{:g 1, :a 1.50M} {:g 1, :a 10} {:g 1, :a 2.25M} {:g 1, :a -3}]]]))
+        "an integer compared and returned at the decimal's scale"))
+
+(t/deftest test-min-max-over-mixed-temporal-units-compares-at-the-finer-unit
+  (letfn [(run [[lo-type lo] [hi-type hi]]
+            (min-max-every-variant [:union-all {}
+                                    [::tu/pages {'g #xt/type :i64, 'a lo-type} [[{:g 1, :a lo}]]]
+                                    [::tu/pages {'g #xt/type :i64, 'a hi-type} [[{:g 1, :a hi}]]]]))]
+
+    (t/is (= {:res #{{:g 1
+                      :mn #xt/date-time "2022-01-01T00:00:00.000001"
+                      :mx #xt/date-time "2022-01-01T00:00:00.000001001"
+                      :mn-d #xt/date-time "2022-01-01T00:00:00.000001"
+                      :mx-d #xt/date-time "2022-01-01T00:00:00.000001001"}}
+              :types '{g #xt/type :i64
+                       mn #xt/type [:? :timestamp-local :nano], mx #xt/type [:? :timestamp-local :nano]
+                       mn-d #xt/type [:? :timestamp-local :nano], mx-d #xt/type [:? :timestamp-local :nano]}}
+             (run [#xt/type [:timestamp-local :micro] #xt/date-time "2022-01-01T00:00:00.000001"]
+                  [#xt/type [:timestamp-local :nano] #xt/date-time "2022-01-01T00:00:00.000001001"]))
+          "timestamps, micro and nano")
+
+    (t/is (= {:res #{{:g 1
+                      :mn #xt/duration "PT1S", :mx #xt/duration "PT1.5S"
+                      :mn-d #xt/duration "PT1S", :mx-d #xt/duration "PT1.5S"}}
+              :types '{g #xt/type :i64
+                       mn #xt/type [:? :duration :milli], mx #xt/type [:? :duration :milli]
+                       mn-d #xt/type [:? :duration :milli], mx-d #xt/type [:? :duration :milli]}}
+             (run [#xt/type [:duration :second] #xt/duration "PT1S"]
+                  [#xt/type [:duration :milli] #xt/duration "PT1.5S"]))
+          "durations, second and milli")
+
+    (t/is (= {:res #{{:g 1
+                      :mn #xt/time "10:00", :mx #xt/time "10:00:00.000000001"
+                      :mn-d #xt/time "10:00", :mx-d #xt/time "10:00:00.000000001"}}
+              :types '{g #xt/type :i64
+                       mn #xt/type [:? :time-local :nano], mx #xt/type [:? :time-local :nano]
+                       mn-d #xt/type [:? :time-local :nano], mx-d #xt/type [:? :time-local :nano]}}
+             (run [#xt/type [:time-local :second] #xt/time "10:00"]
+                  [#xt/type [:time-local :nano] #xt/time "10:00:00.000000001"]))
+          "times, 32-bit seconds and 64-bit nanos")))
+
+(t/deftest test-min-max-refuses-a-temporal-that-overflows-the-finer-unit
+  (doseq [[desc coarse-type coarse-v fine-type fine-v]
+          [["a micro timestamp in 9999"
+            #xt/type [:timestamp-local :micro] #xt/date-time "9999-12-31T00:00:00"
+            #xt/type [:timestamp-local :nano] #xt/date-time "2022-01-01T00:00:00"]
+           ["a micro timestamp-tz in 9999"
+            #xt/type [:timestamp-tz :micro "UTC"] #xt/zoned-date-time "9999-12-31T00:00Z"
+            #xt/type [:timestamp-tz :nano "UTC"] #xt/zoned-date-time "2022-01-01T00:00Z"]
+           ["a milli duration of 3,000,000 hours"
+            #xt/type [:duration :milli] #xt/duration "PT3000000H"
+            #xt/type [:duration :nano] #xt/duration "PT1S"]]
+          agg '[min max]]
+    (t/is (anomalous? [:incorrect :xtdb.expression/overflow-error #"data exception - overflow error"]
+                      (tu/query-ra [:group-by {:columns [{'res (list agg 'a)}]}
+                                    [:union-all {}
+                                     [::tu/pages {'a coarse-type} [[{:a coarse-v}]]]
+                                     [::tu/pages {'a fine-type} [[{:a fine-v}]]]]]))
+          (str agg " of " desc ", under a nano bound"))))
 
 (t/deftest test-min-max-strings
   (t/is (= [{:mn "apple" :mx "cherry"}]

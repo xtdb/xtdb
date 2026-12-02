@@ -64,9 +64,9 @@ class ArrowHashTrie @JvmOverloads constructor(
     private fun forIndex(path: ByteArray, idx: Int, recencyCell: Int): Node? =
         when (nodesVec.getLeg(idx)) {
             NIL -> null
-            BRANCH_IID -> IidBranch(path, idx, recencyCell)
-            BRANCH_RECENCY -> RecencyBranch(path, recencyBranchVec!!, idx)
-            LEAF -> Leaf(path, dataPageIdxVec.getInt(idx), recencyCell)
+            BRANCH_IID -> IidBranch(path, nodesVec.getLegOffset(idx), recencyCell)
+            BRANCH_RECENCY -> RecencyBranch(path, recencyBranchVec!!, nodesVec.getLegOffset(idx))
+            LEAF -> Leaf(path, dataPageIdxVec.getInt(nodesVec.getLegOffset(idx)), recencyCell)
             else -> error("unknown leg: ${nodesVec.getLeg(idx)}")
         }
 

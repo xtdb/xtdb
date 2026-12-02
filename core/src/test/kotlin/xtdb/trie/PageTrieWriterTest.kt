@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import xtdb.TaggedValue
 import xtdb.api.TableRef
 import xtdb.arrow.ByteArrayChannel
 import xtdb.arrow.FixedSizeBinaryVector
@@ -25,6 +26,7 @@ import xtdb.arrow.VectorReader
 import xtdb.arrow.VectorType.Companion.INSTANT
 import xtdb.arrow.VectorType.Companion.ofType
 import xtdb.compactor.PageTree
+import xtdb.kw
 import xtdb.storage.MemoryStorage
 import xtdb.table.TableSlug
 import xtdb.trie.PageTrieWriter.Companion.iidPartitions
@@ -188,7 +190,7 @@ internal class PageTrieWriterTest {
                             plainRel["_system_from"].writeLong(row.systemFrom)
                             plainRel["_valid_from"].writeLong(row.systemFrom)
                             plainRel["_valid_to"].writeLong(Long.MAX_VALUE)
-                            plainRel["op"]["delete"].writeNull()
+                            plainRel["op"].writeObject(TaggedValue("delete".kw, null))
                             if (withRecency) plainRel[Trie.RECENCY_COL].writeLong(row.recency)
                             plainRel.endRow()
                         }

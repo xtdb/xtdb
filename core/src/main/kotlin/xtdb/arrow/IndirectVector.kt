@@ -6,7 +6,6 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import org.apache.arrow.vector.types.pojo.Field
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.agg.GroupMapping
 import xtdb.util.Hasher
 import java.nio.ByteBuffer
 
@@ -37,10 +36,13 @@ class IndirectVector(internal val inner: VectorReader, internal val sel: VectorI
 
     override val keyNames get() = inner.keyNames
     override val legNames get() = inner.legNames
-    override fun vectorForOrNull(name: String) = inner.vectorForOrNull(name)?.let { IndirectVector(it, sel) }
+    /** A union's leg is in the leg's own rows, which this selection doesn't address, so it comes back unselected: see [getLegOffset]. */
+    override fun vectorForOrNull(name: String): VectorReader? =
+        inner.vectorForOrNull(name)?.let { if (inner.arrowType is ArrowType.Union) it else IndirectVector(it, sel) }
 
     override fun getLeg(idx: Int) = inner.getLeg(sel[idx])
     override fun getTypeId(idx: Int) = inner.getTypeId(sel[idx])
+    override fun getLegOffset(idx: Int) = inner.getLegOffset(sel[idx])
 
     override val listElements get() = inner.listElements
     override fun getListStartIndex(idx: Int) = inner.getListStartIndex(sel[idx])
@@ -102,19 +104,6 @@ class IndirectVector(internal val inner: VectorReader, internal val sel: VectorI
             }
         }
     }
-
-    private fun innerSel(sel: IntArray?, mask: Mask) =
-        if (sel == null) this.sel.idxs else IntArray(mask.rowCount) { if (mask.isSet(it)) this.sel[sel[it]] else 0 }
-
-    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) =
-        inner.sumInto(outVec, groupMapping, innerSel(sel, mask), mask)
-
-    override fun countInto(outVec: LongVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) =
-        inner.countInto(outVec, groupMapping, innerSel(sel, mask), mask)
-
-    override fun squareInto(outVec: Vector): VectorReader = IndirectVector(inner.squareInto(outVec), sel)
-
-    override fun sqrtInto(outVec: Vector): VectorReader = IndirectVector(inner.sqrtInto(outVec), sel)
 
     override fun close() = inner.close()
 }

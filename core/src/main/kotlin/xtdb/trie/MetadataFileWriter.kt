@@ -1,6 +1,7 @@
 package xtdb.trie
 
 import org.apache.arrow.memory.BufferAllocator
+import xtdb.arrow.DenseUnionVector
 import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
 import xtdb.arrow.VectorType
@@ -64,7 +65,7 @@ class MetadataFileWriter(
 
     private val metaRel = Relation(al, metaRelSchema(recencyBranches = recencyVec != null))
 
-    private val nodeWtr = metaRel["nodes"]
+    private val nodeWtr = metaRel["nodes"] as DenseUnionVector
     private val nullBranchWtr = nodeWtr["nil"]
 
     private val iidBranchWtr = nodeWtr["branch-iid"]
@@ -86,6 +87,7 @@ class MetadataFileWriter(
     fun writeNull(): RowIndex {
         val pos = nodeWtr.valueCount
         nullBranchWtr.writeNull()
+        nodeWtr.endLeg(nullBranchWtr)
         return pos
     }
 
@@ -96,6 +98,7 @@ class MetadataFileWriter(
             if (idx < 0) iidBranchElWtr.writeNull() else iidBranchElWtr.writeInt(idx)
 
         iidBranchWtr.endList()
+        nodeWtr.endLeg(iidBranchWtr)
         metaRel.endRow()
 
         return rowIdx
@@ -116,6 +119,7 @@ class MetadataFileWriter(
         }
 
         recencyBranchWtr.endList()
+        nodeWtr.endLeg(recencyBranchWtr)
         metaRel.endRow()
 
         return rowIdx
@@ -141,6 +145,7 @@ class MetadataFileWriter(
 
         pageIdxWtr.writeInt(pageIdx++)
         leafWtr.endStruct()
+        nodeWtr.endLeg(leafWtr)
         metaRel.endRow()
 
         return metaPos

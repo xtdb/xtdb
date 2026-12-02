@@ -20,7 +20,7 @@
            (org.apache.arrow.vector PeriodDuration)
            (org.apache.arrow.vector.types.pojo ArrowType$Decimal)
            (org.apache.commons.codec.binary Hex)
-           (xtdb.arrow CmpOp ListValueReader RelationReader ValueBox ValueReader Vector VectorIndirection$Mask VectorReader VectorType VectorType$Listy VectorType$Mono VectorType$Nothing VectorType$Poly VectorType$Struct)
+           (xtdb.arrow CmpOp DenseUnionVector ListValueReader RelationReader ValueBox ValueReader Vector VectorIndirection$Mask VectorReader VectorType VectorType$Listy VectorType$Mono VectorType$Nothing VectorType$Poly VectorType$Struct)
            (xtdb.expression PgFormat ScalarPredicate ScalarPredicate$And ScalarPredicate$Compare ScalarPredicate$Literal$Bytes ScalarPredicate$Literal$Date ScalarPredicate$Literal$Float64 ScalarPredicate$Literal$Int64 ScalarPredicate$Literal$Null ScalarPredicate$Or ScalarPredicate$Param ScalarPredicateSelection)
            (xtdb.operator ProjectionSpec ProjectionSpec$Factory SelectionSpec SelectionSpec$Factory)
            (xtdb.pgwire PgTypes)
@@ -548,18 +548,14 @@
 
       emitted-expr)))
 
-(defmethod codegen-expr :variable [{:keys [variable rel idx extract-vec-from-rel?],
-                                    :or {rel rel-sym, idx idx-sym, extract-vec-from-rel? true}}
+(defmethod codegen-expr :variable [{:keys [variable rel idx], :or {rel rel-sym, idx idx-sym}}
                                    {:keys [var-types]}]
   (let [return-type (.getUnencoded ^VectorType (or (get var-types variable)
                                                    (throw (AssertionError. (str "unknown variable: " variable)))))
         var-rdr-sym (gensym (util/symbol->normal-form-symbol variable))]
 
-    ;; NOTE: when used from metadata exprs, incoming vectors might not exist
     {:return-type return-type
-     :batch-bindings [(if extract-vec-from-rel?
-                        [var-rdr-sym `(.valueReader (.get ~rel ~(str variable)))]
-                        [var-rdr-sym `(some-> ~variable (.valueReader))])]
+     :batch-bindings [[var-rdr-sym `(.valueReader (.get ~rel ~(str variable)))]]
      :continue (fn [f]
                  `(do
                     (.setPos ~var-rdr-sym ~idx)
@@ -2524,12 +2520,15 @@
                            (into {} (map (juxt identity (fn [_] (gensym 'out-writer))))))]
       {:writer-bindings (into []
                               (mapcat (fn [[^VectorType$Mono vec-type writer-sym]]
-                                        [writer-sym `(.vectorFor ~out-vec-sym
+                                        [writer-sym `(.vectorFor ~(-> out-vec-sym (with-tag DenseUnionVector))
                                                                  ~(types/arrow-type->leg (.getArrowType vec-type)))]))
                               writer-syms)
 
        :write-value-out! (fn [vec-type code]
-                           (write-value-code vec-type (get writer-syms vec-type) code))})
+                           (let [writer-sym (get writer-syms vec-type)]
+                             `(do
+                                ~(write-value-code vec-type writer-sym code)
+                                (.endLeg ~(-> out-vec-sym (with-tag DenseUnionVector)) ~writer-sym))))})
 
     {:write-value-out! (fn [value-type code]
                          (write-value-code value-type out-vec-sym code))}))

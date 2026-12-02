@@ -7,7 +7,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import xtdb.TaggedValue
 import xtdb.arrow.Relation
+import xtdb.kw
+import xtdb.time.microsAsInstant
 
 internal class ArrowHashTrieTest {
 
@@ -29,32 +32,22 @@ internal class ArrowHashTrieTest {
 
         fun leaf(): Int {
             val idx = nodes.valueCount
-            val leaf = nodes["leaf"]
-            leaf["data-page-idx"].writeInt(pageIdx++)
-            leaf["columns"].endList()
-            leaf.endStruct()
+            nodes.writeObject(TaggedValue("leaf".kw, mapOf("data-page-idx" to pageIdx++, "columns" to emptyList<Any>())))
             rel.endRow()
             return idx
         }
 
         fun iidBranch(vararg children: Int): Int {
             val idx = nodes.valueCount
-            val branch = nodes["branch-iid"]
-            for (child in children) if (child < 0) branch.listElements.writeNull() else branch.listElements.writeInt(child)
-            branch.endList()
+            nodes.writeObject(TaggedValue("branch-iid".kw, children.map { it.takeIf { child -> child >= 0 } }))
             rel.endRow()
             return idx
         }
 
         fun recencyBranch(vararg buckets: Int): Int {
             val idx = nodes.valueCount
-            val branch = nodes["branch-recency"]
-            buckets.forEachIndexed { i, child ->
-                branch.listElements["max-recency"].writeLong(i.toLong())
-                branch.listElements["idx"].writeInt(child)
-                branch.listElements.endStruct()
-            }
-            branch.endList()
+            val branch = buckets.mapIndexed { i, child -> mapOf("max-recency" to i.toLong().microsAsInstant, "idx" to child) }
+            nodes.writeObject(TaggedValue("branch-recency".kw, branch))
             rel.endRow()
             return idx
         }

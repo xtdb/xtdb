@@ -83,3 +83,35 @@ class VariancePop(fromName: FieldName, toName: FieldName, hasZeroRow: Boolean) :
 
 class VarianceSamp(fromName: FieldName, toName: FieldName, hasZeroRow: Boolean) :
     Variance(fromName, toName, hasZeroRow, true)
+
+internal fun VectorReader.squareInto(outVec: Vector): VectorReader =
+    when (this) {
+        is Vector -> vectorSquare(this, outVec)
+        is IndirectVector -> IndirectVector(inner.squareInto(outVec), sel)
+        else -> unsupported("squareInto")
+    }
+
+private fun vectorSquare(vec: Vector, outVec: Vector): Vector =
+    when (vec) {
+        is IntVector -> vec.squareRows(outVec) { vec.getInt(it).toDouble() }
+        is LongVector -> vec.squareRows(outVec) { vec.getAsDouble(it) }
+        is DoubleVector -> vec.squareRows(outVec) { vec.getDouble(it) }
+
+        is ByteVector, is ShortVector, is FloatVector, is DecimalVector,
+        is DurationVector, is DateDayVector, is DateMilliVector, is TimestampLocalVector, is TimestampTzVector,
+        is FixedSizeBinaryVector, is Time32Vector, is Time64Vector,
+        is IntervalYearMonthVector, is IntervalDayTimeVector, is IntervalMonthDayNanoVector,
+        is NullVector, is VariableWidthVector, is ExtensionVector, is BitVector,
+        is ListVector, is FixedSizeListVector, is StructVector, is MapVector,
+        is DenseUnionVector, is RunEndEncodedVector -> vec.unsupported("squareInto")
+    }
+
+private inline fun FixedWidthVector.squareRows(outVec: Vector, read: (idx: Int) -> Double): Vector {
+    check(outVec is DoubleVector) { "Cannot square ${this::class.simpleName} into ${outVec.arrowType}" }
+
+    repeat(valueCount) { idx ->
+        if (isNull(idx)) outVec.writeNull() else read(idx).let { outVec.writeDouble(it * it) }
+    }
+
+    return outVec
+}
