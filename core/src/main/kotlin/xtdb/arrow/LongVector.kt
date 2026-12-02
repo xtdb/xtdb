@@ -6,7 +6,6 @@ import org.apache.arrow.vector.types.Types.MinorType
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
@@ -31,14 +30,6 @@ class LongVector private constructor(
     override fun getAsLong(idx: Int) = getLong(idx)
     override fun getAsFloat(idx: Int) = getLong(idx).toFloat()
     override fun getAsDouble(idx: Int) = getLong(idx).toDouble()
-
-    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
-        when (outVec) {
-            is LongVector -> sumLongs(outVec, groupMapping, sel, mask) { getLong(it) }
-            is DoubleVector -> sumDoubles(outVec, groupMapping, sel, mask) { getLong(it).toDouble() }
-            else -> super.sumInto(outVec, groupMapping, sel, mask)
-        }
-    }
 
     override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask) = cmpLongs(op, rhs, sel, mask) { dataBuffer.getLong(it) }
     override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getLong(it).toDouble() }

@@ -11,7 +11,6 @@ import xtdb.TaggedValue
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Companion.fromLegs
-import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.arrow.metadata.MetadataFlavour.Companion.translatingRows
 import xtdb.api.error.Unsupported
@@ -404,22 +403,6 @@ class DenseUnionVector private constructor(
 
             else -> super.rowCopier(dest)
         }
-
-    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
-        val offsets = IntArray(mask.rowCount)
-        val legMasks = Array(legVectors.size) { Mask.Builder(mask.rowCount) }
-
-        for (i in 0 until mask.rowCount) {
-            if (!mask.isSet(i)) continue
-            val idx = if (sel == null) i else sel[i]
-            offsets[i] = getLegOffset(idx)
-            legMasks[getTypeId(idx).toInt()].add(i)
-        }
-
-        legVectors.forEachIndexed { typeId, leg ->
-            leg.sumInto(outVec, groupMapping, offsets, legMasks[typeId].build())
-        }
-    }
 
     private fun checkLegsEnded() {
         legVectors.forEachIndexed { typeId, leg ->

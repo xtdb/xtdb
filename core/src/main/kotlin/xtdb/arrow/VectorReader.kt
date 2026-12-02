@@ -11,7 +11,6 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.Vector.Companion.openVector
 import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
@@ -179,13 +178,6 @@ interface VectorReader : ILookup, AutoCloseable {
 
     override fun valAt(key: Any?): Any? = valAt(key, null)
     override fun valAt(key: Any?, notFound: Any?) = this.vectorForOrNull(key as String) ?: notFound
-
-    /**
-     * Adds each row of [mask] into [outVec]'s row `groupMapping[i]`.
-     * [sel] picks this vector's rows, and [mask] is over the selection's positions: bit `i` of [mask] is row `sel[i]`, or row `i` where [sel] is null.
-     * [outVec] MUST already cover every group [groupMapping] names.
-     */
-    fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask): Unit = unsupported("sumInto")
 
     fun squareInto(outVec: Vector): VectorReader = unsupported("squareInto")
     fun sqrtInto(outVec: Vector): VectorReader = unsupported("sqrtInto")
