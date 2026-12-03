@@ -1539,7 +1539,7 @@
                 (format "scan should only read 3 rows with IID pushdown for %s _id, not full table scan (got %d)"
                         (name id-type) (:row-count scan-op))))))))
 
-(t/deftest pushdown-bloom-holds-every-build-row-bloom-hashes
+(t/deftest pushdown-bloom-holds-every-build-row-bloom-positions
   (with-open [rel (Relation/openFromRows tu/*allocator*
                                          [{:k 1, :s "foo"}
                                           {:k "two", :s nil}
@@ -1560,7 +1560,6 @@
 
       (doseq [[col-name bloom] (map vector ["k" "s"] blooms)
               :let [col (.vectorFor build-rel col-name)]]
-        (t/is (= (MutableRoaringBitmap/bitmapOf
-                  (int-array (mapcat #(BloomUtils/bloomHashes col %) (range (.getRowCount build-rel)))))
+        (t/is (= (MutableRoaringBitmap/bitmapOf (BloomUtils/bloomPositions col tu/*allocator* nil))
                  bloom)
               col-name)))))

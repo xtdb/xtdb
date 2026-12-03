@@ -187,11 +187,6 @@ class StructVector private constructor(
         override fun readObject(keyFn: IKeyFn<*>) = getObject(pos, keyFn)
     }
 
-    override fun hashCode0(idx: Int, hasher: Hasher) =
-        childWriters.values.fold(0) { hash, child ->
-            ByteFunctionHelpers.combineHash(hash, child.hashCode(idx, hasher))
-        }
-
     override fun rowCopier0(src: VectorReader): RowCopier {
         nullable = nullable || src.nullable
 

@@ -61,8 +61,6 @@ class TimestampLocalVector private constructor(
             NANOSECOND -> getLong(idx) / NANO_HZ.toDouble()
         }
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getMetaDouble(idx))
-
     override fun openSlice(al: BufferAllocator) =
         TimestampLocalVector(al, unit, validityBuffer?.openSlice(al), dataBuffer.openSlice(al), valueCount)
 
@@ -121,8 +119,6 @@ class TimestampTzVector private constructor(
             MICROSECOND -> getLong(idx) / MICRO_HZ.toDouble()
             NANOSECOND -> getLong(idx) / NANO_HZ.toDouble()
         }
-
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getMetaDouble(idx))
 
     override fun openSlice(al: BufferAllocator) =
         TimestampTzVector(

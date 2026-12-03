@@ -45,8 +45,6 @@ sealed interface VectorReader : AutoCloseable {
     fun getObject(idx: Int): Any? = getObject(idx) { it }
     fun getObject(idx: Int, keyFn: IKeyFn<*>): Any?
 
-    fun hashCode(idx: Int, hasher: Hasher): Int
-
     /**
      * Appends to [out] one hash per row of [sel], in order, or else per row of this vector; a null row hashes to `NULL_HASH_CODE`.
      *

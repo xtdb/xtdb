@@ -49,8 +49,6 @@ sealed class ExtensionVector : MonoVector() {
     override fun getListStartIndex(idx: Int) = inner.getListStartIndex(idx)
     override val listElements get() = inner.listElements
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = inner.hashCode0(idx, hasher)
-
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         inner.hashTo(out, al, hasher, sel, mask)
 

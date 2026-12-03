@@ -10,7 +10,6 @@ import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Scalar
-import xtdb.util.Hasher
 import java.nio.ByteBuffer
 
 sealed class VariableWidthVector : MonoVector() {
@@ -81,12 +80,6 @@ sealed class VariableWidthVector : MonoVector() {
     protected fun getByteArray(idx: Int): ByteArray {
         val buf = getBytes(idx)
         return ByteArray(buf.remaining()).also { buf.duplicate().get(it) }
-    }
-
-    override fun hashCode0(idx: Int, hasher: Hasher): Int {
-        val start = offsetBuffer.getInt(idx)
-        val end = offsetBuffer.getInt(idx + 1)
-        return dataBuffer.hashCode(hasher, start, end - start)
     }
 
     override fun rowCopier0(src: VectorReader): RowCopier {

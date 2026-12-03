@@ -95,8 +95,6 @@ class DurationVector private constructor(
             NANOSECOND -> getLong(idx) / NANO_HZ.toDouble()
         }
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getMetaDouble(idx))
-
     override fun openSlice(al: BufferAllocator) =
         DurationVector(al, valueCount, unit, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 

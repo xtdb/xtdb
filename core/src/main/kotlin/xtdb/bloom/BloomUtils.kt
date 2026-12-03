@@ -29,19 +29,10 @@ fun bloomContains(bloomRdr: VectorReader, idx: Int, hashes: IntArray) = bloomToB
 
 fun BloomFilter.contains(hashes: IntArray) = hashes.all { contains(it) }
 
-// Cassandra-style hashes:
-// https://www.researchgate.net/publication/220770131_Less_Hashing_Same_Performance_Building_a_Better_Bloom_Filter
-
-@JvmOverloads
-fun bloomHashes(col: VectorReader, idx: Int, k: Int = BLOOM_K, bits: Int = BLOOM_BITS): IntArray {
-    val mask = (1 shl bits) - 1
-    val hash1 = col.hashCode(idx, Hasher.Xx())
-    val hash2 = col.hashCode(idx, Hasher.Murmur3())
-    return IntArray(k) { n -> (mask and (hash1 + hash2 * n)) }
-}
-
 /**
- * The bloom positions of each row of [sel], or else of each row of [col]: [BLOOM_K] per row, in row order, the same as [bloomHashes] gives that row.
+ * The bloom positions of each row of [sel], or else of each row of [col]: [BLOOM_K] per row, in row order.
+ * Position `n` of a row is `xx + murmur3 * n`, masked to [BLOOM_BITS] bits, over the row's xxHash and Murmur3 hashes - the Kirsch-Mitzenmacher double hashing of
+ * [Less Hashing, Same Performance](https://www.researchgate.net/publication/220770131_Less_Hashing_Same_Performance_Building_a_Better_Bloom_Filter), as Cassandra does.
  */
 fun bloomPositions(col: VectorReader, al: BufferAllocator, sel: IntArray?): IntArray =
     IntVector.open(al, false).use { xxHashes ->

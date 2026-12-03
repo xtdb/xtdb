@@ -242,8 +242,6 @@ class DenseUnionVector private constructor(
         }
     }
 
-    override fun hashCode(idx: Int, hasher: Hasher) = leg(idx)!!.hashCode(getLegOffset(idx), hasher)
-
     override fun rowCopier0(src: VectorReader): RowCopier =
         when (src) {
             is DenseUnionVector -> {

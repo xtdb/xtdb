@@ -87,8 +87,6 @@ class DecimalVector private constructor(
         }
     }
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getObject0(idx, KEBAB_CASE_KEYWORD).toDouble())
-
     override fun openSlice(al: BufferAllocator) =
         DecimalVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al), decimalType)
 

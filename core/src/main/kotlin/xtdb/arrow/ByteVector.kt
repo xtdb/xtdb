@@ -45,8 +45,6 @@ class ByteVector private constructor(
         return super.rowCopier0(src)
     }
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getByte(idx).toDouble())
-
     override fun openSlice(al: BufferAllocator) =
         ByteVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 

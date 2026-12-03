@@ -62,8 +62,6 @@ class LongVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeLong(v.readLong())
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getLong(idx).toDouble())
-
     override fun openSlice(al: BufferAllocator) =
         LongVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 

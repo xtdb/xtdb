@@ -85,8 +85,6 @@ class BitVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeBoolean(v.readBoolean())
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = if (getBoolean(idx)) 17 else 19
-
     override fun rowCopier0(src: VectorReader): RowCopier {
         check(src is BitVector)
         val srcNullable = src.nullable

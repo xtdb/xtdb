@@ -128,11 +128,6 @@ class FixedSizeListVector private constructor(
         override fun readObject(keyFn: IKeyFn<*>) = getObject(pos, keyFn)
     }
 
-    override fun hashCode0(idx: Int, hasher: Hasher) =
-        (0 until listSize).fold(0) { hash, elIdx ->
-            ByteFunctionHelpers.combineHash(hash, elVector.hashCode(idx * listSize + elIdx, hasher))
-        }
-
     override fun rowCopier0(src: VectorReader): RowCopier {
         check(src is FixedSizeListVector)
         check(src.listSize == listSize)

@@ -15,7 +15,7 @@ import xtdb.arrow.StructVector
 import xtdb.arrow.Vector
 import xtdb.arrow.VectorReader
 import xtdb.bloom.bloomContains
-import xtdb.bloom.bloomHashes
+import xtdb.bloom.bloomPositions
 import xtdb.kw
 import xtdb.test.AllocatorResolver
 import xtdb.trie.MetadataFileWriter
@@ -47,7 +47,7 @@ class ColumnMetadataTest {
             val bloomVec = colsVec.fieldVector("bytes").fieldVector("bloom")
             val childVec = structVec[childName]
 
-            docs.indices.map { bloomContains(bloomVec, idx, bloomHashes(childVec, it)) }
+            docs.indices.map { bloomContains(bloomVec, idx, bloomPositions(childVec, al, intArrayOf(it))) }
         }
 
     private fun childStats(al: BufferAllocator, docs: List<Map<String, Any>?>, childName: String): Stats =

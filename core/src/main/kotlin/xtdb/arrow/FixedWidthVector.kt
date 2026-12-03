@@ -12,7 +12,6 @@ import xtdb.arrow.VectorIndirection.Mask
 import org.apache.arrow.vector.types.TimeUnit
 import xtdb.arrow.VectorType.Scalar
 import xtdb.arrow.agg.GroupMapping
-import xtdb.util.Hasher
 import java.nio.ByteBuffer
 
 internal fun TimeUnit.toLong(seconds: Long, nanos: Int): Long = when (this) {
@@ -191,9 +190,6 @@ sealed class FixedWidthVector : MonoVector() {
 
     override fun getPointer(idx: Int, reuse: ArrowBufPointer) =
         dataBuffer.getPointer(idx * byteWidth, byteWidth, reuse)
-
-    override fun hashCode0(idx: Int, hasher: Hasher) =
-        dataBuffer.hashCode(hasher, idx * byteWidth, byteWidth)
 
     override fun rowCopier0(src: VectorReader): RowCopier {
         nullable = nullable || src.nullable

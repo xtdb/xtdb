@@ -128,11 +128,6 @@ class ListVector private constructor(
     override fun getListStartIndex(idx: Int) = offsetBuffer.getInt(idx)
     internal fun getListEndIndex(idx: Int) = offsetBuffer.getInt(idx + 1)
 
-    override fun hashCode0(idx: Int, hasher: Hasher) =
-        (getListStartIndex(idx) until getListEndIndex(idx)).fold(0) { hash, elIdx ->
-            ByteFunctionHelpers.combineHash(hash, elVector.hashCode(elIdx, hasher))
-        }
-
     override fun rowCopier0(src: VectorReader): RowCopier {
         check(src is ListVector)
 

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.assertNotNull
 import org.junit.jupiter.api.assertNull
 import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.api.query.IKeyFn.KeyFn.SNAKE_CASE_STRING
+import xtdb.arrow.IntVector
 import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
 import xtdb.test.AllocatorResolver
@@ -27,7 +28,11 @@ class BuildSideTest {
         return matches
     }
 
-    private fun RelationReader.idHash(idx: Int) = combineHashCode(0, this["id"].hashCode(idx, Hasher.Xx()))
+    private fun RelationReader.idHash(al: BufferAllocator, idx: Int) =
+        IntVector.open(al, false).use { out ->
+            this["id"].hashTo(out, al, Hasher.Xx(), intArrayOf(idx))
+            combineHashCode(0, out.getInt(0))
+        }
 
     @Test
     fun testBuildSideWithDiskSpill(al: BufferAllocator) {
@@ -68,7 +73,7 @@ class BuildSideTest {
                     assertEquals(3, rel.rowCount)
                     assertEquals(partOneRows, rel.toMaps(SNAKE_CASE_STRING))
 
-                    val bobHash = rel.idHash(0)
+                    val bobHash = rel.idHash(al, 0)
                     assertEquals(listOf(0, 1, 2), buildSide.getMatches(bobHash).sorted())
                 }
 
@@ -77,7 +82,7 @@ class BuildSideTest {
                     assertEquals(6, rel.rowCount)
                     assertEquals(partTwoRows, rel.toMaps(SNAKE_CASE_STRING))
 
-                    val johnHash = rel.idHash(0)
+                    val johnHash = rel.idHash(al, 0)
                     assertEquals(listOf(0, 2, 4), buildSide.getMatches(johnHash).sorted())
                 }
 

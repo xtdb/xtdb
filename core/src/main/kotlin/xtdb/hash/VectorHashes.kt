@@ -89,9 +89,6 @@ internal fun VariableWidthVector.variableWidthHashes(out: IntVector, sel: IntArr
     else out.writeHashes(validity, sel, mask, ::hashAt)
 }
 
-/**
- * For the types whose `hashCode0` is `hasher.hash(d)` of a per-row double `d`.
- */
 internal inline fun FixedWidthVector.doubleHashes(
     out: IntVector, sel: IntArray?, mask: Mask?, hasher: Hasher, doubleAt: (idx: Int) -> Double
 ) {

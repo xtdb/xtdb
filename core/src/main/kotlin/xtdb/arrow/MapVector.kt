@@ -42,11 +42,6 @@ class MapVector(private val listVector: ListVector, private val keysSorted: Bool
     override fun getListCount(idx: Int) = listVector.getListCount(idx)
     override fun getListStartIndex(idx: Int) = listVector.getListStartIndex(idx)
 
-    // this should technically be an unsorted hash, because maps are unordered
-    // but Type Java does it this way, so for now we'll be consistent with them.
-    // this is no longer true as we are doing our own hashing
-    override fun hashCode0(idx: Int, hasher: Hasher) = listVector.hashCode(idx, hasher)
-
     override fun rowCopier0(src: VectorReader): RowCopier {
         require(src is MapVector)
         return listVector.rowCopier0(src.listVector)
@@ -117,6 +112,7 @@ class MapVector(private val listVector: ListVector, private val keysSorted: Bool
     override fun clear() = listVector.clear()
     override fun close() = listVector.close()
 
+    // order-sensitive, though maps are unordered: blooms and HLLs persist these hashes, so an unordered hash would change them
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         listVector.hashTo(out, al, hasher, sel, mask)
 

@@ -1,6 +1,8 @@
 @file:JvmName("HyperLogLog")
 package xtdb.util
 
+import org.apache.arrow.memory.BufferAllocator
+import xtdb.arrow.IntVector
 import xtdb.arrow.VectorReader
 import xtdb.trie.ColumnName
 import java.nio.ByteBuffer
@@ -86,17 +88,20 @@ fun toHLL(bytes: ByteArray): HLL = ByteBuffer.wrap(bytes)
 // Nulls are excluded so that rows appended before a column entered the
 // put schema (which read back as null at the column's vector position)
 // don't inflate that column's cardinality.
-fun VectorReader.computeHlls(): Map<ColumnName, HLL> {
+fun VectorReader.computeHlls(al: BufferAllocator): Map<ColumnName, HLL> {
     val putVec = legForOrNull("put")?.vector ?: return emptyMap()
 
-    return putVec.fieldNames.orEmpty().associateWith { colName ->
-        createHLL().also { hll ->
-            val vec = putVec.fieldVector(colName)
-            val xx = Hasher.Xx()
+    return IntVector.open(al, false).use { hashes ->
+        putVec.fieldNames.orEmpty().associateWith { colName ->
+            createHLL().also { hll ->
+                val vec = putVec.fieldVector(colName)
+                hashes.clear()
+                vec.hashTo(hashes, al, Hasher.Xx())
 
-            for (i in 0..<vec.valueCount) {
-                if (!vec.isNull(i)) {
-                    hll += vec.hashCode(i, xx)
+                for (i in 0..<vec.valueCount) {
+                    if (!vec.isNull(i)) {
+                        hll += hashes.getInt(i)
+                    }
                 }
             }
         }

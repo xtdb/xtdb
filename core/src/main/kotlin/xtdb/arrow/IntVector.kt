@@ -92,8 +92,6 @@ class IntVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeInt(v.readInt())
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getInt(idx).toDouble())
-
     override fun openSlice(al: BufferAllocator) =
         dataBuffer.openSlice(al).closeOnCatch { dataBuffer ->
             val validityBuffer = this.validityBuffer?.openSlice(al)

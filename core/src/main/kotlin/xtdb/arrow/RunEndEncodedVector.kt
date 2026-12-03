@@ -129,8 +129,6 @@ class RunEndEncodedVector private constructor(
         return minOf(runEnd(lastRun), limit)
     }
 
-    override fun hashCode(idx: Int, hasher: Hasher) = valuesVector.hashCode(runIdx(idx), hasher)
-
     override fun getLeg(idx: Int) = valuesVector.getLeg(runIdx(idx))
 
     // A child here is indexed by run, not by row, so nothing is handed out or advertised - composite

@@ -77,7 +77,6 @@ class IndirectVectorTest {
         assertEquals(expected.valueReader().rows(), masked.valueReader().rows(), "$what, valueReader walked")
         assertEquals(expected.byIdx { getObject(it) }, masked.byIdx { getObject(it) }, "$what, getObject")
         assertEquals(expected.byIdx { isNull(it) }, masked.byIdx { isNull(it) }, "$what, isNull")
-        assertEquals(expected.byIdx { hashCode(it, Hasher.Xx()) }, masked.byIdx { hashCode(it, Hasher.Xx()) }, "$what, hashCode")
 
         val rdr = masked.valueReader()
         val expectedRdr = expected.valueReader()

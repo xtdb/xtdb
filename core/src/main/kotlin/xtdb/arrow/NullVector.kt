@@ -54,8 +54,6 @@ class NullVector(
 
     override fun writeValue0(v: ValueReader) = writeNull()
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = error("hashCode0 called on NullVector")
-
     override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
         check(outVec is MonoVector)
     }

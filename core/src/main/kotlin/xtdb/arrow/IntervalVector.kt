@@ -197,8 +197,6 @@ class IntervalMonthDayMicroVector(
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>) = inner.getObject0(idx, keyFn)
     override fun writeObject0(value: Any) = inner.writeObject(value)
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = inner.hashCode0(idx, hasher)
-
     override fun openSlice(al: BufferAllocator) = IntervalMonthDayMicroVector(inner.openSlice(al))
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null

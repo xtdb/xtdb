@@ -55,8 +55,6 @@ class DateDayVector private constructor(
 
     fun getMetaDouble(idx: Int) = (getInt(idx) * SECONDS_PER_DAY).toDouble()
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getMetaDouble(idx))
-
     override fun openSlice(al: BufferAllocator) =
         DateDayVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
@@ -98,8 +96,6 @@ class DateMilliVector internal constructor(
     override fun writeValue0(v: ValueReader) = writeLong(v.readLong())
 
     fun getMetaDouble(idx: Int) = (getEpochDay(idx) * SECONDS_PER_DAY).toDouble()
-
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getMetaDouble(idx))
 
     override fun openSlice(al: BufferAllocator) =
         DateMilliVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))

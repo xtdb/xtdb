@@ -29,12 +29,6 @@ class SetVector(override val inner: ListVector) : ExtensionVector() {
             else -> throw InvalidWriteObjectException(this, value)
         }
 
-    override fun hashCode0(idx: Int, hasher: Hasher): Int {
-        val elVector = inner.listElements
-        return (inner.getListStartIndex(idx) until inner.getListEndIndex(idx))
-            .sumOf { elIdx -> elVector.hashCode(elIdx, hasher) }
-    }
-
     override fun openSlice(al: BufferAllocator) = SetVector(inner.openSlice(al))
 
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
