@@ -18,17 +18,15 @@ class VarWidthMinMax(
         private val winners = ArrayList<ByteArray?>()
 
         override fun aggregate(groupMapping: GroupMapping, mask: Mask) {
-            val inRel = groupMapping.rel
-            val inVec = inRel.vectorForOrNull(fromName) ?: return
+            val inVec = groupMapping.rel.vectorForOrNull(fromName) ?: return
 
-            repeat(inRel.rowCount) { idx ->
-                val groupIdx = groupMapping.groups.getInt(idx)
+            val groupCount = groupMapping.groupCount()
+            while (winners.size < groupCount) winners.add(null)
 
-                while (winners.size <= groupIdx)
-                    winners.add(null)
-
-                if (mask.isSet(idx) && !inVec.isNull(idx)) {
-                    val bb = inVec.getBytes(idx)
+            inVec.withOwnRows(al, groupMapping.groupsUnder(mask), null) { vec, groups, freqs ->
+                eachLiveRow(null, groups, freqs) { idx, groupIdx, _ ->
+                    if (vec.isNull(idx)) return@eachLiveRow
+                    val bb = vec.getBytes(idx)
                     val newBytes = ByteArray(bb.remaining()).also { bb.duplicate().get(it) }
                     val current = winners[groupIdx]
 

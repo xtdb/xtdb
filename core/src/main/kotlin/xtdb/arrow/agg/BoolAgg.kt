@@ -37,13 +37,10 @@ class BoolAgg(
 
             val inVec = groupMapping.rel.vectorForOrNull(fromName) ?: return
 
-            inVec.forEachLeaf(null, mask) { leaf, sel, leafMask ->
-                fun idx(i: Int) = if (sel == null) i else sel[i]
-                fun reachesFold(i: Int) = leafMask.isSet(i) && !leaf.isNull(idx(i))
-
+            inVec.forEachLeaf(al, groupMapping.groupsUnder(mask), null) { leaf, groups, freqs ->
                 if (leaf !is BitVector) {
-                    for (i in 0 until leafMask.rowCount) {
-                        if (reachesFold(i)) throw Incorrect(
+                    eachLiveRow(null, groups, freqs) { idx, _, _ ->
+                        if (!leaf.isNull(idx)) throw Incorrect(
                             "bool_${fold.name.lowercase()} over ${leaf.arrowType}, expected a boolean",
                             "xtdb.group-by/non-boolean-bool-agg-input"
                         )
@@ -51,10 +48,9 @@ class BoolAgg(
                     return@forEachLeaf
                 }
 
-                for (i in 0 until leafMask.rowCount) {
-                    if (!reachesFold(i)) continue
-                    val groupIdx = groupMapping.groups.getInt(i)
-                    val v = leaf.getBoolean(idx(i))
+                eachLiveRow(null, groups, freqs) { idx, groupIdx, _ ->
+                    if (leaf.isNull(idx)) return@eachLiveRow
+                    val v = leaf.getBoolean(idx)
                     if (outVec.isNull(groupIdx) || v == fold.absorbing) outVec.setBoolean(groupIdx, v)
                 }
             }

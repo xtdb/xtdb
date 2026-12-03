@@ -53,7 +53,7 @@ class FixedWidthMinMax(
             winners.ensureGroups(groupMapping.groupCount())
             val inVec = groupMapping.rel.vectorForOrNull(fromName) ?: return
 
-            inVec.forEachLeaf(null, mask) { leaf, sel, leafMask -> winners.accumulate(leaf, sel, leafMask, groupMapping.groups) }
+            inVec.forEachLeaf(al, groupMapping.groupsUnder(mask), null) { leaf, groups, freqs -> winners.accumulate(leaf, groups, freqs) }
         }
 
         override fun openFinishedVector(): Vector =
@@ -77,15 +77,8 @@ private fun Long.scaledBy(factor: Long): Long =
         throw Incorrect("data exception - overflow error", "xtdb.expression/overflow-error", cause = e)
     }
 
-private inline fun Vector.forEachRow(
-    sel: IntArray?, mask: Mask, groups: VectorReader, f: (groupIdx: Int, idx: Int) -> Unit
-) {
-    for (i in 0 until mask.rowCount) {
-        if (!mask.isSet(i)) continue
-        val idx = if (sel == null) i else sel[i]
-        if (!isNull(idx)) f(groups.getInt(i), idx)
-    }
-}
+private inline fun FixedWidthVector.forEachRow(groups: IntArray, freqs: IntArray?, f: (groupIdx: Int, idx: Int) -> Unit) =
+    eachLiveRow(validityBuffer, groups, freqs) { idx, groupIdx, _ -> f(groupIdx, idx) }
 
 private sealed class Winners {
     var groupCount = 0
@@ -100,9 +93,9 @@ private sealed class Winners {
 
     protected abstract fun grow(groupCount: Int)
 
-    fun accumulate(leaf: MonoVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    fun accumulate(leaf: MonoVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is FixedWidthVector -> accumulateFixedWidth(leaf, sel, mask, groups)
+            is FixedWidthVector -> accumulateFixedWidth(leaf, groups, freqs)
             is NullVector -> Unit
             is ExtensionVector -> accumulateExtension(leaf)
 
@@ -118,7 +111,7 @@ private sealed class Winners {
             is IntervalMonthDayMicroVector, is TsTzRangeVector, is SetVector -> outsideLub(leaf)
         }
 
-    protected abstract fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader)
+    protected abstract fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?)
 
     abstract fun writeTo(outVec: Vector)
 }
@@ -137,8 +130,8 @@ private sealed class LongWinners(private val isMin: Boolean) : Winners() {
         }
     }
 
-    protected inline fun fold(leaf: Vector, sel: IntArray?, mask: Mask, groups: VectorReader, get: (Int) -> Long) =
-        leaf.forEachRow(sel, mask, groups) { groupIdx, idx ->
+    protected inline fun fold(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?, get: (Int) -> Long) =
+        leaf.forEachRow(groups, freqs) { groupIdx, idx ->
             val v = get(idx)
             if (!isSet[groupIdx]) {
                 isSet[groupIdx] = true
@@ -164,12 +157,12 @@ private sealed class LongWinners(private val isMin: Boolean) : Winners() {
 }
 
 private class IntegerWinners(isMin: Boolean) : LongWinners(isMin) {
-    override fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    override fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is ByteVector -> fold(leaf, sel, mask, groups) { leaf.getAsLong(it) }
-            is ShortVector -> fold(leaf, sel, mask, groups) { leaf.getAsLong(it) }
-            is IntVector -> fold(leaf, sel, mask, groups) { leaf.getAsLong(it) }
-            is LongVector -> fold(leaf, sel, mask, groups) { leaf.getLong(it) }
+            is ByteVector -> fold(leaf, groups, freqs) { leaf.getAsLong(it) }
+            is ShortVector -> fold(leaf, groups, freqs) { leaf.getAsLong(it) }
+            is IntVector -> fold(leaf, groups, freqs) { leaf.getAsLong(it) }
+            is LongVector -> fold(leaf, groups, freqs) { leaf.getLong(it) }
 
             is FloatVector, is DoubleVector, is DecimalVector,
             is DateDayVector, is DateMilliVector,
@@ -181,9 +174,9 @@ private class IntegerWinners(isMin: Boolean) : LongWinners(isMin) {
 }
 
 private class DateDayWinners(isMin: Boolean) : LongWinners(isMin) {
-    override fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    override fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is DateDayVector -> fold(leaf, sel, mask, groups) { leaf.getInt(it).toLong() }
+            is DateDayVector -> fold(leaf, groups, freqs) { leaf.getInt(it).toLong() }
 
             is NumericVector, is DateMilliVector,
             is TimestampLocalVector, is TimestampTzVector, is DurationVector, is Time32Vector, is Time64Vector,
@@ -194,9 +187,9 @@ private class DateDayWinners(isMin: Boolean) : LongWinners(isMin) {
 }
 
 private class DateMilliWinners(isMin: Boolean) : LongWinners(isMin) {
-    override fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    override fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is DateMilliVector -> fold(leaf, sel, mask, groups) { leaf.getLong(it) }
+            is DateMilliVector -> fold(leaf, groups, freqs) { leaf.getLong(it) }
 
             is NumericVector, is DateDayVector,
             is TimestampLocalVector, is TimestampTzVector, is DurationVector, is Time32Vector, is Time64Vector,
@@ -207,23 +200,23 @@ private class DateMilliWinners(isMin: Boolean) : LongWinners(isMin) {
 }
 
 private class NullWinners(isMin: Boolean) : LongWinners(isMin) {
-    override fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader): Nothing =
+    override fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?): Nothing =
         outsideLub(leaf)
 }
 
 private sealed class TemporalLongWinners(isMin: Boolean, private val outUnit: TimeUnit) : LongWinners(isMin) {
     protected inline fun foldScaled(
-        leaf: Vector, unit: TimeUnit, sel: IntArray?, mask: Mask, groups: VectorReader, get: (Int) -> Long
+        leaf: FixedWidthVector, unit: TimeUnit, groups: IntArray, freqs: IntArray?, get: (Int) -> Long
     ) {
         val factor = (outUnit.hz / unit.hz).toLong()
-        fold(leaf, sel, mask, groups) { get(it).scaledBy(factor) }
+        fold(leaf, groups, freqs) { get(it).scaledBy(factor) }
     }
 }
 
 private class TimestampLocalWinners(isMin: Boolean, outUnit: TimeUnit) : TemporalLongWinners(isMin, outUnit) {
-    override fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    override fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is TimestampLocalVector -> foldScaled(leaf, leaf.unit, sel, mask, groups) { leaf.getLong(it) }
+            is TimestampLocalVector -> foldScaled(leaf, leaf.unit, groups, freqs) { leaf.getLong(it) }
 
             is NumericVector, is DateDayVector, is DateMilliVector,
             is TimestampTzVector, is DurationVector, is Time32Vector, is Time64Vector,
@@ -234,9 +227,9 @@ private class TimestampLocalWinners(isMin: Boolean, outUnit: TimeUnit) : Tempora
 }
 
 private class TimestampTzWinners(isMin: Boolean, outUnit: TimeUnit) : TemporalLongWinners(isMin, outUnit) {
-    override fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    override fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is TimestampTzVector -> foldScaled(leaf, leaf.unit, sel, mask, groups) { leaf.getLong(it) }
+            is TimestampTzVector -> foldScaled(leaf, leaf.unit, groups, freqs) { leaf.getLong(it) }
 
             is NumericVector, is DateDayVector, is DateMilliVector,
             is TimestampLocalVector, is DurationVector, is Time32Vector, is Time64Vector,
@@ -247,9 +240,9 @@ private class TimestampTzWinners(isMin: Boolean, outUnit: TimeUnit) : TemporalLo
 }
 
 private class DurationWinners(isMin: Boolean, outUnit: TimeUnit) : TemporalLongWinners(isMin, outUnit) {
-    override fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    override fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is DurationVector -> foldScaled(leaf, leaf.unit, sel, mask, groups) { leaf.getLong(it) }
+            is DurationVector -> foldScaled(leaf, leaf.unit, groups, freqs) { leaf.getLong(it) }
 
             is NumericVector, is DateDayVector, is DateMilliVector,
             is TimestampLocalVector, is TimestampTzVector, is Time32Vector, is Time64Vector,
@@ -260,10 +253,10 @@ private class DurationWinners(isMin: Boolean, outUnit: TimeUnit) : TemporalLongW
 }
 
 private class TimeWinners(isMin: Boolean, outUnit: TimeUnit) : TemporalLongWinners(isMin, outUnit) {
-    override fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    override fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is Time32Vector -> foldScaled(leaf, leaf.unit, sel, mask, groups) { leaf.getInt(it).toLong() }
-            is Time64Vector -> foldScaled(leaf, leaf.unit, sel, mask, groups) { leaf.getLong(it) }
+            is Time32Vector -> foldScaled(leaf, leaf.unit, groups, freqs) { leaf.getInt(it).toLong() }
+            is Time64Vector -> foldScaled(leaf, leaf.unit, groups, freqs) { leaf.getLong(it) }
 
             is NumericVector, is DateDayVector, is DateMilliVector,
             is TimestampLocalVector, is TimestampTzVector, is DurationVector,
@@ -285,8 +278,8 @@ private class DoubleWinners(private val isMin: Boolean, private val isSingle: Bo
         }
     }
 
-    private inline fun fold(leaf: Vector, sel: IntArray?, mask: Mask, groups: VectorReader, get: (Int) -> Double) =
-        leaf.forEachRow(sel, mask, groups) { groupIdx, idx ->
+    private inline fun fold(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?, get: (Int) -> Double) =
+        leaf.forEachRow(groups, freqs) { groupIdx, idx ->
             val v = get(idx)
             if (!isSet[groupIdx]) {
                 isSet[groupIdx] = true
@@ -297,15 +290,15 @@ private class DoubleWinners(private val isMin: Boolean, private val isSingle: Bo
         }
 
     private inline fun foldNumber(
-        leaf: Vector, sel: IntArray?, mask: Mask, groups: VectorReader,
+        leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?,
         getAsFloat: (Int) -> Float, getAsDouble: (Int) -> Double
     ) =
-        if (isSingle) fold(leaf, sel, mask, groups) { getAsFloat(it).toDouble() }
-        else fold(leaf, sel, mask, groups, getAsDouble)
+        if (isSingle) fold(leaf, groups, freqs) { getAsFloat(it).toDouble() }
+        else fold(leaf, groups, freqs, getAsDouble)
 
-    override fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    override fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is NumericVector -> accumulateNumeric(leaf, sel, mask, groups)
+            is NumericVector -> accumulateNumeric(leaf, groups, freqs)
 
             is DateDayVector, is DateMilliVector, is TimestampLocalVector, is TimestampTzVector, is DurationVector,
             is Time32Vector, is Time64Vector, is FixedSizeBinaryVector,
@@ -313,15 +306,15 @@ private class DoubleWinners(private val isMin: Boolean, private val isSingle: Bo
         }
     }
 
-    private fun accumulateNumeric(leaf: NumericVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    private fun accumulateNumeric(leaf: NumericVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is ByteVector -> foldNumber(leaf, sel, mask, groups, { leaf.getAsFloat(it) }) { leaf.getAsDouble(it) }
-            is ShortVector -> foldNumber(leaf, sel, mask, groups, { leaf.getAsFloat(it) }) { leaf.getAsDouble(it) }
-            is IntVector -> foldNumber(leaf, sel, mask, groups, { leaf.getAsFloat(it) }) { leaf.getAsDouble(it) }
-            is LongVector -> foldNumber(leaf, sel, mask, groups, { leaf.getAsFloat(it) }) { leaf.getAsDouble(it) }
-            is FloatVector -> foldNumber(leaf, sel, mask, groups, { leaf.getFloat(it) }) { leaf.getAsDouble(it) }
-            is DoubleVector -> foldNumber(leaf, sel, mask, groups, { leaf.getAsFloat(it) }) { leaf.getDouble(it) }
-            is DecimalVector -> foldNumber(leaf, sel, mask, groups, { leaf.getAsFloat(it) }) { leaf.getAsDouble(it) }
+            is ByteVector -> foldNumber(leaf, groups, freqs, { leaf.getAsFloat(it) }) { leaf.getAsDouble(it) }
+            is ShortVector -> foldNumber(leaf, groups, freqs, { leaf.getAsFloat(it) }) { leaf.getAsDouble(it) }
+            is IntVector -> foldNumber(leaf, groups, freqs, { leaf.getAsFloat(it) }) { leaf.getAsDouble(it) }
+            is LongVector -> foldNumber(leaf, groups, freqs, { leaf.getAsFloat(it) }) { leaf.getAsDouble(it) }
+            is FloatVector -> foldNumber(leaf, groups, freqs, { leaf.getFloat(it) }) { leaf.getAsDouble(it) }
+            is DoubleVector -> foldNumber(leaf, groups, freqs, { leaf.getAsFloat(it) }) { leaf.getDouble(it) }
+            is DecimalVector -> foldNumber(leaf, groups, freqs, { leaf.getAsFloat(it) }) { leaf.getAsDouble(it) }
         }
     }
 
@@ -342,16 +335,16 @@ private class DecimalWinners(private val isMin: Boolean, private val scale: Int)
         if (groupCount > winners.size) winners = winners.copyOf(capacityFor(groupCount, winners.size))
     }
 
-    private inline fun fold(leaf: Vector, sel: IntArray?, mask: Mask, groups: VectorReader, get: (Int) -> BigDecimal) =
-        leaf.forEachRow(sel, mask, groups) { groupIdx, idx ->
+    private inline fun fold(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?, get: (Int) -> BigDecimal) =
+        leaf.forEachRow(groups, freqs) { groupIdx, idx ->
             val v = get(idx)
             val winner = winners[groupIdx]
             if (winner == null || (if (isMin) v < winner else v > winner)) winners[groupIdx] = v
         }
 
-    override fun accumulateFixedWidth(leaf: FixedWidthVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    override fun accumulateFixedWidth(leaf: FixedWidthVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is NumericVector -> accumulateNumeric(leaf, sel, mask, groups)
+            is NumericVector -> accumulateNumeric(leaf, groups, freqs)
 
             is DateDayVector, is DateMilliVector, is TimestampLocalVector, is TimestampTzVector, is DurationVector,
             is Time32Vector, is Time64Vector, is FixedSizeBinaryVector,
@@ -359,13 +352,13 @@ private class DecimalWinners(private val isMin: Boolean, private val scale: Int)
         }
     }
 
-    private fun accumulateNumeric(leaf: NumericVector, sel: IntArray?, mask: Mask, groups: VectorReader) {
+    private fun accumulateNumeric(leaf: NumericVector, groups: IntArray, freqs: IntArray?) {
         when (leaf) {
-            is DecimalVector -> fold(leaf, sel, mask, groups) { leaf.getDecimal(it) }
-            is ByteVector -> fold(leaf, sel, mask, groups) { BigDecimal.valueOf(leaf.getAsLong(it)) }
-            is ShortVector -> fold(leaf, sel, mask, groups) { BigDecimal.valueOf(leaf.getAsLong(it)) }
-            is IntVector -> fold(leaf, sel, mask, groups) { BigDecimal.valueOf(leaf.getAsLong(it)) }
-            is LongVector -> fold(leaf, sel, mask, groups) { BigDecimal.valueOf(leaf.getLong(it)) }
+            is DecimalVector -> fold(leaf, groups, freqs) { leaf.getDecimal(it) }
+            is ByteVector -> fold(leaf, groups, freqs) { BigDecimal.valueOf(leaf.getAsLong(it)) }
+            is ShortVector -> fold(leaf, groups, freqs) { BigDecimal.valueOf(leaf.getAsLong(it)) }
+            is IntVector -> fold(leaf, groups, freqs) { BigDecimal.valueOf(leaf.getAsLong(it)) }
+            is LongVector -> fold(leaf, groups, freqs) { BigDecimal.valueOf(leaf.getLong(it)) }
 
             is FloatVector, is DoubleVector -> outsideLub(leaf)
         }

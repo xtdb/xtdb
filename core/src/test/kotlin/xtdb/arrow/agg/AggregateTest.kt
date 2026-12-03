@@ -13,6 +13,7 @@ import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorType.Companion.F64
 import xtdb.arrow.VectorType.Companion.I32
 import xtdb.arrow.VectorType.Companion.I64
+import xtdb.arrow.VectorType.Companion.UTF8
 import xtdb.arrow.VectorType.Companion.maybe
 import xtdb.arrow.VectorType.Companion.scalar
 import org.apache.arrow.vector.types.TimeUnit
@@ -441,6 +442,38 @@ class AggregateTest {
 
             val notFirstRow = Mask.Builder(5).apply { add(1); add(2); add(3); add(4) }.build()
             assertEquals(listOf(4L, 9L), minMaxOf(valuesVec.select(intArrayOf(5, 2, 4, 0, 3)), notFirstRow))
+        }
+    }
+
+    private fun groupedMinMaxOf(factory: (isMin: Boolean) -> AggregateSpec.Factory, valuesVec: VectorReader, groups: List<Int>) =
+        listOf(true, false).map { isMin ->
+            Vector.fromList(allocator, I32, groups).use { groupsVec ->
+                factory(isMin).build(allocator, RelationReader.DUAL).use { agg ->
+                    agg.aggregate(GroupMapping(RelationReader.from(mapOf("values" to valuesVec), groups.size), groupsVec), Mask.all(groups.size))
+                    agg.openFinishedVector().use { it.asList }
+                }
+            }
+        }
+
+    @Test
+    fun `min and max of a run-end-encoded column read a run spanning two groups into each`() {
+        RunEndEncodedVector(allocator, LongVector(allocator, true)).use { valuesVec ->
+            listOf(5L to 3, 9L to 1).forEach { (v, len) -> valuesVec.writeRun(v, len) }
+
+            assertEquals(
+                listOf(listOf(5L, 5L), listOf(5L, 9L)),
+                groupedMinMaxOf({ FixedWidthMinMax("values", "out", maybe(I64), false, it) }, valuesVec, listOf(0, 1, 1, 1))
+            )
+        }
+    }
+
+    @Test
+    fun `min and max of a varchar column read a row selected into two groups into each`() {
+        Vector.fromList(allocator, maybe(UTF8), listOf("b", "a")).use { valuesVec ->
+            assertEquals(
+                listOf(listOf("a", "b"), listOf("b", "b")),
+                groupedMinMaxOf({ VarWidthMinMax("values", "out", maybe(UTF8), false, it) }, valuesVec.select(intArrayOf(0, 1, 0)), listOf(0, 0, 1))
+            )
         }
     }
 }

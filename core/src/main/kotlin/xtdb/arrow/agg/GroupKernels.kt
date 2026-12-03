@@ -10,6 +10,8 @@ import xtdb.arrow.FloatVector
 import xtdb.arrow.IndirectVector
 import xtdb.arrow.IntVector
 import xtdb.arrow.LongVector
+import xtdb.arrow.MonoVector
+import xtdb.arrow.RunEndEncodedVector
 import xtdb.arrow.Vector
 import xtdb.arrow.VectorReader
 
@@ -123,5 +125,22 @@ internal fun VectorReader.withOwnRows(
         }
 
         else -> throw Unsupported("aggregating over ${this::class.simpleName}", "xtdb.group-by/unsupported-agg-input-reader")
+    }
+}
+
+internal fun VectorReader.forEachLeaf(
+    al: BufferAllocator, groups: IntArray, freqs: IntArray?, kernel: (MonoVector, IntArray, IntArray?) -> Unit
+) = withOwnRows(al, groups, freqs) { vec, ownGroups, ownFreqs -> vec.leaves(al, ownGroups, ownFreqs, kernel) }
+
+private fun Vector.leaves(al: BufferAllocator, groups: IntArray, freqs: IntArray?, kernel: (MonoVector, IntArray, IntArray?) -> Unit) {
+    when (this) {
+        is MonoVector -> kernel(this, groups, freqs)
+
+        is DenseUnionVector ->
+            forEachLeg(groups, freqs) { leg, legGroups, legFreqs -> leg.leaves(al, legGroups, legFreqs, kernel) }
+
+        is RunEndEncodedVector ->
+            runValues.select(IntArray(groups.size) { if (groups[it] < 0) 0 else runIdx(it) })
+                .forEachLeaf(al, groups, freqs, kernel)
     }
 }
