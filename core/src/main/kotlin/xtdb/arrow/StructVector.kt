@@ -1,7 +1,5 @@
 package xtdb.arrow
 
-import java.time.ZoneId
-import java.util.function.IntBinaryOperator
 import clojure.lang.Keyword
 import org.apache.arrow.memory.ArrowBuf
 import org.apache.arrow.memory.BufferAllocator
@@ -300,11 +298,4 @@ class StructVector private constructor(
     }
 
     override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
-
-    override fun equiRows(other: Vector, zone: ZoneId): IntBinaryOperator? = when {
-        other !is StructVector -> null
-        fieldNames != other.fieldNames -> IntBinaryOperator { _, _ -> FALSE_3VL }
-        else -> fieldNames.map { nestedEquiComparator(fieldVector(it), other.fieldVector(it), zone) }
-            .reduceOrNull(::and3) ?: IntBinaryOperator { _, _ -> TRUE_3VL }
-    }
 }

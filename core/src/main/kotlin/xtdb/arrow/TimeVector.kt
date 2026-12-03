@@ -1,6 +1,5 @@
 package xtdb.arrow
 
-import java.time.ZoneId
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.TimeUnit
 import org.apache.arrow.vector.types.TimeUnit.*
@@ -68,9 +67,6 @@ class Time32Vector private constructor(
         Time32Vector(al, unit, validityBuffer?.openSlice(al), dataBuffer.openSlice(al), valueCount)
 
     override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = rawBytesHashes(this, out, sel, hasher)
-
-    override fun equiRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)?.asEqui()
-    override fun compareRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)
 }
 
 class Time64Vector private constructor(
@@ -110,7 +106,4 @@ class Time64Vector private constructor(
         Time64Vector(al, unit, validityBuffer?.openSlice(al), dataBuffer.openSlice(al), valueCount)
 
     override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = rawBytesHashes(this, out, sel, hasher)
-
-    override fun equiRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)?.asEqui()
-    override fun compareRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)
 }

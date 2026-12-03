@@ -27,6 +27,15 @@ private val ALWAYS_FALSE = IntBinaryOperator { _, _ -> FALSE_3VL }
 // a null leg's rows are null, so the null check above the leaves answers for them first
 private val NULL_LEG = IntBinaryOperator { _, _ -> throw Fault("compared a null leg's row", "xtdb.arrow/null-leg-compared") }
 
+/**
+ * The three-valued `=` of row `lIdx` of [l] with row `rIdx` of [r]: 1 where they're equal, -1 where they're not, and 0 where a null leaves it unknown.
+ *
+ * With [nullsEqual], two nulls are equal and a null is unequal to any value - at the top level only: a null within a struct or a list is still unknown.
+ * [zone] gives a timestamp with a time zone its local reading, to compare it with a date or a timestamp without one.
+ * Values of types with no `=` between them are unequal.
+ *
+ * @throws xtdb.api.error.Unsupported where both vectors hold sets.
+ */
 internal fun equiRowComparator(l: VectorReader, r: VectorReader, nullsEqual: Boolean, zone: ZoneId): IntBinaryOperator {
     val values = rowPairs(l, r) { lv, rv -> equiLeaf(lv, rv, zone) }
     return if (nullsEqual) withNulls(l, r, TRUE_3VL, FALSE_3VL, FALSE_3VL, values)
@@ -36,6 +45,13 @@ internal fun equiRowComparator(l: VectorReader, r: VectorReader, nullsEqual: Boo
 internal fun nestedEquiComparator(l: VectorReader, r: VectorReader, zone: ZoneId): IntBinaryOperator =
     withNulls(l, r, NULL_3VL, NULL_3VL, NULL_3VL, rowPairs(l, r) { lv, rv -> equiLeaf(lv, rv, zone) })
 
+/**
+ * Orders row `lIdx` of [l] against row `rIdx` of [r], ascending, with nulls first or last as [nullsFirst] says.
+ * [zone] as for [equiRowComparator].
+ *
+ * @throws xtdb.api.error.Incorrect where the two vectors hold a pair of types with no order between them,
+ *   or, when called, on a month-day interval with months.
+ */
 internal fun orderRowComparator(l: VectorReader, r: VectorReader, nullsFirst: Boolean, zone: ZoneId): IntBinaryOperator {
     val values = rowPairs(l, r) { lv, rv -> orderLeaf(lv, rv, zone) }
     val nullCmp = if (nullsFirst) -1 else 1
@@ -53,12 +69,12 @@ private fun withNulls(
 
 private fun equiLeaf(l: Vector, r: Vector, zone: ZoneId): IntBinaryOperator = when {
     l is NullVector || r is NullVector -> NULL_LEG
-    else -> l.equiRows(r, zone) ?: r.equiRows(l, zone)?.let { flipped -> IntBinaryOperator { lIdx, rIdx -> flipped.applyAsInt(rIdx, lIdx) } } ?: ALWAYS_FALSE
+    else -> equiRows(l, r, zone) ?: ALWAYS_FALSE
 }
 
 private fun orderLeaf(l: Vector, r: Vector, zone: ZoneId): IntBinaryOperator = when {
     l is NullVector || r is NullVector -> NULL_LEG
-    else -> l.compareRows(r, zone)
+    else -> compareRows(l, r, zone)
         ?: throw Incorrect(
             "compare not applicable to types ${l.arrowType.toLeg()} and ${r.arrowType.toLeg()}",
             "xtdb.expression/function-type-mismatch"
