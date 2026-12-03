@@ -14,7 +14,9 @@ import org.apache.arrow.vector.types.pojo.Field
 import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.api.error.Incorrect
-import xtdb.hash.perRowHashes
+import xtdb.arrow.VectorIndirection.Mask
+import xtdb.hash.liveSlots
+import xtdb.hash.writeHashes
 import xtdb.util.Hasher
 import xtdb.util.closeAllOnCatch
 import xtdb.util.closeOnCatch
@@ -185,11 +187,6 @@ class StructVector private constructor(
         override fun readObject(keyFn: IKeyFn<*>) = getObject(pos, keyFn)
     }
 
-    override fun hashCode0(idx: Int, hasher: Hasher) =
-        childWriters.values.fold(0) { hash, child ->
-            ByteFunctionHelpers.combineHash(hash, child.hashCode(idx, hasher))
-        }
-
     override fun rowCopier0(src: VectorReader): RowCopier {
         nullable = nullable || src.nullable
 
@@ -299,7 +296,26 @@ class StructVector private constructor(
         childWriters.sequencedValues().forEach(Vector::close)
     }
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) {
+        val start = out.valueCount
+        val n = sel?.size ?: valueCount
+        if (sel == null) out.writeHashes(validityBuffer, valueCount, mask) { 0 }
+        else out.writeHashes(validityBuffer, sel, mask) { 0 }
+        if (childWriters.isEmpty()) return
+
+        val live = liveSlots(validityBuffer, valueCount, sel, mask)
+
+        IntVector.open(al, false).use { childHashes ->
+            for (child in childWriters.values) {
+                childHashes.clear()
+                child.hashTo(childHashes, al, hasher, sel, live)
+                for (slot in 0 until n) {
+                    if (live == null || live.isSet(slot))
+                        out[start + slot] = ByteFunctionHelpers.combineHash(out.getInt(start + slot), childHashes.getInt(slot))
+                }
+            }
+        }
+    }
 
     override fun equiRows(other: Vector, zone: ZoneId): IntBinaryOperator? = when {
         other !is StructVector -> null

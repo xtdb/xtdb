@@ -6,6 +6,7 @@ import org.apache.arrow.vector.types.TimeUnit
 import org.apache.arrow.vector.types.TimeUnit.*
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.hash.rawBytesHashes
 import xtdb.time.MICRO_HZ
 import xtdb.time.MILLI_HZ
@@ -67,7 +68,8 @@ class Time32Vector private constructor(
     override fun openSlice(al: BufferAllocator) =
         Time32Vector(al, unit, validityBuffer?.openSlice(al), dataBuffer.openSlice(al), valueCount)
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = rawBytesHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.rawBytesHashes(out, sel, mask, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)?.asEqui()
     override fun compareRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)
@@ -109,7 +111,8 @@ class Time64Vector private constructor(
     override fun openSlice(al: BufferAllocator) =
         Time64Vector(al, unit, validityBuffer?.openSlice(al), dataBuffer.openSlice(al), valueCount)
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = rawBytesHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.rawBytesHashes(out, sel, mask, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)?.asEqui()
     override fun compareRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)

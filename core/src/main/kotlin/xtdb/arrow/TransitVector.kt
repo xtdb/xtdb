@@ -6,8 +6,6 @@ import com.cognitect.transit.Reader
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Scalar
-import xtdb.hash.perRowHashes
-import xtdb.util.Hasher
 import xtdb.util.requiringResolve
 import xtdb.arrow.extensions.TransitType
 import java.io.ByteArrayInputStream
@@ -27,8 +25,6 @@ class TransitVector(override val inner: VarBinaryVector) : ExtensionVector() {
         inner.writeBytes(requiringResolve("xtdb.serde/write-transit")(value) as ByteArray)
 
     override fun openSlice(al: BufferAllocator) = TransitVector(inner.openSlice(al))
-
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other is TransitVector) equiObjects(this, other) else null
 }

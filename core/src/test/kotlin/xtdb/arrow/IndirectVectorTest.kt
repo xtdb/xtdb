@@ -67,7 +67,7 @@ class IndirectVectorTest {
     private fun ValueReader.at(idx: Int) = run { pos = idx; Pair(isNull, read()) }
 
     private fun BufferAllocator.hashes(vec: VectorReader, sel: IntArray?) =
-        IntVector.open(this, false).use { vec.hashTo(it, Hasher.Xx(), sel); it.asList }
+        IntVector.open(this, false).use { vec.hashTo(it, this, Hasher.Xx(), sel); it.asList }
 
     private fun BufferAllocator.copied(vec: VectorReader) = vec.openDirectSlice(this).use { it.asList }
 
@@ -77,7 +77,6 @@ class IndirectVectorTest {
         assertEquals(expected.valueReader().rows(), masked.valueReader().rows(), "$what, valueReader walked")
         assertEquals(expected.byIdx { getObject(it) }, masked.byIdx { getObject(it) }, "$what, getObject")
         assertEquals(expected.byIdx { isNull(it) }, masked.byIdx { isNull(it) }, "$what, isNull")
-        assertEquals(expected.byIdx { hashCode(it, Hasher.Xx()) }, masked.byIdx { hashCode(it, Hasher.Xx()) }, "$what, hashCode")
 
         val rdr = masked.valueReader()
         val expectedRdr = expected.valueReader()

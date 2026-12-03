@@ -1,13 +1,11 @@
 package xtdb.arrow
 
-import com.carrotsearch.hppc.DoubleArrayList
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
-import xtdb.arrow.VectorType.Companion.I32
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.hash.addDoubles
+import xtdb.hash.doubleHashes
 import xtdb.util.Hasher
 import xtdb.util.closeOnCatch
 
@@ -38,11 +36,11 @@ class IntVector private constructor(
             }
     }
 
-    internal inline fun writeInts(n: Int, f: (i: Int) -> Int) {
+    internal inline fun writeInts(n: Int, write: (data: ExtensibleBuffer, start: Int) -> Unit) {
         check(validityBuffer == null) { "writeInts on a nullable IntVector" }
         val start = valueCount
         ensureCapacity(start + n)
-        for (i in 0 until n) dataBuffer[start + i] = f(i)
+        write(dataBuffer, start)
         valueCount = start + n
     }
 
@@ -94,8 +92,6 @@ class IntVector private constructor(
 
     override fun writeValue0(v: ValueReader) = writeInt(v.readInt())
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getInt(idx).toDouble())
-
     override fun openSlice(al: BufferAllocator) =
         dataBuffer.openSlice(al).closeOnCatch { dataBuffer ->
             val validityBuffer = this.validityBuffer?.openSlice(al)
@@ -104,5 +100,6 @@ class IntVector private constructor(
             }
         }
 
-    override fun doublesTo(out: DoubleArrayList, sel: IntArray?) = out.addDoubles(valueCount, sel) { dataBuffer.getInt(it).toDouble() }
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.doubleHashes(out, sel, mask, hasher) { dataBuffer.getInt(it).toDouble() }
 }

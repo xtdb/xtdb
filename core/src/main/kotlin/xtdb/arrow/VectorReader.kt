@@ -11,7 +11,6 @@ import xtdb.arrow.Vector.Companion.openVector
 import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
 import xtdb.util.closeOnCatch
 import java.nio.ByteBuffer
@@ -46,13 +45,13 @@ sealed interface VectorReader : AutoCloseable {
     fun getObject(idx: Int): Any? = getObject(idx) { it }
     fun getObject(idx: Int, keyFn: IKeyFn<*>): Any?
 
-    fun hashCode(idx: Int, hasher: Hasher): Int
-
     /**
-     * Appends `hashCode(row, hasher)` to [out] for each row of [sel] in order, or else for each row of this vector.
-     * [out] must be non-nullable.
+     * Appends to [out] one hash per row of [sel], in order, or else per row of this vector; a null row hashes to `NULL_HASH_CODE`.
+     *
+     * [mask] is over the slots this call appends, so applies after [sel]: a slot it doesn't set is left undefined, and its row isn't read.
+     * [out] must be non-nullable; [al] allocates whatever scratch the hashing needs.
      */
-    fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray? = null) = perRowHashes(this, out, sel, hasher)
+    fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray? = null, mask: Mask? = null)
 
     val listElements: VectorReader get() = unsupported("listElements")
     fun getListStartIndex(idx: Int): Int = unsupported("getListStartIndex")

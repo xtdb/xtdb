@@ -8,7 +8,6 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.error.Incorrect
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.hash.addDoubles
 import xtdb.hash.doubleHashes
 import xtdb.util.Hasher
 import java.time.Duration
@@ -56,13 +55,11 @@ class DateDayVector private constructor(
 
     fun getMetaDouble(idx: Int) = (getInt(idx) * SECONDS_PER_DAY).toDouble()
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getMetaDouble(idx))
-
     override fun openSlice(al: BufferAllocator) =
         DateDayVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) =
-        doubleHashes(this, out, sel, hasher) { it.addDoubles(valueCount, sel) { idx -> if (isNull(idx)) 0.0 else getMetaDouble(idx) } }
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.doubleHashes(out, sel, mask, hasher) { getMetaDouble(it) }
 
     override fun compare(op: CmpOp, rhs: LocalDate, sel: IntArray?, mask: Mask) =
         cmpLongs(op, rhs.toEpochDay(), sel, mask) { dataBuffer.getInt(it).toLong() }
@@ -100,13 +97,11 @@ class DateMilliVector internal constructor(
 
     fun getMetaDouble(idx: Int) = (getEpochDay(idx) * SECONDS_PER_DAY).toDouble()
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getMetaDouble(idx))
-
     override fun openSlice(al: BufferAllocator) =
         DateMilliVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) =
-        doubleHashes(this, out, sel, hasher) { it.addDoubles(valueCount, sel) { idx -> if (isNull(idx)) 0.0 else getMetaDouble(idx) } }
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.doubleHashes(out, sel, mask, hasher) { getMetaDouble(it) }
 
     override fun equiRows(other: Vector, zone: ZoneId) = compareDateTimeRows(this, other, zone)?.asEqui()
     override fun compareRows(other: Vector, zone: ZoneId) = compareDateTimeRows(this, other, zone)

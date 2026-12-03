@@ -3,7 +3,7 @@ package xtdb.arrow
 import java.time.ZoneId
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.query.IKeyFn
-import xtdb.arrow.VectorType.Companion.VAR_BINARY
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.hash.variableWidthHashes
 import xtdb.util.Hasher
 import java.nio.ByteBuffer
@@ -35,7 +35,8 @@ class VarBinaryVector private constructor(
             validityBuffer?.openSlice(al), offsetBuffer.openSlice(al), dataBuffer.openSlice(al)
         )
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = variableWidthHashes(this, out, sel, hasher)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.variableWidthHashes(out, sel, mask, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isBytes) equiBytes(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = if (other is VarBinaryVector || other is FixedSizeBinaryVector) compareBytes(this, other) else null

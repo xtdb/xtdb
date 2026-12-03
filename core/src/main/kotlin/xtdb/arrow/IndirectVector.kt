@@ -53,10 +53,8 @@ class IndirectVector(internal val inner: VectorReader, internal val sel: VectorI
     override val mapKeys: VectorReader get() = inner.mapKeys
     override val mapValues: VectorReader get() = inner.mapValues
 
-    override fun hashCode(idx: Int, hasher: Hasher) = inner.hashCode(sel[idx], hasher)
-
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) =
-        inner.hashTo(out, hasher, if (sel != null) this.sel.select(sel) else this.sel.idxs)
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        inner.hashTo(out, al, hasher, if (sel != null) this.sel.select(sel) else this.sel.idxs, mask)
 
     override fun openSlice(al: BufferAllocator) = IndirectVector(inner.openSlice(al), sel)
 

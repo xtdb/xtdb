@@ -43,7 +43,7 @@ class Shuffle private constructor(
     fun shuffle() {
         val selections = Array(partCount) { IntArrayList(approxRowsPerPart) }
 
-        hasher.hashTo(hashes, hashScratch)
+        hasher.hashTo(hashes, hashScratch, al)
         repeat(inDataRel.rowCount) { inIdx -> selections[hashes.getInt(inIdx) and hashMask].add(inIdx) }
 
         for (selection in selections) {

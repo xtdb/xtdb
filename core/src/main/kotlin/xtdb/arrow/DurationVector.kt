@@ -8,7 +8,6 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.hash.addDoubles
 import xtdb.hash.doubleHashes
 import xtdb.time.MICRO_HZ
 import xtdb.time.MILLI_HZ
@@ -96,13 +95,11 @@ class DurationVector private constructor(
             NANOSECOND -> getLong(idx) / NANO_HZ.toDouble()
         }
 
-    override fun hashCode0(idx: Int, hasher: Hasher) = hasher.hash(getMetaDouble(idx))
-
     override fun openSlice(al: BufferAllocator) =
         DurationVector(al, valueCount, unit, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) =
-        doubleHashes(this, out, sel, hasher) { it.addDoubles(valueCount, sel) { idx -> if (isNull(idx)) 0.0 else getMetaDouble(idx) } }
+    override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+        this.doubleHashes(out, sel, mask, hasher) { getMetaDouble(it) }
 
     override fun equiRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)?.asEqui()
     override fun compareRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)

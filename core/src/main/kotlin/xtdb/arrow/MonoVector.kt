@@ -1,12 +1,10 @@
 package xtdb.arrow
 
 import org.apache.arrow.memory.BufferAllocator
-import org.apache.arrow.memory.util.ArrowBufPointer
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.maybe
 import xtdb.arrow.VectorType.Mono
-import xtdb.util.Hasher
 import java.math.BigDecimal
 
 sealed class MonoVector : Vector(), VectorReader, VectorWriter {
@@ -44,10 +42,6 @@ sealed class MonoVector : Vector(), VectorReader, VectorWriter {
             is ValueReader -> writeValue(obj)
             else -> writeObject0(obj)
         }
-
-    abstract fun hashCode0(idx: Int, hasher: Hasher): Int
-    final override fun hashCode(idx: Int, hasher: Hasher) =
-        if (isNull(idx)) ArrowBufPointer.NULL_HASH_CODE else hashCode0(idx, hasher)
 
     abstract override fun openSlice(al: BufferAllocator): MonoVector
     override fun openDirectSlice(al: BufferAllocator) = openSlice(al)

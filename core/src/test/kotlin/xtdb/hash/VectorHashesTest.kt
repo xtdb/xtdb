@@ -1,14 +1,17 @@
 package xtdb.hash
 
 import org.apache.arrow.memory.BufferAllocator
+import org.apache.arrow.memory.util.ArrowBufPointer.NULL_HASH_CODE
 import org.apache.arrow.memory.util.hash.MurmurHasher.combineHashCode
 import org.apache.arrow.vector.types.DateUnit
 import org.apache.arrow.vector.types.IntervalUnit
 import org.apache.arrow.vector.types.TimeUnit
 import org.apache.arrow.vector.types.pojo.ArrowType
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import xtdb.arrow.DenseUnionVector
 import xtdb.arrow.IndirectVector
 import xtdb.arrow.IntVector
 import xtdb.arrow.LongVector
@@ -17,6 +20,7 @@ import xtdb.arrow.Relation
 import xtdb.arrow.RunEndEncodedVector
 import xtdb.arrow.Vector
 import xtdb.arrow.VectorIndirection.Companion.selection
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorReader
 import xtdb.arrow.VectorType
 import xtdb.arrow.VectorType.Companion.DATE_DAY
@@ -42,6 +46,7 @@ import xtdb.arrow.VectorType.Companion.maybe
 import xtdb.arrow.VectorType.Companion.setTypeOf
 import xtdb.arrow.VectorType.Null
 import xtdb.arrow.VectorType.Scalar
+import xtdb.arrow.rowMask
 import xtdb.expression.map.IndexHasher.Companion.hasher
 import xtdb.test.AllocatorResolver
 import xtdb.time.Interval
@@ -53,6 +58,8 @@ import xtdb.util.Hasher
 import java.math.BigDecimal
 import java.net.URI
 import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -94,7 +101,7 @@ class VectorHashesTest {
         HashCase("interval-day-time", maybe(Scalar(ArrowType.Interval(IntervalUnit.DAY_TIME))), listOf(Interval(0, 3, 5_000_000), null)),
         HashCase("interval-mdn", maybe(INTERVAL_MDN), listOf(Interval(1, 2, 3), null)),
         HashCase("decimal", Null, listOf(BigDecimal("1.500"), null, BigDecimal("-22.125"))),
-        HashCase("uuid", Null, listOf(UUID.randomUUID(), null, UUID.randomUUID())),
+        HashCase("uuid", Null, listOf(UUID.fromString("5a6c1f0e-2b3d-4e8f-9a10-b2c3d4e5f607"), null, UUID.fromString("00000000-0000-0000-0000-000000000001"))),
         HashCase("uri", Null, listOf(URI("http://example.com"), null, URI("foo:bar"))),
         HashCase("keyword", maybe(KEYWORD), listOf(clojure.lang.Keyword.intern("a"), null)),
         HashCase("list", Null, listOf(listOf(1L, 2L), null, listOf("x"))),
@@ -113,32 +120,78 @@ class VectorHashesTest {
             RunEndEncodedVector(al, LongVector(al, true))
                 .also { vec -> listOf(10L to 3, null to 2, 20L to 1).forEach { (value, len) -> vec.writeRun(value, len) } }
         },
+        HashCase("list-of-nullables", Null, listOf(listOf(1L, null), emptyList<Long>(), null, listOf(null, null), listOf(3L))),
+        HashCase("list-of-lists", Null, listOf(listOf(listOf(1L), emptyList<Long>(), null), null, emptyList<Any>(), listOf(listOf(2L, null)))),
+        HashCase("list-of-unions", Null, listOf(listOf(1L, "x", null), null, listOf(mapOf("a" to 1L), listOf(2L)), emptyList<Any>())),
+        HashCase(
+            "struct-nested", Null,
+            listOf(
+                mapOf("a" to mapOf("b" to 1L), "c" to listOf(1L, 2L)), null,
+                mapOf("a" to null, "c" to emptyList<Long>()), mapOf("a" to mapOf("b" to null), "c" to null),
+                mapOf("c" to listOf(3L))
+            )
+        ),
+        HashCase("struct-with-union", Null, listOf(mapOf("a" to 1L), null, mapOf("a" to "x"), mapOf("a" to null), mapOf("a" to listOf(1L)))),
+        HashCase(
+            "union-nested", Null,
+            listOf(
+                1L, mapOf("a" to 1L, "b" to listOf("x")), null, listOf(listOf(1L), null),
+                mapOf("a" to null), "s", emptyList<Long>(), 2L, mapOf("a" to 2L, "b" to emptyList<String>())
+            )
+        ),
+        HashCase("map-nested", maybe(mapTypeOf(UTF8, maybe(I64))), listOf(mapOf("a" to null), emptyMap<String, Long>(), null, mapOf("b" to 1L, "c" to null))),
+        HashCase("fixed-size-list-of-nullables", maybe(listy(ArrowType.FixedSizeList(2), maybe(I64))), listOf(listOf(null, null), null, listOf(1L, 2L))),
+        HashCase("set-of-nullables", maybe(setTypeOf(maybe(I64))), listOf(setOf(1L, null), emptySet<Long>(), null, setOf<Long?>(null))),
+        HashCase("run-end-encoded-struct") { al ->
+            RunEndEncodedVector(al, Vector.fromList(al, Null, listOf(mapOf("a" to 0L))).also { it.clear() })
+                .also { vec ->
+                    listOf(mapOf("a" to 1L) to 2, null to 1, mapOf("a" to "x") to 3, mapOf("a" to null) to 1)
+                        .forEach { (value, len) -> vec.writeRun(value, len) }
+                }
+        },
         HashCase("all-null", Null, listOf(null, null)),
         HashCase("empty", Null, emptyList()),
     )
 
     private val hashers = listOf(Hasher.Xx(), Hasher.Murmur3())
 
-    private fun VectorReader.bulkHashes(al: BufferAllocator, hasher: Hasher, sel: IntArray?) =
+    private val regenGolden = false // <<no-commit>>
+    private val goldenResource = "xtdb/hash/vector-hashes.txt"
+
+    private fun VectorReader.bulkHashes(al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask? = null) =
         IntVector.open(al, false).use { out ->
-            hashTo(out, hasher, sel)
-            List(out.valueCount) { out.getInt(it) }
+            out.writeInt(42)
+            hashTo(out, al, hasher, sel, mask)
+            assertEquals(42, out.getInt(0), "what out already held")
+            List(out.valueCount - 1) { out.getInt(it + 1) }
         }
 
-    private fun assertMatchesPerRow(vec: VectorReader, al: BufferAllocator, label: String) {
+    private fun <T> List<T>.maskedIn(mask: Mask) = filterIndexed { slot, _ -> mask.isSet(slot) }
+
+    private fun assertHashesEveryRowAs(vec: VectorReader, al: BufferAllocator, label: String, everyRow: (Hasher) -> List<Int>) {
         val rowCount = vec.valueCount
 
         for (hasher in hashers) {
             val hasherName = hasher::class.simpleName
 
-            assertEquals(List(rowCount) { vec.hashCode(it, hasher) }, vec.bulkHashes(al, hasher, null), "$label $hasherName")
+            val perRow = everyRow(hasher)
+            assertEquals(perRow, vec.bulkHashes(al, hasher, null), "$label $hasherName")
+
+            val everyThird = rowMask(rowCount) { it % 3 == 1 }
+            val masked = vec.bulkHashes(al, hasher, null, everyThird)
+            assertEquals(rowCount, masked.size, "$label $hasherName masked, slot count")
+            assertEquals(perRow.maskedIn(everyThird), masked.maskedIn(everyThird), "$label $hasherName masked")
 
             if (rowCount > 0)
-                for (sel in listOf(intArrayOf(), intArrayOf(rowCount - 1), IntArray(2 * rowCount) { (it * 7) % rowCount }))
-                    assertEquals(
-                        sel.map { vec.hashCode(it, hasher) }, vec.bulkHashes(al, hasher, sel),
-                        "$label $hasherName sel=${sel.toList()}"
-                    )
+                for (sel in listOf(intArrayOf(), intArrayOf(rowCount - 1), IntArray(2 * rowCount) { (it * 7) % rowCount })) {
+                    val selPerRow = sel.map { perRow[it] }
+                    assertEquals(selPerRow, vec.bulkHashes(al, hasher, sel), "$label $hasherName sel=${sel.toList()}")
+
+                    val selMask = rowMask(sel.size) { it % 3 == 1 }
+                    val selMasked = vec.bulkHashes(al, hasher, sel, selMask)
+                    assertEquals(sel.size, selMasked.size, "$label $hasherName sel=${sel.toList()} masked, slot count")
+                    assertEquals(selPerRow.maskedIn(selMask), selMasked.maskedIn(selMask), "$label $hasherName sel=${sel.toList()} masked")
+                }
         }
     }
 
@@ -155,16 +208,68 @@ class VectorHashesTest {
 
         LongVector(al, false).use { vec ->
             repeat(50) { vec.writeLong(it.toLong()) }
-            val perRow = List(vec.valueCount) { vec.hashCode(it, xx) }
+            val perRow = IntVector.open(al, false).use { out ->
+                vec.hashTo(out, al, xx)
+                List(out.valueCount) { out.getInt(it) }
+            }
 
             IntVector.open(al, false).use { out ->
                 out.writeInt(42)
-                vec.hashTo(out, xx)
-                vec.hashTo(out, xx, intArrayOf(3, 1))
+                vec.hashTo(out, al, xx)
+                vec.hashTo(out, al, xx, intArrayOf(3, 1))
                 out.writeInt(7)
 
                 assertEquals(listOf(42) + perRow + listOf(perRow[3], perRow[1]) + listOf(7), List(out.valueCount) { out.getInt(it) })
             }
+        }
+    }
+
+    @Test
+    fun `a whole column hashes across 64-row words as its identity selection does`(al: BufferAllocator) {
+        val n = 200
+        fun live(i: Int) = i / 64 != 1 || i % 5 != 0
+
+        val columns = listOf(
+            "i64" to List(n) { if (live(it)) it.toLong() else null },
+            "utf8" to List(n) { if (live(it)) "s$it" else null },
+            "list" to List(n) { if (live(it)) listOf(it.toLong(), null) else null },
+            "struct" to List(n) { if (live(it)) mapOf("a" to it.toLong(), "b" to "s$it") else null },
+        )
+        val identity = IntArray(n) { it }
+        val masks = listOf(null, rowMask(n) { it / 64 != 1 || it % 3 == 0 }, rowMask(n) { it < 192 })
+
+        for ((label, values) in columns) {
+            Vector.fromList(al, Null, values).use { vec ->
+                for (hasher in hashers) for (mask in masks) {
+                    val expected = vec.bulkHashes(al, hasher, identity, mask)
+                    val actual = vec.bulkHashes(al, hasher, null, mask)
+                    if (mask == null) assertEquals(expected, actual, "$label")
+                    else assertEquals(expected.maskedIn(mask), actual.maskedIn(mask), "$label masked")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a union slot with no leg hashes as null, alone or under a null struct row`(al: BufferAllocator) {
+        val xx = Hasher.Xx()
+
+        DenseUnionVector(al).use { union ->
+            union.writeObject(1L)
+            union.writeUndefined()
+            union.writeObject("a")
+
+            val (long, string) = union.bulkHashes(al, xx, intArrayOf(0, 2))
+            assertEquals(listOf(long, NULL_HASH_CODE, string), union.bulkHashes(al, xx, null))
+            assertEquals(listOf(string), union.bulkHashes(al, xx, null, rowMask(3) { it == 2 }).maskedIn(rowMask(3) { it == 2 }))
+        }
+
+        Vector.fromList(al, Null, listOf(mapOf("a" to 1L), null, mapOf("a" to "x"))).use { struct ->
+            struct.writeUndefined()
+            struct.writeObject(mapOf("a" to 2L))
+
+            val (a1, ax, a2) = struct.bulkHashes(al, xx, intArrayOf(0, 2, 4))
+            assertEquals(listOf(a1, NULL_HASH_CODE, ax, NULL_HASH_CODE, a2), struct.bulkHashes(al, xx, null))
         }
     }
 
@@ -176,36 +281,58 @@ class VectorHashesTest {
     }
 
     @Test
-    fun `a vector's bulk hashes equal its per-row hashes, through selections and indirection`(al: BufferAllocator) {
+    fun `a vector hashes each row the same whole, selected, masked or through indirection`(al: BufferAllocator) {
         for ((label, open) in cases) {
             open(al).use { vec ->
-                assertMatchesPerRow(vec, al, label)
+                val everyRow = hashers.associateWith { vec.bulkHashes(al, it, null) }
+                assertHashesEveryRowAs(vec, al, label) { everyRow.getValue(it) }
 
                 val n = vec.valueCount
                 if (n > 0) {
-                    assertMatchesPerRow(IndirectVector(vec, selection(IntArray(n + 1) { (n - it).coerceAtMost(n - 1) })), al, "$label selection")
+                    val idxs = IntArray(n + 1) { (n - it).coerceAtMost(n - 1) }
+                    assertHashesEveryRowAs(IndirectVector(vec, selection(idxs)), al, "$label selection") { hasher ->
+                        idxs.map { everyRow.getValue(hasher)[it] }
+                    }
                 }
             }
         }
     }
 
     @Test
-    fun `IndexHasher's bulk key hashes fold each key column's per-row hashes`(al: BufferAllocator) {
+    fun `IndexHasher's key hashes fold each key column's hashes`(al: BufferAllocator) {
         val rows = List(7) { mapOf("a" to (it % 3).toLong(), "b" to if (it % 2 == 0) "s$it" else null, "c" to it * 0.5) }
         val xx = Hasher.Xx()
 
         Relation.openFromRows(al, rows).use { rel ->
             IntVector.open(al, false).use { scratch ->
                 for (cols in listOf(emptyList(), listOf("a"), listOf("a", "b"), listOf("b", "c", "a"), listOf("c", "b"))) {
-                    val expected = List(rel.rowCount) { idx -> cols.fold(0) { acc, col -> combineHashCode(acc, rel[col].hashCode(idx, xx)) } }
+                    val colHashes = cols.map { rel[it].bulkHashes(al, xx, null) }
+                    val expected = List(rel.rowCount) { idx -> colHashes.fold(0) { acc, hashes -> combineHashCode(acc, hashes[idx]) } }
 
                     IntVector.open(al, false).use { out ->
                         out.writeInt(42)
-                        rel.hasher(cols).hashTo(out, scratch)
+                        rel.hasher(cols).hashTo(out, scratch, al)
                         assertEquals(expected, List(out.valueCount) { out.getInt(it) }, "$cols")
                     }
                 }
             }
         }
+    }
+
+    @Test
+    fun `every case hashes to its recorded golden values`(al: BufferAllocator) {
+        val hashes =
+            cases.flatMap { (label, open) ->
+                open(al).use { vec ->
+                    hashers.map { hasher -> "$label ${hasher::class.simpleName} ${vec.bulkHashes(al, hasher, null).joinToString(" ")}".trimEnd() }
+                }
+            }.joinToString("\n", postfix = "\n")
+
+        if (regenGolden) {
+            Files.writeString(Path.of("src/test/resources", goldenResource), hashes)
+            fail<Unit>("regenerated $goldenResource - turn regenGolden off and re-run")
+        }
+
+        assertEquals(javaClass.classLoader.getResource(goldenResource)!!.readText(), hashes)
     }
 }

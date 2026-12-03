@@ -4,10 +4,8 @@ import java.time.ZoneId
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Scalar
-import xtdb.hash.perRowHashes
 import xtdb.types.RegClass
 import xtdb.arrow.extensions.RegClassType
-import xtdb.util.Hasher
 
 class RegClassVector(override val inner: IntVector) : ExtensionVector() {
     override val arrowType = RegClassType
@@ -24,8 +22,6 @@ class RegClassVector(override val inner: IntVector) : ExtensionVector() {
     }
 
     override fun openSlice(al: BufferAllocator) = RegClassVector(inner.openSlice(al))
-
-    override fun hashTo(out: IntVector, hasher: Hasher, sel: IntArray?) = perRowHashes(this, out, sel, hasher)
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other is RegClassVector) equiObjects(this, other) else null
 }

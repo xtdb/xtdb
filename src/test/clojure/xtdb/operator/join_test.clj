@@ -9,7 +9,10 @@
             [xtdb.node :as xtn]
             [xtdb.operator.join :as join]
             [xtdb.test-util :as tu]
-            [xtdb.util :as util]))
+            [xtdb.util :as util])
+  (:import (org.roaringbitmap.buffer MutableRoaringBitmap)
+           (xtdb.arrow Relation VectorReader)
+           (xtdb.bloom BloomUtils)))
 
 (t/use-fixtures :each tu/with-allocator)
 
@@ -1535,3 +1538,28 @@
           (t/is (= 3 (:row-count scan-op))
                 (format "scan should only read 3 rows with IID pushdown for %s _id, not full table scan (got %d)"
                         (name id-type) (:row-count scan-op))))))))
+
+(t/deftest pushdown-bloom-holds-every-build-row-bloom-positions
+  (with-open [rel (Relation/openFromRows tu/*allocator*
+                                         [{:k 1, :s "foo"}
+                                          {:k "two", :s nil}
+                                          {:k :three, :s "bar"}
+                                          {:k nil, :s "foo"}
+                                          {:k 1.5, :s "baz"}
+                                          {:k #uuid "7f3a3c1e-6b0b-4c43-9a43-4a1d3c8e2b10", :s "qux"}])
+              build-side (join/->build-side tu/*allocator*
+                                            {:vec-types (update-vals (.getCols rel) #(.getType ^VectorReader %))
+                                             :key-col-names ['k 's]
+                                             :with-nil-row? true})]
+    (.append build-side rel)
+    (.end build-side)
+
+    (let [blooms [(MutableRoaringBitmap.) (MutableRoaringBitmap.)]
+          build-rel (.getDataRel build-side)]
+      (#'join/build-pushdowns tu/*allocator* build-side blooms [nil nil])
+
+      (doseq [[col-name bloom] (map vector ["k" "s"] blooms)
+              :let [col (.vectorFor build-rel col-name)]]
+        (t/is (= (MutableRoaringBitmap/bitmapOf (BloomUtils/bloomPositions col tu/*allocator* nil))
+                 bloom)
+              col-name)))))
