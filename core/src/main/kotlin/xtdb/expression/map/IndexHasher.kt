@@ -16,7 +16,7 @@ class IndexHasher(private val rel: RelationReader, private val hashCols: List<Ve
         out.clear()
 
         val firstCol = hashCols.firstOrNull()
-            ?: return out.writeInts(rel.rowCount) { 0 }
+            ?: return out.writeInts(rel.rowCount) { data, start -> repeat(rel.rowCount) { data[start + it] = 0 } }
 
         val hasher = Hasher.Xx()
         firstCol.hashTo(out, hasher)

@@ -38,11 +38,11 @@ class IntVector private constructor(
             }
     }
 
-    internal inline fun writeInts(n: Int, f: (i: Int) -> Int) {
+    internal inline fun writeInts(n: Int, write: (data: ExtensibleBuffer, start: Int) -> Unit) {
         check(validityBuffer == null) { "writeInts on a nullable IntVector" }
         val start = valueCount
         ensureCapacity(start + n)
-        for (i in 0 until n) dataBuffer[start + i] = f(i)
+        write(dataBuffer, start)
         valueCount = start + n
     }
 

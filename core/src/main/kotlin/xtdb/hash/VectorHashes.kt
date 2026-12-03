@@ -6,14 +6,22 @@ import xtdb.arrow.*
 import xtdb.util.Hasher
 
 internal fun perRowHashes(vec: VectorReader, out: IntVector, sel: IntArray?, hasher: Hasher) {
-    out.writeInts(sel?.size ?: vec.valueCount) { i -> vec.hashCode(if (sel == null) i else sel[i], hasher) }
+    val n = sel?.size ?: vec.valueCount
+    out.writeInts(n) { data, start ->
+        for (i in 0 until n) data[start + i] = vec.hashCode(if (sel == null) i else sel[i], hasher)
+    }
 }
 
 private inline fun IntVector.writeHashes(
     validity: BitBuffer?, valueCount: Int, sel: IntArray?, hash: (idx: Int) -> Int
-) = writeInts(sel?.size ?: valueCount) { i ->
-    val idx = if (sel == null) i else sel[i]
-    if (validity != null && !validity.getBoolean(idx)) NULL_HASH_CODE else hash(idx)
+) {
+    val n = sel?.size ?: valueCount
+    writeInts(n) { data, start ->
+        for (i in 0 until n) {
+            val idx = if (sel == null) i else sel[i]
+            data[start + i] = if (validity != null && !validity.getBoolean(idx)) NULL_HASH_CODE else hash(idx)
+        }
+    }
 }
 
 /**
@@ -43,9 +51,12 @@ internal inline fun DoubleArrayList.addDoubles(valueCount: Int, sel: IntArray?, 
 
 internal fun IntVector.writeDoubleHashes(validity: BitBuffer?, sel: IntArray?, doubles: DoubleArrayList, hasher: Hasher) {
     val values = doubles.buffer
-    writeInts(doubles.size()) { i ->
-        val idx = if (sel == null) i else sel[i]
-        if (validity != null && !validity.getBoolean(idx)) NULL_HASH_CODE else hasher.hash(values[i])
+    val n = doubles.size()
+    writeInts(n) { data, start ->
+        for (i in 0 until n) {
+            val idx = if (sel == null) i else sel[i]
+            data[start + i] = if (validity != null && !validity.getBoolean(idx)) NULL_HASH_CODE else hasher.hash(values[i])
+        }
     }
 }
 
