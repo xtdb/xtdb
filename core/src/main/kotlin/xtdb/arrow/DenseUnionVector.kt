@@ -167,7 +167,12 @@ class DenseUnionVector private constructor(
 
     // DUV overrides the nullable one because DUVs themselves can't be null.
     override fun writeValue(v: ValueReader) {
-        val leg = legFor(v.leg!!)
+        val legName = v.leg
+        if (legName == null) {
+            writeUndefined()
+            return
+        }
+        val leg = legFor(legName)
         leg.vector.writeValue(v)
         leg.endLeg()
     }
