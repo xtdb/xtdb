@@ -11,13 +11,12 @@ import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.arrow.*
 import xtdb.arrow.VectorType.Mono
-import xtdb.log.proto.TrieMetadata
 import xtdb.storage.BufferPool
 import xtdb.table.TableSlug
 import xtdb.api.TableRef
 import xtdb.trie.*
-import xtdb.util.HLL
 import xtdb.util.closeOnCatch
+import xtdb.util.computeHlls
 
 class LiveTable private constructor(
     private val al: BufferAllocator,
@@ -152,7 +151,7 @@ class LiveTable private constructor(
         return BlockMetadata(
             vecTypes = relation.logRelTypes.orEmpty(),
             rowCount = rowCount,
-            hllDeltas = computeHlls(opVec, 0, rowCount)
+            hllDeltas = opVec.computeHlls()
         )
     }
 
@@ -164,7 +163,7 @@ class LiveTable private constructor(
     suspend fun finishBlock(bp: BufferPool, slug: TableSlug, blockIdx: BlockIndex): FinishedBlock {
         val rowCount = relation.rowCount
         val vecTypes = relation.logRelTypes.orEmpty()
-        val hllDeltas = computeHlls(opVec, 0, rowCount)
+        val hllDeltas = opVec.computeHlls()
 
         if (rowCount == 0) return FinishedBlock(vecTypes, rowCount, hllDeltas, writtenTrie = null)
 

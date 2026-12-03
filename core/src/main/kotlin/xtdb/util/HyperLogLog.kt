@@ -1,9 +1,8 @@
 @file:JvmName("HyperLogLog")
 package xtdb.util
 
-import io.netty.buffer.ByteBuf
-import io.netty.buffer.Unpooled
 import xtdb.arrow.VectorReader
+import xtdb.trie.ColumnName
 import java.nio.ByteBuffer
 import kotlin.math.ln
 import kotlin.math.max
@@ -16,7 +15,7 @@ typealias HLL = ByteBuffer
 
 const val DEFAULT_BUFFER_SIZE: Int = Integer.BYTES * 1024
 
-operator fun HLL.plus(hash: Int): HLL {
+operator fun HLL.plusAssign(hash: Int) {
     val m = this.capacity() / Integer.BYTES
     val b = Integer.numberOfTrailingZeros(m)
 
@@ -29,15 +28,12 @@ operator fun HLL.plus(hash: Int): HLL {
     val newValue = max(currentValue, (Integer.numberOfLeadingZeros(w) + 1) - b)
 
     this.putInt(position, newValue)
-
-    return this
 }
 
-fun HLL.add(vec: VectorReader, idx: Int, hasher: Hasher = Hasher.Xx()) = this + vec.hashCode(idx, hasher)
+private const val TWO_TO_32 = 1L shl 32
+private const val LARGEST_UNSIGNED_INT : Int = (TWO_TO_32 - 1).toInt()
 
-private val TWO_TO_32 = 1L shl 32
-private val LARGEST_UNSIGNED_INT : Int = (TWO_TO_32 - 1).toInt()
-
+@Suppress("unused")
 fun HLL.estimate(): Double {
     val m = this.capacity() / Integer.BYTES
 
@@ -83,12 +79,26 @@ fun HLL.combine(hll: HLL): HLL {
     return result
 }
 
-fun HLL.estimateUnion(hll: HLL): Double = combine(hll).estimate()
-
-fun HLL.estimateIntersection(hll: HLL): Double = estimate() + hll.estimate() - estimateUnion(hll)
-
-fun HLL.estimateDifference(hll: HLL): Double = estimate() - estimateIntersection(hll)
-
 fun createHLL(bufferSize: Int = DEFAULT_BUFFER_SIZE): HLL = ByteBuffer.allocate(bufferSize)
 
 fun toHLL(bytes: ByteArray): HLL = ByteBuffer.wrap(bytes)
+
+// Nulls are excluded so that rows appended before a column entered the
+// put schema (which read back as null at the column's vector position)
+// don't inflate that column's cardinality.
+fun VectorReader.computeHlls(): Map<ColumnName, HLL> {
+    val putVec = legForOrNull("put")?.vector ?: return emptyMap()
+
+    return putVec.fieldNames.orEmpty().associateWith { colName ->
+        createHLL().also { hll ->
+            val vec = putVec.fieldVector(colName)
+            val xx = Hasher.Xx()
+
+            for (i in 0..<vec.valueCount) {
+                if (!vec.isNull(i)) {
+                    hll += vec.hashCode(i, xx)
+                }
+            }
+        }
+    }
+}
