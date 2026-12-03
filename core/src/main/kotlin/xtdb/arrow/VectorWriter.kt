@@ -21,7 +21,7 @@ internal data class InvalidCopySourceException(
     val src: VectorReader, val dest: VectorWriter
 ) : IllegalStateException("illegal copy src vector: ${src.typeAsString} -> ${dest.typeAsString}")
 
-interface VectorWriter : VectorReader, AutoCloseable {
+sealed interface VectorWriter : VectorReader, AutoCloseable {
 
     override val nullable: Boolean
 

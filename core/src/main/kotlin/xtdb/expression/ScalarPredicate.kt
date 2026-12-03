@@ -153,8 +153,6 @@ private inline fun VectorReader.onVector(mask: Mask, f: (Vector, IntArray?, Mask
 
             else -> null
         }
-
-        else -> null
     }
 
 /**

@@ -18,7 +18,7 @@ import java.nio.ByteBuffer
 import java.time.ZoneId
 import java.util.function.IntBinaryOperator
 
-interface VectorReader : AutoCloseable {
+sealed interface VectorReader : AutoCloseable {
     val valueCount: Int
 
     val arrowType: ArrowType

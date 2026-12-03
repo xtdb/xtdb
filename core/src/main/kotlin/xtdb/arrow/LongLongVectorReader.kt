@@ -2,7 +2,7 @@ package xtdb.arrow
 
 import kotlin.math.min
 
-interface LongLongVectorReader : VectorReader {
+sealed interface LongLongVectorReader : VectorReader {
     fun getLongLongHigh(idx: Int): Long
     fun getLongLongLow(idx: Int): Long
 
