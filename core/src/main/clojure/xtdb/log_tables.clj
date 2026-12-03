@@ -34,6 +34,7 @@
                             msg_type :utf8, msg :utf8, tx_ops [:? :utf8]}
         xt/replica_log_msgs {msg_id :i64, log_offset :i64,
                              log_timestamp [:timestamp-tz :micro "UTC"],
+                             term_id :i64, term_seq [:? :i64],
                              msg_type :utf8, msg :utf8}}
       (update-vals map->vec-types)))
 
@@ -186,10 +187,12 @@
                           (decode-tx-ops allocator (.toByteArray (.getTxOps ^SourceMessage$Tx msg))))}))
           records)
     (mapv (fn [^Log$Record rec]
-            (let [msg (.getMessage rec)]
+            (let [^ReplicaMessage msg (.getMessage rec)]
               {"msg_id" (.getMsgId rec)
                "log_offset" (.getLogOffset rec)
                "log_timestamp" (.getLogTimestamp rec)
+               "term_id" (.getTermId msg)
+               "term_seq" (.getTermSeq msg)
                "msg_type" (replica-msg-type msg)
                "msg" (replica-msg->edn msg)}))
           records)))

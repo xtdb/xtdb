@@ -45,3 +45,14 @@
 
     (t/testing "tx_ops contains decoded operations"
       (t/is (re-find #"put-docs" (:tx-ops (first tx-rows)))))))
+
+(deftest test-replica-log-msgs-term-columns
+  (xt/execute-tx tu/*node* [[:put-docs :foo {:xt/id 1, :v "hello"}]])
+  (xt/execute-tx tu/*node* [[:put-docs :foo {:xt/id 2, :v "world"}]])
+
+  (let [rows (xt/q tu/*node*
+                   "SELECT msg_type, term_id, term_seq FROM xt.replica_log_msgs WHERE msg_id BETWEEN 0 AND 100 ORDER BY msg_id")]
+    (t/is (= {:msg-type "no-op", :term-seq 0} (select-keys (first rows) [:msg-type :term-seq]))
+          "the term opens with its claim")
+    (t/is (= 1 (count (into #{} (map :term-id) rows))) "one term wrote every record")
+    (t/is (= (range (count rows)) (map :term-seq rows)) "term_seq is consecutive from 0")))
