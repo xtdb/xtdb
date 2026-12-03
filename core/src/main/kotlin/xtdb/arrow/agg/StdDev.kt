@@ -14,8 +14,8 @@ sealed class StdDev(override val colName: FieldName, private val varianceFactory
     override fun build(al: BufferAllocator, args: RelationReader) = object : AggregateSpec {
         private val varianceAgg = varianceFactory.build(al, args)
 
-        override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) =
-            varianceAgg.aggregate(inRel, groupMapping, mask)
+        override fun aggregate(groupMapping: GroupMapping, mask: Mask) =
+            varianceAgg.aggregate(groupMapping, mask)
 
         override fun openFinishedVector(): Vector =
             DoubleVector(al, nullable = true).closeOnCatch { outVec ->

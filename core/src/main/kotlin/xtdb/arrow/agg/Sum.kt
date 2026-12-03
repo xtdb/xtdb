@@ -23,13 +23,12 @@ class Sum(
     override fun build(al: BufferAllocator, args: RelationReader) = object : AggregateSpec {
         private val outVec = al.openVector(type)
 
-        override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) {
-            val inVec = inRel.vectorForOrNull(fromName) ?: return
-            val rowCount = inRel.rowCount
-            val groupCount = groupCount(groupMapping, rowCount)
+        override fun aggregate(groupMapping: GroupMapping, mask: Mask) {
+            val inVec = groupMapping.rel.vectorForOrNull(fromName) ?: return
+            val groupCount = groupMapping.groupCount()
             while (outVec.valueCount < groupCount) outVec.writeNull()
 
-            inVec.sumInto(outVec, groupMapping, null, mask)
+            inVec.sumInto(outVec, groupMapping.groups, null, mask)
         }
 
         override fun openFinishedVector(): Vector {

@@ -22,14 +22,13 @@ class Count(
         val outVec = LongVector(al, nullable = false)
         return object : AggregateSpec {
 
-            override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) {
-                val inCol = inRel.vectorForOrNull(fromColName) ?: return
+            override fun aggregate(groupMapping: GroupMapping, mask: Mask) {
+                val inCol = groupMapping.rel.vectorForOrNull(fromColName) ?: return
 
-                val rowCount = inRel.rowCount
-                val groupCount = groupCount(groupMapping, rowCount)
+                val groupCount = groupMapping.groupCount()
                 while (outVec.valueCount < groupCount) outVec.writeLong(0L)
 
-                inCol.countInto(outVec, groupMapping, null, mask)
+                inCol.countInto(outVec, groupMapping.groups, null, mask)
             }
 
             override fun openFinishedVector(): Vector {

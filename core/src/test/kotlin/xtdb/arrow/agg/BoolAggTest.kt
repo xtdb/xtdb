@@ -27,9 +27,9 @@ class BoolAggTest {
     }
 
     private fun boolAggOf(fold: BoolAgg.Fold, valuesVec: VectorReader, mask: Mask): Any? =
-        Vector.fromList(allocator, I32, List(mask.rowCount) { 0 }).use { groupMapping ->
+        Vector.fromList(allocator, I32, List(mask.rowCount) { 0 }).use { groups ->
             BoolAgg("values", "out", false, fold).build(allocator, RelationReader.DUAL).use { agg ->
-                agg.aggregate(RelationReader.from(mapOf("values" to valuesVec), mask.rowCount), groupMapping, mask)
+                agg.aggregate(GroupMapping(RelationReader.from(mapOf("values" to valuesVec), mask.rowCount), groups), mask)
                 agg.openFinishedVector().use { it.getObject(0) }
             }
         }

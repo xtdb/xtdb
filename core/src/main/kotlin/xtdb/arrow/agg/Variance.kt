@@ -26,15 +26,16 @@ sealed class Variance(
         private val sumx2Agg = Sum("x2", "sumx2", F64, hasZeroRow).build(al, args)
         private val countAgg = Count(fromName, "count", hasZeroRow).build(al, args)
 
-        override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) {
+        override fun aggregate(groupMapping: GroupMapping, mask: Mask) {
+            val inRel = groupMapping.rel
             val inVec = inRel.vectorForOrNull(fromName) ?: return
 
             DoubleVector(al, nullable = true)
                 .closeOnCatch { inVec.squareInto(it) }
                 .use { x2Vec ->
-                    sumxAgg.aggregate(inRel, groupMapping, mask)
-                    sumx2Agg.aggregate(RelationReader.from(mapOf("x2" to x2Vec), inRel.rowCount), groupMapping, mask)
-                    countAgg.aggregate(inRel, groupMapping, mask)
+                    sumxAgg.aggregate(groupMapping, mask)
+                    sumx2Agg.aggregate(GroupMapping(RelationReader.from(mapOf("x2" to x2Vec), inRel.rowCount), groupMapping.groups), mask)
+                    countAgg.aggregate(groupMapping, mask)
                 }
         }
 

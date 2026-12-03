@@ -17,11 +17,12 @@ class VarWidthMinMax(
     override fun build(al: BufferAllocator, args: RelationReader) = object : AggregateSpec {
         private val winners = ArrayList<ByteArray?>()
 
-        override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) {
+        override fun aggregate(groupMapping: GroupMapping, mask: Mask) {
+            val inRel = groupMapping.rel
             val inVec = inRel.vectorForOrNull(fromName) ?: return
 
             repeat(inRel.rowCount) { idx ->
-                val groupIdx = groupMapping.getInt(idx)
+                val groupIdx = groupMapping.groups.getInt(idx)
 
                 while (winners.size <= groupIdx)
                     winners.add(null)

@@ -166,10 +166,10 @@
                                                                        :nil-keys-equal? true})]
         (reify
           AggregateSpec
-          (aggregate [_ in-rel group-mapping mask]
-            (let [in-vec (.vectorForOrNull in-rel (str from-name))
+          (aggregate [_ group-mapping mask]
+            (let [in-vec (.vectorForOrNull (.getRel group-mapping) (str from-name))
                   row-count (.getValueCount in-vec)
-                  key-rel (vr/keyed-rel-reader {"group-idx" group-mapping, "value" in-vec} row-count)
+                  key-rel (vr/keyed-rel-reader {"group-idx" (.getGroups group-mapping), "value" in-vec} row-count)
                   builder (.buildFromRelation rel-map key-rel (.hashesFor rel-map key-rel))
                   mask-builder (VectorIndirection$Mask$Builder. row-count)]
               (dotimes [idx row-count]
@@ -177,7 +177,7 @@
                            (neg? (.addIfNotPresent builder idx)))
                   (.add mask-builder idx)))
 
-              (.aggregate agg-spec in-rel group-mapping (.build mask-builder))))
+              (.aggregate agg-spec group-mapping (.build mask-builder))))
 
           (openFinishedVector [_] (.openFinishedVector agg-spec))
 
@@ -225,8 +225,10 @@
                                 ^List group-idxmaps
                                 on-empty]
   AggregateSpec
-  (aggregate [this in-rel group-mapping mask]
-    (let [in-vec (.vectorForOrNull in-rel (str from-name))
+  (aggregate [this group-mapping mask]
+    (let [in-rel (.getRel group-mapping)
+          groups (.getGroups group-mapping)
+          in-vec (.vectorForOrNull in-rel (str from-name))
           row-count (.getValueCount in-vec)]
       (.append acc-col in-vec)
 
@@ -234,7 +236,7 @@
         (.append sort-col (.vectorFor in-rel ^String col-name)))
 
       (dotimes [idx row-count]
-        (let [group-idx (.getInt group-mapping idx)]
+        (let [group-idx (.getInt groups idx)]
           (while (<= (.size group-idxmaps) group-idx)
             (.add group-idxmaps (IntStream/builder)))
           (when (.isSet mask idx)
@@ -361,13 +363,14 @@
                                   cont?
                                   zero-row?]
   AggregateSpec
-  (aggregate [_ in-rel group-mapping mask]
-    (let [in-vec (.vectorForOrNull in-rel (str from-name))
+  (aggregate [_ group-mapping mask]
+    (let [groups (.getGroups group-mapping)
+          in-vec (.vectorForOrNull (.getRel group-mapping) (str from-name))
           row-count (.getValueCount in-vec)
           sel (int-array row-count)
           sel-count (long (loop [idx 0, sel-count 0]
                             (if (< idx row-count)
-                              (let [group-idx (.getInt group-mapping idx)]
+                              (let [group-idx (.getInt groups idx)]
                                 ;; every group needs its count even if nothing lands in it - `counts` is what
                                 ;; `openFinishedVector` iterates, so a short one leaves the last groups off the column
                                 (while (<= (.size counts) group-idx)
@@ -383,7 +386,7 @@
                               sel-count)))]
       (when (pos? sel-count)
         (let [sel (Arrays/copyOf sel (int sel-count))]
-          (.append sorter (vr/keyed-rel-reader {"group-idx" (.select group-mapping sel)
+          (.append sorter (vr/keyed-rel-reader {"group-idx" (.select groups sel)
                                                     "value" (.select in-vec sel)}
                                                    sel-count))))))
 
@@ -452,7 +455,7 @@
                           (fn [^RelationReader in-rel]
                             (let [group-mapping (.groupMapping group-mapper in-rel)]
                               (doseq [^AggregateSpec agg-spec aggregate-specs]
-                                (.aggregate agg-spec in-rel group-mapping (VectorIndirection$Mask/all (.getRowCount in-rel)))))))
+                                (.aggregate agg-spec group-mapping (VectorIndirection$Mask/all (.getRowCount in-rel)))))))
 
        (util/with-open [agg-cols (map #(.openFinishedVector ^AggregateSpec %) aggregate-specs)]
          (let [gm-rel (.finish group-mapper)
@@ -475,8 +478,8 @@
   (reify AggregateSpec
     ;; the incoming mask always sets every row - this is only ever applied outermost, so that
     ;; `COUNT(DISTINCT x) FILTER (...)` takes distinct values of the rows that passed the filter.
-    (aggregate [_ in-rel group-mapping _mask]
-      (.aggregate inner in-rel group-mapping (.select mask-spec in-rel)))
+    (aggregate [_ group-mapping _mask]
+      (.aggregate inner group-mapping (.select mask-spec (.getRel group-mapping))))
 
     (openFinishedVector [_] (.openFinishedVector inner))
 

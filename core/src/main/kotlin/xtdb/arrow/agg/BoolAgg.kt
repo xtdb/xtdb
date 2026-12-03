@@ -31,11 +31,11 @@ class BoolAgg(
     override fun build(al: BufferAllocator, args: RelationReader) = object : AggregateSpec {
         private val outVec = BitVector(al, nullable = true)
 
-        override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) {
-            val groupCount = groupCount(groupMapping, inRel.rowCount)
+        override fun aggregate(groupMapping: GroupMapping, mask: Mask) {
+            val groupCount = groupMapping.groupCount()
             while (outVec.valueCount < groupCount) outVec.writeNull()
 
-            val inVec = inRel.vectorForOrNull(fromName) ?: return
+            val inVec = groupMapping.rel.vectorForOrNull(fromName) ?: return
 
             inVec.forEachLeaf(null, mask) { leaf, sel, leafMask ->
                 fun idx(i: Int) = if (sel == null) i else sel[i]
@@ -53,7 +53,7 @@ class BoolAgg(
 
                 for (i in 0 until leafMask.rowCount) {
                     if (!reachesFold(i)) continue
-                    val groupIdx = groupMapping.getInt(i)
+                    val groupIdx = groupMapping.groups.getInt(i)
                     val v = leaf.getBoolean(idx(i))
                     if (outVec.isNull(groupIdx) || v == fold.absorbing) outVec.setBoolean(groupIdx, v)
                 }

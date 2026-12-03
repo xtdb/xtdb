@@ -29,9 +29,9 @@ class Average(val fromName: FieldName, fromType: VectorType, override val colNam
         private val sumAgg = Sum(fromName, "sum", sumOutType, hasZeroRow).build(al, args)
         private val countAgg = Count(fromName, "count", hasZeroRow).build(al, args)
 
-        override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) {
-            sumAgg.aggregate(inRel, groupMapping, mask)
-            countAgg.aggregate(inRel, groupMapping, mask)
+        override fun aggregate(groupMapping: GroupMapping, mask: Mask) {
+            sumAgg.aggregate(groupMapping, mask)
+            countAgg.aggregate(groupMapping, mask)
         }
 
         override fun openFinishedVector(): Vector =

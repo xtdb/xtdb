@@ -11,7 +11,6 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.Vector.Companion.openVector
 import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.perRowHashes
 import xtdb.util.Hasher
@@ -181,20 +180,20 @@ interface VectorReader : ILookup, AutoCloseable {
     override fun valAt(key: Any?, notFound: Any?) = this.vectorForOrNull(key as String) ?: notFound
 
     /**
-     * Adds each row of [mask] into [outVec]'s row `groupMapping[i]`.
+     * Adds each row of [mask] into [outVec]'s row `groups[i]`.
      * [sel] picks this vector's rows, and [mask] is over the selection's positions: bit `i` of [mask] is row `sel[i]`, or row `i` where [sel] is null.
-     * [outVec] MUST already cover every group [groupMapping] names.
+     * [outVec] MUST already cover every group [groups] names.
      */
-    fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask): Unit = unsupported("sumInto")
+    fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask): Unit = unsupported("sumInto")
 
     /**
-     * Adds one into [outVec]'s row `groupMapping[i]` for each row of [mask] whose value isn't null, with [sel] and [mask] as for [sumInto].
-     * [outVec] MUST already cover every group [groupMapping] names.
+     * Adds one into [outVec]'s row `groups[i]` for each row of [mask] whose value isn't null, with [sel] and [mask] as for [sumInto].
+     * [outVec] MUST already cover every group [groups] names.
      */
-    fun countInto(outVec: LongVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
+    fun countInto(outVec: LongVector, groups: VectorReader, sel: IntArray?, mask: Mask) {
         for (i in 0 until mask.rowCount) {
             if (mask.isSet(i) && !isNull(if (sel == null) i else sel[i])) {
-                val groupIdx = groupMapping.getInt(i)
+                val groupIdx = groups.getInt(i)
                 outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
             }
         }

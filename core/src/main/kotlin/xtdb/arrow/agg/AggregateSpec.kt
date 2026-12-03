@@ -14,6 +14,6 @@ interface AggregateSpec : AutoCloseable {
         fun build(al: BufferAllocator, args: RelationReader): AggregateSpec
     }
 
-    fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask)
+    fun aggregate(groupMapping: GroupMapping, mask: Mask)
     fun openFinishedVector(): Vector
 }

@@ -6,7 +6,6 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.I32
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.MetadataFlavour
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
@@ -61,12 +60,12 @@ class IntVector private constructor(
     override fun getAsFloat(idx: Int) = getInt(idx).toFloat()
     override fun getAsDouble(idx: Int) = getInt(idx).toDouble()
 
-    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
+    override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
         when (outVec) {
-            is IntVector -> sumInts(outVec, groupMapping, sel, mask) { getInt(it) }
-            is LongVector -> sumLongs(outVec, groupMapping, sel, mask) { getInt(it).toLong() }
-            is DoubleVector -> sumDoubles(outVec, groupMapping, sel, mask) { getInt(it).toDouble() }
-            else -> super.sumInto(outVec, groupMapping, sel, mask)
+            is IntVector -> sumInts(outVec, groups, sel, mask) { getInt(it) }
+            is LongVector -> sumLongs(outVec, groups, sel, mask) { getInt(it).toLong() }
+            is DoubleVector -> sumDoubles(outVec, groups, sel, mask) { getInt(it).toDouble() }
+            else -> super.sumInto(outVec, groups, sel, mask)
         }
     }
 
