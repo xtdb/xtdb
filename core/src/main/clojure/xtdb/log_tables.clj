@@ -7,7 +7,7 @@
             [xtdb.types :as types]
             [xtdb.util :as util]
             [xtdb.vector.reader :as vr])
-  (:import (java.util Map)
+  (:import (java.util Base64 Map)
            (org.apache.arrow.memory BufferAllocator)
            (xtdb.api ICursor)
            (xtdb.api.log Log Log$Record SourceMessage SourceMessage$Tx
@@ -16,7 +16,8 @@
                          SourceMessage$LegacyTx
                          ReplicaMessage ReplicaMessage$ResolvedTx
                          ReplicaMessage$TriesAdded ReplicaMessage$BlockBoundary
-                         ReplicaMessage$BlockUploaded ReplicaMessage$NoOp)
+                         ReplicaMessage$BlockUploaded ReplicaMessage$NoOp
+                         ReplicaMessage$TriesDeleted ReplicaMessage$OversizedMessage)
            (xtdb.arrow Relation RelationReader VectorReader)
            (xtdb.database Database)
            (xtdb.log.proto TrieDetails)
@@ -107,6 +108,9 @@
         (log/warn e "Failed to decode tx-ops from source log message")
         "<error decoding tx-ops>"))))
 
+(defn- token->edn [^bytes token]
+  (some->> token (.encodeToString (Base64/getEncoder))))
+
 (defn- replica-msg->edn [^ReplicaMessage msg]
   (condp instance? msg
     ReplicaMessage$ResolvedTx
@@ -116,7 +120,9 @@
                :system-time (.getSystemTime m)
                :committed (.getCommitted m)
                :error (some-> (.getError m) str)
-               :table-names (vec (keys (.getTableData m)))}
+               :table-names (vec (keys (.getTableData m)))
+               :external-source-token (token->edn (.getExternalSourceToken m))
+               :src-msg-id (.getSrcMsgId m)}
         (.getDbOp m) (assoc :db-op (let [op (.getDbOp m)]
                                      (condp instance? op
                                        xtdb.api.log.DbOp$Attach
@@ -138,7 +144,8 @@
     (let [^ReplicaMessage$BlockBoundary m msg]
       {:type :block-boundary
        :block-index (.getBlockIndex m)
-       :latest-processed-msg-id (.getLatestProcessedMsgId m)})
+       :latest-processed-msg-id (.getLatestProcessedMsgId m)
+       :external-source-token (token->edn (.getExternalSourceToken m))})
 
     ReplicaMessage$BlockUploaded
     (let [^ReplicaMessage$BlockUploaded m msg]
@@ -147,10 +154,26 @@
        :latest-processed-msg-id (.getLatestProcessedMsgId m)
        :storage-version (.getStorageVersion m)
        :storage-epoch (.getStorageEpoch m)
-       :tries (trie-details->edn (.getTries m))})
+       :tries (trie-details->edn (.getTries m))
+       :external-source-token (token->edn (.getExternalSourceToken m))})
 
     ReplicaMessage$NoOp
-    {:type :no-op}
+    {:type :no-op
+     :src-msg-id (.getSrcMsgId ^ReplicaMessage$NoOp msg)}
+
+    ReplicaMessage$TriesDeleted
+    (let [^ReplicaMessage$TriesDeleted m msg]
+      {:type :tries-deleted
+       :table-name (.getTableName m)
+       :trie-keys (vec (sort (.getTrieKeys m)))})
+
+    ReplicaMessage$OversizedMessage
+    (let [^ReplicaMessage$OversizedMessage m msg]
+      {:type :oversized-message
+       :storage-version (.getStorageVersion m)
+       :storage-epoch (.getStorageEpoch m)
+       :block-index (.getBlockIndex m)
+       :payload-id (.getPayloadId m)})
 
     {:type :unknown}))
 
