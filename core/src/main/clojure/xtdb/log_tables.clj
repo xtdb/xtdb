@@ -107,62 +107,52 @@
         (log/warn e "Failed to decode tx-ops from source log message")
         "<error decoding tx-ops>"))))
 
-(defn- replica-msg-type ^String [^ReplicaMessage msg]
-  (condp instance? msg
-    ReplicaMessage$ResolvedTx "resolved-tx"
-    ReplicaMessage$TriesAdded "tries-added"
-    ReplicaMessage$BlockBoundary "block-boundary"
-    ReplicaMessage$BlockUploaded "block-uploaded"
-    ReplicaMessage$NoOp "no-op"
-    "unknown"))
-
 (defn- replica-msg->edn [^ReplicaMessage msg]
-  (pr-str
-   (condp instance? msg
-     ReplicaMessage$ResolvedTx
-     (let [^ReplicaMessage$ResolvedTx m msg]
-       (cond-> {:type :resolved-tx
-                :tx-id (.getTxId m)
-                :system-time (.getSystemTime m)
-                :committed (.getCommitted m)
-                :error (some-> (.getError m) str)
-                :table-names (vec (keys (.getTableData m)))}
-         (.getDbOp m) (assoc :db-op (let [op (.getDbOp m)]
-                                      (condp instance? op
-                                        xtdb.api.log.DbOp$Attach
-                                        {:op :attach
-                                         :db-name (.getDbName ^xtdb.api.log.DbOp$Attach op)}
-                                        xtdb.api.log.DbOp$Detach
-                                        {:op :detach
-                                         :db-name (.getDbName ^xtdb.api.log.DbOp$Detach op)})))))
+  (condp instance? msg
+    ReplicaMessage$ResolvedTx
+    (let [^ReplicaMessage$ResolvedTx m msg]
+      (cond-> {:type :resolved-tx
+               :tx-id (.getTxId m)
+               :system-time (.getSystemTime m)
+               :committed (.getCommitted m)
+               :error (some-> (.getError m) str)
+               :table-names (vec (keys (.getTableData m)))}
+        (.getDbOp m) (assoc :db-op (let [op (.getDbOp m)]
+                                     (condp instance? op
+                                       xtdb.api.log.DbOp$Attach
+                                       {:op :attach
+                                        :db-name (.getDbName ^xtdb.api.log.DbOp$Attach op)}
+                                       xtdb.api.log.DbOp$Detach
+                                       {:op :detach
+                                        :db-name (.getDbName ^xtdb.api.log.DbOp$Detach op)})))))
 
-     ReplicaMessage$TriesAdded
-     (let [^ReplicaMessage$TriesAdded m msg]
-       {:type :tries-added
-        :storage-version (.getStorageVersion m)
-        :storage-epoch (.getStorageEpoch m)
-        :source-msg-id (.getSourceMsgId m)
-        :tries (trie-details->edn (.getTries m))})
+    ReplicaMessage$TriesAdded
+    (let [^ReplicaMessage$TriesAdded m msg]
+      {:type :tries-added
+       :storage-version (.getStorageVersion m)
+       :storage-epoch (.getStorageEpoch m)
+       :source-msg-id (.getSourceMsgId m)
+       :tries (trie-details->edn (.getTries m))})
 
-     ReplicaMessage$BlockBoundary
-     (let [^ReplicaMessage$BlockBoundary m msg]
-       {:type :block-boundary
-        :block-index (.getBlockIndex m)
-        :latest-processed-msg-id (.getLatestProcessedMsgId m)})
+    ReplicaMessage$BlockBoundary
+    (let [^ReplicaMessage$BlockBoundary m msg]
+      {:type :block-boundary
+       :block-index (.getBlockIndex m)
+       :latest-processed-msg-id (.getLatestProcessedMsgId m)})
 
-     ReplicaMessage$BlockUploaded
-     (let [^ReplicaMessage$BlockUploaded m msg]
-       {:type :block-uploaded
-        :block-index (.getBlockIndex m)
-        :latest-processed-msg-id (.getLatestProcessedMsgId m)
-        :storage-version (.getStorageVersion m)
-        :storage-epoch (.getStorageEpoch m)
-        :tries (trie-details->edn (.getTries m))})
+    ReplicaMessage$BlockUploaded
+    (let [^ReplicaMessage$BlockUploaded m msg]
+      {:type :block-uploaded
+       :block-index (.getBlockIndex m)
+       :latest-processed-msg-id (.getLatestProcessedMsgId m)
+       :storage-version (.getStorageVersion m)
+       :storage-epoch (.getStorageEpoch m)
+       :tries (trie-details->edn (.getTries m))})
 
-     ReplicaMessage$NoOp
-     {:type :no-op}
+    ReplicaMessage$NoOp
+    {:type :no-op}
 
-     {:type :unknown})))
+    {:type :unknown}))
 
 (def ^:private ^:const batch-size 1024)
 
@@ -187,14 +177,15 @@
                           (decode-tx-ops allocator (.toByteArray (.getTxOps ^SourceMessage$Tx msg))))}))
           records)
     (mapv (fn [^Log$Record rec]
-            (let [^ReplicaMessage msg (.getMessage rec)]
+            (let [^ReplicaMessage msg (.getMessage rec)
+                  edn (replica-msg->edn msg)]
               {"msg_id" (.getMsgId rec)
                "log_offset" (.getLogOffset rec)
                "log_timestamp" (.getLogTimestamp rec)
                "term_id" (.getTermId msg)
                "term_seq" (.getTermSeq msg)
-               "msg_type" (replica-msg-type msg)
-               "msg" (replica-msg->edn msg)}))
+               "msg_type" (name (:type edn))
+               "msg" (pr-str edn)}))
           records)))
 
 (defn- emit-batch
