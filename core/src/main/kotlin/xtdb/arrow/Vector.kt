@@ -120,6 +120,24 @@ sealed class Vector : VectorReader, VectorWriter {
     internal abstract fun rowCopier0(src: VectorReader): RowCopier
 
     /**
+     * Adds each row `i` below `groups.size` into [outVec]'s row `groups[i]`, [freqs]`[i]` times over - once where [freqs] is null.
+     * A row whose group is -1, whose freq is 0 or whose value is null adds nothing.
+     * [outVec] MUST already cover every group [groups] names.
+     */
+    open fun sumInto(outVec: Vector, groups: IntArray, freqs: IntArray?): Unit = unsupported("sumInto")
+
+    /**
+     * Adds [freqs]`[i]` - one where [freqs] is null - into [outVec]'s row `groups[i]` for each row `i` whose value isn't null, with [groups] and [freqs] as for [sumInto].
+     */
+    open fun countInto(outVec: LongVector, groups: IntArray, freqs: IntArray?) {
+        for (row in groups.indices) {
+            val g = groups[row]
+            if (g < 0 || isNull(row)) continue
+            outVec.setLong(g, outVec.getLong(g) + (freqs?.get(row) ?: 1))
+        }
+    }
+
+    /**
      * Divides this vector by [divisorVec] and writes the result into [outVec].
      * Returns null for any element where the divisor is zero (to avoid NaN).
      */

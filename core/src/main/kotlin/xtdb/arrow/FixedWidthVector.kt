@@ -12,6 +12,7 @@ import xtdb.arrow.VectorIndirection.Mask
 import org.apache.arrow.vector.types.TimeUnit
 import xtdb.arrow.VectorType.Scalar
 import xtdb.arrow.metadata.MetadataFlavour
+import xtdb.arrow.agg.countRows
 import xtdb.util.Hasher
 import java.nio.ByteBuffer
 
@@ -46,15 +47,7 @@ sealed class FixedWidthVector : MonoVector() {
 
     override fun notNull(sel: IntArray?, mask: Mask): Mask = notNullBits(validityBuffer, valueCount, sel, mask)
 
-    final override fun countInto(outVec: LongVector, groups: VectorReader, sel: IntArray?, mask: Mask) {
-        val validity = validityBuffer
-        for (i in 0 until mask.rowCount) {
-            if (mask.isSet(i) && (validity == null || validity.getBoolean(if (sel == null) i else sel[i]))) {
-                val groupIdx = groups.getInt(i)
-                outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
-            }
-        }
-    }
+    final override fun countInto(outVec: LongVector, groups: IntArray, freqs: IntArray?) = countRows(outVec, groups, freqs)
 
     final override fun writeUndefined() {
         val idx = nextIdx()

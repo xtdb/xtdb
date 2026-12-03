@@ -10,7 +10,7 @@ import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorReader
 
 /**
- * Calls [body] once per monomorphic leaf vector under this reader, with the `sel` and `mask` that address it as [VectorReader.sumInto]'s do:
+ * Calls [body] once per monomorphic leaf vector under this reader, with the `sel` and `mask` that address it:
  * bit `i` of the mask is row `sel[i]` of the leaf, or row `i` where `sel` is null.
  */
 internal fun VectorReader.forEachLeaf(sel: IntArray?, mask: Mask, body: (MonoVector, IntArray?, Mask) -> Unit) {

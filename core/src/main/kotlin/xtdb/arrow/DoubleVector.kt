@@ -7,6 +7,7 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.F64
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.metadata.MetadataFlavour
+import xtdb.arrow.agg.sumDoubles
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
 
@@ -29,10 +30,10 @@ class DoubleVector private constructor(
     override fun getAsFloat(idx: Int) = getDouble(idx).toFloat()
     override fun getAsDouble(idx: Int) = getDouble(idx)
 
-    override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
+    override fun sumInto(outVec: Vector, groups: IntArray, freqs: IntArray?) {
         when (outVec) {
-            is DoubleVector -> sumDoubles(outVec, groups, sel, mask) { getDouble(it) }
-            else -> super.sumInto(outVec, groups, sel, mask)
+            is DoubleVector -> sumDoubles(outVec, groups, freqs) { getDouble(it) }
+            else -> super.sumInto(outVec, groups, freqs)
         }
     }
 

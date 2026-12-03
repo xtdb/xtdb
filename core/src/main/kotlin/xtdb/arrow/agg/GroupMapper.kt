@@ -4,6 +4,7 @@ import org.apache.arrow.memory.BufferAllocator
 import xtdb.arrow.RelationReader
 import xtdb.arrow.Vector
 import xtdb.arrow.Vector.Companion.openVector
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorReader
 import xtdb.arrow.VectorType.Companion.I32
 import xtdb.arrow.VectorType.Companion.ofType
@@ -16,6 +17,8 @@ class GroupMapping(val rel: RelationReader, val groups: VectorReader) {
         for (idx in 0 until rel.rowCount) max = maxOf(max, groups.getInt(idx))
         return max + 1
     }
+
+    internal fun groupsUnder(mask: Mask) = IntArray(rel.rowCount) { if (mask.isSet(it)) groups.getInt(it) else -1 }
 }
 
 interface GroupMapper : AutoCloseable {

@@ -28,7 +28,7 @@ class Sum(
             val groupCount = groupMapping.groupCount()
             while (outVec.valueCount < groupCount) outVec.writeNull()
 
-            inVec.sumInto(outVec, groupMapping.groups, null, mask)
+            inVec.withOwnRows(al, groupMapping.groupsUnder(mask), null) { vec, groups, freqs -> vec.sumInto(outVec, groups, freqs) }
         }
 
         override fun openFinishedVector(): Vector {

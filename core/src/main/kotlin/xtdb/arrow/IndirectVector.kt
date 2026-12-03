@@ -105,15 +105,6 @@ class IndirectVector(internal val inner: VectorReader, internal val sel: VectorI
         }
     }
 
-    private fun innerSel(sel: IntArray?, mask: Mask) =
-        if (sel == null) this.sel.idxs else IntArray(mask.rowCount) { if (mask.isSet(it)) this.sel[sel[it]] else 0 }
-
-    override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) =
-        inner.sumInto(outVec, groups, innerSel(sel, mask), mask)
-
-    override fun countInto(outVec: LongVector, groups: VectorReader, sel: IntArray?, mask: Mask) =
-        inner.countInto(outVec, groups, innerSel(sel, mask), mask)
-
     override fun squareInto(outVec: Vector): VectorReader = IndirectVector(inner.squareInto(outVec), sel)
 
     override fun sqrtInto(outVec: Vector): VectorReader = IndirectVector(inner.sqrtInto(outVec), sel)

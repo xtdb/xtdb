@@ -28,7 +28,7 @@ class Count(
                 val groupCount = groupMapping.groupCount()
                 while (outVec.valueCount < groupCount) outVec.writeLong(0L)
 
-                inCol.countInto(outVec, groupMapping.groups, null, mask)
+                inCol.withOwnRows(al, groupMapping.groupsUnder(mask), null) { vec, groups, freqs -> vec.countInto(outVec, groups, freqs) }
             }
 
             override fun openFinishedVector(): Vector {

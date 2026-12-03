@@ -194,6 +194,57 @@
                            []]]))
         "empty if there's a grouping key"))
 
+(t/deftest test-count-over-mixed-type-column
+  (t/is (= #{{:a 1, :n 3} {:a 2, :n 1} {:a 3, :n 0}}
+           (set (tu/query-ra '[:group-by {:columns [a {n (count b)}]}
+                               [::tu/pages
+                                [[{:a 1, :b 1}
+                                  {:a 1, :b "one"}
+                                  {:a 1, :b nil}
+                                  {:a 2, :b nil}
+                                  {:a 3, :b nil}]
+                                 [{:a 1, :b 1.5}
+                                  {:a 2, :b "two"}
+                                  {:a 2, :b nil}]]]])))))
+
+(t/deftest test-count-over-selected-rows
+  (t/is (= #{{:a 1, :n 2} {:a 3, :n 0}}
+           (set (tu/query-ra '[:group-by {:columns [a {n (count b)}]}
+                               [:select {:predicate (<> a 2)}
+                                [::tu/pages {a #xt/type :i64, b #xt/type [:? :i64]}
+                                 [[{:a 1, :b 1}
+                                   {:a 2, :b 2}
+                                   {:a 1, :b nil}
+                                   {:a 3, :b nil}
+                                   {:a 1, :b 3}]]]]])))
+        "fixed-width input behind a selection")
+
+  (t/is (= #{{:a 1, :n 2} {:a 3, :n 0}}
+           (set (tu/query-ra '[:group-by {:columns [a {n (count b)}]}
+                               [:select {:predicate (<> a 2)}
+                                [::tu/pages
+                                 [[{:a 1, :b 1}
+                                   {:a 2, :b "two"}
+                                   {:a 1, :b nil}
+                                   {:a 3, :b nil}
+                                   {:a 1, :b "three"}]]]]])))
+        "union input behind a selection"))
+
+(t/deftest test-sum-and-count-over-join-output
+  (t/is (= #{{:k 1, :s 60, :n 3} {:k 2, :s 60, :n 3}}
+           (set (tu/query-ra '[:group-by {:columns [k {s (sum v)} {n (count v)}]}
+                               [:cross-join {}
+                                [::tu/pages {k #xt/type :i64} [[{:k 1} {:k 2}]]]
+                                [::tu/pages {v #xt/type :i64} [[{:v 10} {:v 20} {:v 30}]]]]])))
+        "a probe row lands in every build row's group")
+
+  (t/is (= #{{:k 1, :s 20, :n 2} {:k 2, :s 30, :n 1}}
+           (set (tu/query-ra '[:group-by {:columns [k {s (sum v)} {n (count v)}]}
+                               [:join {:conditions [{k j}]}
+                                [::tu/pages {k #xt/type :i64} [[{:k 1} {:k 2} {:k 3}]]]
+                                [::tu/pages {j #xt/type :i64, v #xt/type :i64} [[{:j 1, :v 5} {:j 1, :v 15} {:j 2, :v 30}]]]]])))
+        "a build row matched by several probe rows"))
+
 (t/deftest test-sum-empty-null-behaviour
   (t/is (= [{}]
            (tu/query-ra '[:group-by {:columns [{n (sum a)}]}

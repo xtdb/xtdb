@@ -7,6 +7,8 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.metadata.MetadataFlavour
+import xtdb.arrow.agg.sumDoubles
+import xtdb.arrow.agg.sumFloats
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
 
@@ -35,11 +37,11 @@ class FloatVector private constructor(
     override fun getAsFloat(idx: Int) = getFloat(idx)
     override fun getAsDouble(idx: Int) = getFloat(idx).toDouble()
 
-    override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
+    override fun sumInto(outVec: Vector, groups: IntArray, freqs: IntArray?) {
         when (outVec) {
-            is FloatVector -> sumFloats(outVec, groups, sel, mask) { getFloat(it) }
-            is DoubleVector -> sumDoubles(outVec, groups, sel, mask) { getFloat(it).toDouble() }
-            else -> super.sumInto(outVec, groups, sel, mask)
+            is FloatVector -> sumFloats(outVec, groups, freqs) { getFloat(it) }
+            is DoubleVector -> sumDoubles(outVec, groups, freqs) { getFloat(it).toDouble() }
+            else -> super.sumInto(outVec, groups, freqs)
         }
     }
 

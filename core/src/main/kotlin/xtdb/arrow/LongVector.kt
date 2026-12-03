@@ -7,6 +7,8 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.metadata.MetadataFlavour
+import xtdb.arrow.agg.sumDoubles
+import xtdb.arrow.agg.sumLongs
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
 
@@ -31,11 +33,11 @@ class LongVector private constructor(
     override fun getAsFloat(idx: Int) = getLong(idx).toFloat()
     override fun getAsDouble(idx: Int) = getLong(idx).toDouble()
 
-    override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
+    override fun sumInto(outVec: Vector, groups: IntArray, freqs: IntArray?) {
         when (outVec) {
-            is LongVector -> sumLongs(outVec, groups, sel, mask) { getLong(it) }
-            is DoubleVector -> sumDoubles(outVec, groups, sel, mask) { getLong(it).toDouble() }
-            else -> super.sumInto(outVec, groups, sel, mask)
+            is LongVector -> sumLongs(outVec, groups, freqs) { getLong(it) }
+            is DoubleVector -> sumDoubles(outVec, groups, freqs) { getLong(it).toDouble() }
+            else -> super.sumInto(outVec, groups, freqs)
         }
     }
 

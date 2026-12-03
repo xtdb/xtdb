@@ -7,6 +7,9 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.Companion.I32
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.metadata.MetadataFlavour
+import xtdb.arrow.agg.sumDoubles
+import xtdb.arrow.agg.sumInts
+import xtdb.arrow.agg.sumLongs
 import xtdb.hash.addDoubles
 import xtdb.util.Hasher
 import xtdb.util.closeOnCatch
@@ -60,12 +63,12 @@ class IntVector private constructor(
     override fun getAsFloat(idx: Int) = getInt(idx).toFloat()
     override fun getAsDouble(idx: Int) = getInt(idx).toDouble()
 
-    override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
+    override fun sumInto(outVec: Vector, groups: IntArray, freqs: IntArray?) {
         when (outVec) {
-            is IntVector -> sumInts(outVec, groups, sel, mask) { getInt(it) }
-            is LongVector -> sumLongs(outVec, groups, sel, mask) { getInt(it).toLong() }
-            is DoubleVector -> sumDoubles(outVec, groups, sel, mask) { getInt(it).toDouble() }
-            else -> super.sumInto(outVec, groups, sel, mask)
+            is IntVector -> sumInts(outVec, groups, freqs) { getInt(it) }
+            is LongVector -> sumLongs(outVec, groups, freqs) { getInt(it).toLong() }
+            is DoubleVector -> sumDoubles(outVec, groups, freqs) { getInt(it).toDouble() }
+            else -> super.sumInto(outVec, groups, freqs)
         }
     }
 
