@@ -272,7 +272,7 @@ expr
     | expr 'IMMEDIATELY' 'LEADS' expr # PeriodImmediatelyLeadsPredicate
 
     | expr compOp expr # ComparisonPredicate
-    | expr compOp quantifier quantifiedComparisonPredicatePart3 # QuantifiedComparisonPredicate
+    | expr (compOp | qualifiedCompOp) quantifier quantifiedComparisonPredicatePart3 # QuantifiedComparisonPredicate
 
     | expr 'IS' NOT? booleanValue #IsBooleanValueExpr
     | expr 'IS' 'NOT'? 'NULL' # NullPredicate
@@ -776,6 +776,7 @@ inPredicateValue
 postgresRegexOperator : '~' | '~*' | '!~' | '!~*' ;
 
 qualifiedOperator : OPERATOR '(' schema=identifier '.' operatorSymbol ')' ;
+qualifiedCompOp : OPERATOR '(' schema=identifier '.' compOp ')' ;
 
 // `~~` and `!~~` aren't tokens of their own, so that `~~b` reads as two bitwise NOTs.
 operatorSymbol

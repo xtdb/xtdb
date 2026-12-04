@@ -2296,3 +2296,32 @@ SELECT DATE_BIN(INTERVAL 'P1D', TIMESTAMP '2020-01-01T00:00:00Z'),
 (t/deftest test-qualified-operator-runs
   (t/is (= [{:eq true, :re true, :like false}]
            (xt/q tu/*node* "SELECT 'ab' OPERATOR(pg_catalog.=) 'ab' AS eq, 'ab' OPERATOR(pg_catalog.~) '^a' AS re, 'ab' OPERATOR(pg_catalog.~~) 'b%' AS \"like\""))))
+
+(t/deftest test-qualified-operator-quantified-comparison
+  (let [opts {:table-info {#xt/table x #{"y" "z"}
+                           #xt/table y #{"z"}}}]
+    (t/are [qualified bare] (= (sql/plan bare opts) (sql/plan qualified opts))
+      "SELECT x.y FROM x WHERE x.z OPERATOR(pg_catalog.=) ANY (ARRAY[1, 2])"
+      "SELECT x.y FROM x WHERE x.z = ANY (ARRAY[1, 2])"
+
+      "SELECT x.y FROM x WHERE x.z OPERATOR(pg_catalog.=) SOME (ARRAY[1, 2]) AND x.y = 1"
+      "SELECT x.y FROM x WHERE x.z = SOME (ARRAY[1, 2]) AND x.y = 1"
+
+      "SELECT x.y FROM x WHERE x.z OPERATOR(pg_catalog.<) ALL (SELECT y.z FROM y)"
+      "SELECT x.y FROM x WHERE x.z < ALL (SELECT y.z FROM y)"
+
+      "SELECT x.y || x.z OPERATOR(pg_catalog.<>) ANY (SELECT y.z FROM y) FROM x"
+      "SELECT x.y || x.z <> ANY (SELECT y.z FROM y) FROM x"))
+
+  (t/is (thrown-with-msg? Exception #"pg_catalog"
+                          (sql/plan "SELECT x.y FROM x WHERE x.z OPERATOR(public.=) ANY (ARRAY[1, 2])"
+                                    {:table-info {#xt/table x #{"y" "z"}}}))))
+
+(t/deftest test-qualified-operator-quantified-comparison-runs
+  (xt/execute-tx tu/*node* [[:put-docs :docs {:xt/id 1} {:xt/id 2} {:xt/id 3}]])
+
+  (t/is (= [{:xt/id 1} {:xt/id 2}]
+           (xt/q tu/*node* "SELECT _id FROM docs WHERE _id OPERATOR(pg_catalog.=) ANY (ARRAY[1, 2]) ORDER BY _id")))
+
+  (t/is (= [{:xt/id 1}]
+           (xt/q tu/*node* "SELECT _id FROM docs WHERE _id OPERATOR(pg_catalog.<) ALL (ARRAY[2, 3]) ORDER BY _id"))))

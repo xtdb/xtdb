@@ -57,6 +57,7 @@ This follows PostgreSQL's operator precedence, with two exceptions:
 
 PostgreSQL's schema-qualified operator syntax, `OPERATOR(pg_catalog.op)`, means the bare operator `op`, for the comparisons, the regex matches, `||`, and `~~` `!~~` `~~*` `!~~*` (`LIKE`, `NOT LIKE`, `ILIKE`, `NOT ILIKE`).
 As in PostgreSQL, it binds at `||`'s level rather than at `op`'s own: `a OPERATOR(pg_catalog.=) b = c` is `(a = b) = c`.
+With a comparison followed by `ANY`, `SOME` or `ALL`, it is that quantified comparison, binding as `= ANY (…)` does: `a OPERATOR(pg_catalog.=) ANY (ARRAY[1, 2])` is `a = ANY (ARRAY[1, 2])`.
 `pg_catalog` is the only schema operators are available in.
 
 The following control structures are available in XTDB:

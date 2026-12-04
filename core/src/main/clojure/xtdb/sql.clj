@@ -1364,11 +1364,14 @@
             (first disjuncts)
             (list* 'or disjuncts)))))))
 
-(defn- plan-qualified-operator [^Sql$QualifiedOperatorContext ctx lhs rhs]
-  (let [schema (identifier-sym (.schema ctx))]
+(defn- check-operator-schema [schema-ctx]
+  (let [schema (identifier-sym schema-ctx)]
     (when-not (= 'pg_catalog schema)
       (throw (err/incorrect ::unsupported-operator-schema
-                            (format "Operators are only available in the pg_catalog schema, not '%s'" schema)))))
+                            (format "Operators are only available in the pg_catalog schema, not '%s'" schema))))))
+
+(defn- plan-qualified-operator [^Sql$QualifiedOperatorContext ctx lhs rhs]
+  (check-operator-schema (.schema ctx))
 
   (let [op (.getText (.operatorSymbol ctx))
         regex (fn [flags] (list 'like-regex lhs rhs flags))]
@@ -2279,7 +2282,12 @@
     (let [quantifier (case (str/lower-case (.getText (.quantifier ctx)))
                        "all" :all
                        ("some" "any") :any)
-          op ((some-fn {'= '==} identity) (symbol (.getText (.compOp ctx))))]
+          comp-op (if-let [qualified-op (.qualifiedCompOp ctx)]
+                    (do
+                      (check-operator-schema (.schema qualified-op))
+                      (.compOp qualified-op))
+                    (.compOp ctx))
+          op ((some-fn {'= '==} identity) (symbol (.getText comp-op)))]
       (.accept (.quantifiedComparisonPredicatePart3 ctx)
                (assoc this :qc-pt2 {:expr (.accept (.expr ctx) this)
                                     :op (cond-> op
