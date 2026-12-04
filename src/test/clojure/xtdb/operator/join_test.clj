@@ -11,8 +11,9 @@
             [xtdb.test-util :as tu]
             [xtdb.util :as util])
   (:import (org.roaringbitmap.buffer MutableRoaringBitmap)
-           (xtdb.arrow Relation VectorReader)
-           (xtdb.bloom BloomUtils)))
+           (xtdb.arrow IntVector Relation VectorReader)
+           (xtdb.bloom BloomUtils)
+           (xtdb.expression.map IndexHasher)))
 
 (t/use-fixtures :each tu/with-allocator)
 
@@ -1068,6 +1069,51 @@
       (binding [join/*disk-join-threshold-rows* 1]
         (check-joins)))))
 
+(t/deftest test-hash-colliding-keys-join-only-their-own-rows
+  (let [k1 1.0, k2 2.000001665485393]
+    (with-open [rel (Relation/openFromRows tu/*allocator* [{:k k1} {:k k2}])
+                hashes (IntVector/open tu/*allocator* false 0)
+                scratch (IntVector/open tu/*allocator* false 0)]
+      (.hashTo (.hasher IndexHasher/Companion rel ["k"]) hashes scratch tu/*allocator*)
+      (t/is (= (.getInt hashes 0) (.getInt hashes 1)) "the keys share a hash, so a build side holding both holds them in one bucket"))
+
+    (let [xs [:table {:rows [{:a k1, :l 0} {:a k2, :l 1}]}]
+          ys [:table {:rows [{:b k1, :r 0} {:b 5.0, :r 1} {:b 6.0, :r 2}]}]
+          matched {:a k1, :l 0, :b k1, :r 0}
+          check-joins (fn []
+                        (t/is (= #{matched}
+                                 (set (tu/query-ra [:join '{:conditions [{a b}]} xs ys])))
+                              "inner")
+
+                        (t/is (= #{matched {:a k2, :l 1}}
+                                 (set (tu/query-ra [:left-outer-join '{:conditions [{a b}]} xs ys])))
+                              "left-outer, xs on the left")
+
+                        (t/is (= #{matched {:b 5.0, :r 1} {:b 6.0, :r 2}}
+                                 (set (tu/query-ra [:left-outer-join '{:conditions [{b a}]} ys xs])))
+                              "left-outer, xs on the right")
+
+                        (t/is (= #{matched {:a k2, :l 1} {:b 5.0, :r 1} {:b 6.0, :r 2}}
+                                 (set (tu/query-ra [:full-outer-join '{:conditions [{a b}]} xs ys])))
+                              "full-outer")
+
+                        (t/is (= #{matched {:b 5.0, :r 1} {:b 6.0, :r 2}}
+                                 (set (tu/query-ra [:single-join '{:conditions [{b a}]} ys xs])))
+                              "single: one match, not a cardinality violation")
+
+                        (t/is (= #{matched {:a k2, :l 1}}
+                                 (set (tu/query-ra [:single-join '{:conditions [{a b}]} xs ys])))
+                              "single, k2 sharing a hash with k1 but matching nothing")
+
+                        (t/is (= #{{:b k1, :r 0, :m true} {:b 5.0, :r 1, :m false} {:b 6.0, :r 2, :m false}}
+                                 (set (tu/query-ra [:mark-join '{:conditions [{b a}], :mark-spec {m [true]}} ys xs])))
+                              "mark"))]
+      (check-joins)
+
+      (t/testing "spilled"
+        (binding [join/*disk-join-threshold-rows* 1]
+          (check-joins))))))
+
 (t/deftest test-mega-join
   (t/is (= [{:x1 1, :x2 1, :x4 3, :x3 1}]
            (tu/query-ra
@@ -1376,7 +1422,13 @@
            (tu/query-ra '[:left-outer-join {:conditions [{a b}]}
                           [:table {:rows [{:a 1} {:a 2}]}]
                           [:table {:rows [{:b 1}]}]]))
-        "left side built LOJ should return same results as right built LOJ (with right side having mostly unmatched rows)"))
+        "left side built LOJ should return same results as right built LOJ (with right side having mostly unmatched rows)")
+
+  (t/is (= #{{:a 1, :b 5, :c 1, :d 3} {:a 1, :b 1}}
+           (set (tu/query-ra '[:left-outer-join {:conditions [{a c} (> b d)]}
+                               [:table {:rows [{:a 1, :b 1} {:a 1, :b 5}]}]
+                               [:table {:rows [{:c 1, :d 3} {:c 7, :d 0} {:c 8, :d 0}]}]])))
+        "left side built LOJ keeps a build row whose key matched but whose theta failed"))
 
 (deftest ^:integration test-on-disk-joining
   (binding [join/*disk-join-threshold-rows* 10000]

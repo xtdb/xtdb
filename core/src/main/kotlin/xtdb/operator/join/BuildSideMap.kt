@@ -37,44 +37,26 @@ class BuildSideMap private constructor(
         }
     }
 
-    fun iterator(hash: Int) = object : IntIterator() {
-        private val srcIdxsReader = srcIdxs.valueReader()
-        private val srcHashesReader = srcHashes.valueReader()
+    class Cursor {
+        private lateinit var map: BuildSideMap
+        private var hash = 0
+        private var slot = 0
 
-        private var lookupIdx = homeIdx(hash, hashShift, hashMask)
-            set(value) {
-                field = value
-                srcIdxsReader.pos = value
-                srcHashesReader.pos = value
-            }
-
-        private var nextValue = -1
-        private var hasNextValue = false
-
-        init {
-            srcIdxsReader.pos = lookupIdx
-            srcHashesReader.pos = lookupIdx
-        }
-        
-        override fun hasNext(): Boolean {
-            if (hasNextValue) return true
-
-            while (true) {
-                if (srcIdxsReader.isNull) return false
-                if (srcHashesReader.readInt() == hash) {
-                    nextValue = srcIdxsReader.readInt()
-                    hasNextValue = true
-                    lookupIdx = lookupIdx.inc() and hashMask
-                    return true
-                }
-                lookupIdx = lookupIdx.inc() and hashMask
-            }
+        fun seek(map: BuildSideMap, hash: Int) {
+            this.map = map
+            this.hash = hash
+            slot = homeIdx(hash, map.hashShift, map.hashMask)
         }
 
-        override fun nextInt(): Int {
-            if (!hasNext()) throw NoSuchElementException()
-            hasNextValue = false
-            return nextValue
+        /** The next build row whose hash is the sought one, tombstoned or not; -1 once there are none. */
+        fun next(): Int {
+            val map = map
+            while (!map.srcIdxs.isNull(slot)) {
+                val idx = slot
+                slot = idx.inc() and map.hashMask
+                if (map.srcHashes.getInt(idx) == hash) return map.srcIdxs.getInt(idx)
+            }
+            return -1
         }
     }
 
