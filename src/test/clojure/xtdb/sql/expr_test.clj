@@ -2262,3 +2262,37 @@ SELECT DATE_BIN(INTERVAL 'P1D', TIMESTAMP '2020-01-01T00:00:00Z'),
 
   (t/is (= [{:p #xt/tstz-range [nil nil]}]
            (xt/q tu/*node* "SELECT PERIOD(NULL, NULL) p"))))
+
+(t/deftest test-qualified-operator-expr
+  (t/are [sql expected] (= expected (plan-expr-with-foo sql))
+    "foo.a OPERATOR(pg_catalog.=) foo.b" '(== f/a f/b)
+    "foo.a OPERATOR(pg_catalog.!=) foo.b" '(<> f/a f/b)
+    "foo.a OPERATOR(pg_catalog.<>) foo.b" '(<> f/a f/b)
+    "foo.a OPERATOR(pg_catalog.<=) foo.b" '(<= f/a f/b)
+    "foo.a OPERATOR(pg_catalog.||) foo.b" '(concat f/a f/b)
+    "foo.a OPERATOR(pg_catalog.~) '^a'" '(like-regex f/a "^a" "")
+    "foo.a OPERATOR(pg_catalog.!~) '^a'" '(not (like-regex f/a "^a" ""))
+    "foo.a OPERATOR(pg_catalog.~*) '^a'" '(like-regex f/a "^a" "i")
+    "foo.a OPERATOR(pg_catalog.!~*) '^a'" '(not (like-regex f/a "^a" "i"))
+    "foo.a OPERATOR(pg_catalog.~~) 'a%'" '(like f/a "a%")
+    "foo.a OPERATOR(pg_catalog.!~~) 'a%'" '(not (like f/a "a%"))
+    "foo.a OPERATOR(pg_catalog.~~*) 'a%'" '(ilike f/a "a%")
+    "foo.a OPERATOR(pg_catalog.!~~*) 'a%'" '(not (ilike f/a "a%"))
+    "~~foo.a" '(bit_not (bit_not f/a))))
+
+(t/deftest test-qualified-operator-precedence
+  (t/are [sql expected] (= expected (plan-expr-with-foo sql))
+    "foo.a OPERATOR(pg_catalog.=) foo.b AND foo.b = 1" '(and (== f/a f/b) (== f/b 1))
+    "foo.a || foo.b OPERATOR(pg_catalog.=) foo.b" '(== (concat f/a f/b) f/b)
+    "foo.a OPERATOR(pg_catalog.=) foo.b || foo.b" '(concat (== f/a f/b) f/b)
+    "foo.a + 1 OPERATOR(pg_catalog.=) foo.b" '(== (+ f/a 1) f/b)
+    "foo.a OPERATOR(pg_catalog.=) foo.b = foo.b" '(== (== f/a f/b) f/b)
+    "foo.a = foo.b OPERATOR(pg_catalog.=) foo.b" '(== f/a (== f/b f/b))))
+
+(t/deftest test-qualified-operator-other-schema-is-rejected
+  (t/is (thrown-with-msg? Exception #"pg_catalog"
+                          (plan-expr-with-foo "foo.a OPERATOR(public.=) foo.b"))))
+
+(t/deftest test-qualified-operator-runs
+  (t/is (= [{:eq true, :re true, :like false}]
+           (xt/q tu/*node* "SELECT 'ab' OPERATOR(pg_catalog.=) 'ab' AS eq, 'ab' OPERATOR(pg_catalog.~) '^a' AS re, 'ab' OPERATOR(pg_catalog.~~) 'b%' AS \"like\""))))

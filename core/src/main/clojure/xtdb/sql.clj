@@ -27,7 +27,7 @@
            (org.apache.arrow.vector.types.pojo Field)
            (org.apache.commons.codec.binary Hex)
            (xtdb.tx TxOp$PatchDocs TxOp$PutDocs)
-           (xtdb.antlr Sql$CommonValueExpr0Context Sql$DirectlyExecutableStatementContext Sql$DynamicParameterContext Sql$FunctionCallContext Sql$XtqlQueryContext Sql$GroupByClauseContext Sql$HavingClauseContext Sql$JoinSpecificationContext Sql$JoinTypeContext Sql$ObjectNameAndValueContext Sql$OrderByClauseContext Sql$QualifiedRenameColumnContext Sql$QuerySpecificationContext Sql$QueryTailContext Sql$RenameColumnContext Sql$RowValueListContext Sql$SearchedWhenClauseContext Sql$SelectClauseContext Sql$SetClauseContext Sql$SimpleWhenClauseContext Sql$SortSpecificationContext Sql$SortSpecificationListContext Sql$WhenOperandContext Sql$WhereClauseContext Sql$WithTimeZoneContext Sql$WrappedExprContext SqlLexer SqlVisitor)
+           (xtdb.antlr Sql$CommonValueExpr0Context Sql$DirectlyExecutableStatementContext Sql$DynamicParameterContext Sql$FunctionCallContext Sql$XtqlQueryContext Sql$GroupByClauseContext Sql$HavingClauseContext Sql$JoinSpecificationContext Sql$JoinTypeContext Sql$ObjectNameAndValueContext Sql$OrderByClauseContext Sql$QualifiedOperatorContext Sql$QualifiedRenameColumnContext Sql$QuerySpecificationContext Sql$QueryTailContext Sql$RenameColumnContext Sql$RowValueListContext Sql$SearchedWhenClauseContext Sql$SelectClauseContext Sql$SetClauseContext Sql$SimpleWhenClauseContext Sql$SortSpecificationContext Sql$SortSpecificationListContext Sql$WhenOperandContext Sql$WhereClauseContext Sql$WithTimeZoneContext Sql$WrappedExprContext SqlLexer SqlVisitor)
            (xtdb.arrow RelationReader VectorReader)
            (xtdb.query DmlCacheKey ParsedStatement$Dml SqlParser SqlPlanner)
            (xtdb.xtql QueryWithParams)
@@ -1364,6 +1364,28 @@
             (first disjuncts)
             (list* 'or disjuncts)))))))
 
+(defn- plan-qualified-operator [^Sql$QualifiedOperatorContext ctx lhs rhs]
+  (let [schema (identifier-sym (.schema ctx))]
+    (when-not (= 'pg_catalog schema)
+      (throw (err/incorrect ::unsupported-operator-schema
+                            (format "Operators are only available in the pg_catalog schema, not '%s'" schema)))))
+
+  (let [op (.getText (.operatorSymbol ctx))
+        regex (fn [flags] (list 'like-regex lhs rhs flags))]
+    (case op
+      "||" (list 'concat lhs rhs)
+      "~" (regex "")
+      "~*" (regex "i")
+      "!~" (list 'not (regex ""))
+      "!~*" (list 'not (regex "i"))
+      "~~" (list 'like lhs rhs)
+      "!~~" (list 'not (list 'like lhs rhs))
+      "~~*" (list 'ilike lhs rhs)
+      "!~~*" (list 'not (list 'ilike lhs rhs))
+      "=" (list '== lhs rhs)
+      "!=" (list '<> lhs rhs)
+      ("<>" "<" ">" "<=" ">=") (list (symbol op) lhs rhs))))
+
 (defn- row-operand-exprs
   [^ParserRuleContext ctx]
   (when (and (instance? Sql$CommonValueExpr0Context ctx)
@@ -1565,15 +1587,18 @@
           (-> (.commonValueExpr ctx) (.accept this))))
 
   (visitConcatOrBitwiseExpr [this ctx]
-    (list (condp = (.getType (.op ctx))
-            SqlLexer/CONCAT 'concat
-            SqlLexer/AMPERSAND 'bit_and
-            SqlLexer/BITWISE_OR 'bit_or
-            SqlLexer/BITWISE_XOR 'bit_xor
-            SqlLexer/BITWISE_SHIFT_LEFT 'bit_shift_left
-            SqlLexer/BITWISE_SHIFT_RIGHT 'bit_shift_right)
-          (-> (.commonValueExpr ctx 0) (.accept this))
-          (-> (.commonValueExpr ctx 1) (.accept this))))
+    (let [lhs (-> (.commonValueExpr ctx 0) (.accept this))
+          rhs (-> (.commonValueExpr ctx 1) (.accept this))]
+      (if-let [qualified-op (.qualifiedOperator ctx)]
+        (plan-qualified-operator qualified-op lhs rhs)
+        (list (condp = (.getType (.op ctx))
+                SqlLexer/CONCAT 'concat
+                SqlLexer/AMPERSAND 'bit_and
+                SqlLexer/BITWISE_OR 'bit_or
+                SqlLexer/BITWISE_XOR 'bit_xor
+                SqlLexer/BITWISE_SHIFT_LEFT 'bit_shift_left
+                SqlLexer/BITWISE_SHIFT_RIGHT 'bit_shift_right)
+              lhs rhs))))
 
   (visitFunctionCall [this ctx]
     (plan-fn env

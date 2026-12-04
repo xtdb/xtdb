@@ -166,6 +166,7 @@ nonReservedKeyword
     | VERSION
     | SYSTEM_TIME | VALID_TIME
     | SELECT | INSERT | UPDATE | DELETE | ERASE
+    | OPERATOR
     | SETTING
     | ROLE
     | USER | PASSWORD
@@ -304,7 +305,7 @@ commonValueExpr
     | commonValueExpr (SOLIDUS | ASTERISK | PERCENT) commonValueExpr #NumericFactorExpr
     | commonValueExpr (PLUS | MINUS) commonValueExpr #NumericTermExpr
     | TILDE commonValueExpr #NumericBitwiseNotExpr
-    | commonValueExpr op=(CONCAT | AMPERSAND | BITWISE_OR | BITWISE_XOR | BITWISE_SHIFT_LEFT | BITWISE_SHIFT_RIGHT) commonValueExpr #ConcatOrBitwiseExpr
+    | commonValueExpr (op=(CONCAT | AMPERSAND | BITWISE_OR | BITWISE_XOR | BITWISE_SHIFT_LEFT | BITWISE_SHIFT_RIGHT) | qualifiedOperator) commonValueExpr #ConcatOrBitwiseExpr
 
     | parameterSpecification # ParamExpr
     | columnReference # ColumnExpr
@@ -773,6 +774,19 @@ inPredicateValue
     ;
 
 postgresRegexOperator : '~' | '~*' | '!~' | '!~*' ;
+
+qualifiedOperator : OPERATOR '(' schema=identifier '.' operatorSymbol ')' ;
+
+// `~~` and `!~~` aren't tokens of their own, so that `~~b` reads as two bitwise NOTs.
+operatorSymbol
+    : compOp
+    | postgresRegexOperator
+    | CONCAT
+    | TILDE TILDE
+    | TILDE PG_REGEX_I
+    | PG_NOT_REGEX TILDE
+    | PG_NOT_REGEX PG_REGEX_I
+    ;
 
 quantifier : 'ALL' | 'SOME' | 'ANY' ;
 
