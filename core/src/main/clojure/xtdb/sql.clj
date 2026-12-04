@@ -27,7 +27,7 @@
            (org.apache.arrow.vector.types.pojo Field)
            (org.apache.commons.codec.binary Hex)
            (xtdb.tx TxOp$PatchDocs TxOp$PutDocs)
-           (xtdb.antlr Sql$CommonValueExpr0Context Sql$DirectlyExecutableStatementContext Sql$DynamicParameterContext Sql$FunctionCallContext Sql$XtqlQueryContext Sql$GroupByClauseContext Sql$HavingClauseContext Sql$JoinSpecificationContext Sql$JoinTypeContext Sql$ObjectNameAndValueContext Sql$OrderByClauseContext Sql$QualifiedRenameColumnContext Sql$QuerySpecificationContext Sql$QueryTailContext Sql$RenameColumnContext Sql$RowValueListContext Sql$SearchedWhenClauseContext Sql$SelectClauseContext Sql$SetClauseContext Sql$SimpleWhenClauseContext Sql$SortSpecificationContext Sql$SortSpecificationListContext Sql$WhenOperandContext Sql$WhereClauseContext Sql$WithTimeZoneContext Sql$WrappedExprContext SqlLexer SqlVisitor)
+           (xtdb.antlr Sql$CommonValueExpr0Context Sql$DirectlyExecutableStatementContext Sql$DynamicParameterContext Sql$FunctionCallContext Sql$XtqlQueryContext Sql$GroupByClauseContext Sql$HavingClauseContext Sql$JoinSpecificationContext Sql$JoinTypeContext Sql$ObjectNameAndValueContext Sql$OrderByClauseContext Sql$QualifiedOperatorContext Sql$QualifiedRenameColumnContext Sql$QuerySpecificationContext Sql$QueryTailContext Sql$RenameColumnContext Sql$RowValueListContext Sql$SearchedWhenClauseContext Sql$SelectClauseContext Sql$SetClauseContext Sql$SimpleWhenClauseContext Sql$SortSpecificationContext Sql$SortSpecificationListContext Sql$WhenOperandContext Sql$WhereClauseContext Sql$WithTimeZoneContext Sql$WrappedExprContext SqlLexer SqlVisitor)
            (xtdb.arrow RelationReader VectorReader)
            (xtdb.query DmlCacheKey ParsedStatement$Dml SqlParser SqlPlanner)
            (xtdb.xtql QueryWithParams)
@@ -1409,6 +1409,29 @@
     SqlLexer/PG_ILIKE (list 'ilike expr pattern)
     SqlLexer/PG_NOT_ILIKE (list 'not (list 'ilike expr pattern))))
 
+(defn- pg-regex-expr [^ParserRuleContext op-ctx expr pattern]
+  (let [pro (.getText op-ctx)
+        expr (list 'like-regex expr pattern (if (#{"~*" "!~*"} pro) "i" ""))]
+    (if (#{"!~" "!~*"} pro)
+      (list 'not expr)
+      expr)))
+
+(defn- check-operator-schema [schema-ctx]
+  (let [schema (identifier-sym schema-ctx)]
+    (when-not (= 'pg_catalog schema)
+      (throw (err/incorrect ::unsupported-operator-schema
+                            (format "Operators are only available in the pg_catalog schema, not '%s'" schema))))))
+
+(defn- plan-qualified-operator [^Sql$QualifiedOperatorContext ctx lhs rhs]
+  (check-operator-schema (.schema ctx))
+
+  (let [op-ctx (.operatorSymbol ctx)]
+    (cond
+      (.compOp op-ctx) (list ((some-fn {'!= '<>, '= '==} identity) (symbol (.getText (.compOp op-ctx)))) lhs rhs)
+      (.postgresRegexOperator op-ctx) (pg-regex-expr (.postgresRegexOperator op-ctx) lhs rhs)
+      (.postgresLikeOperator op-ctx) (pg-like-expr (.postgresLikeOperator op-ctx) lhs rhs)
+      (.CONCAT op-ctx) (list 'concat lhs rhs))))
+
 (defrecord ExprPlanVisitor [env scope]
   SqlVisitor
   (visitSearchCondition [this ctx] (list* 'and (mapv (partial accept-visitor this) (.expr ctx))))
@@ -1575,15 +1598,18 @@
         (list 'bit_not operand))))
 
   (visitConcatOrBitwiseExpr [this ctx]
-    (list (condp = (.getType (.op ctx))
-            SqlLexer/CONCAT 'concat
-            SqlLexer/AMPERSAND 'bit_and
-            SqlLexer/BITWISE_OR 'bit_or
-            SqlLexer/BITWISE_XOR 'bit_xor
-            SqlLexer/BITWISE_SHIFT_LEFT 'bit_shift_left
-            SqlLexer/BITWISE_SHIFT_RIGHT 'bit_shift_right)
-          (-> (.commonValueExpr ctx 0) (.accept this))
-          (-> (.commonValueExpr ctx 1) (.accept this))))
+    (let [lhs (-> (.commonValueExpr ctx 0) (.accept this))
+          rhs (-> (.commonValueExpr ctx 1) (.accept this))]
+      (if-let [qualified-op (.qualifiedOperator ctx)]
+        (plan-qualified-operator qualified-op lhs rhs)
+        (list (condp = (.getType (.op ctx))
+                SqlLexer/CONCAT 'concat
+                SqlLexer/AMPERSAND 'bit_and
+                SqlLexer/BITWISE_OR 'bit_or
+                SqlLexer/BITWISE_XOR 'bit_xor
+                SqlLexer/BITWISE_SHIFT_LEFT 'bit_shift_left
+                SqlLexer/BITWISE_SHIFT_RIGHT 'bit_shift_right)
+              lhs rhs))))
 
   (visitFunctionCall [this ctx]
     (plan-fn env
@@ -1735,22 +1761,14 @@
         like-expr)))
 
   (visitPostgresRegexPredicate [this ctx]
-    (let [pro (-> (.postgresRegexOperator ctx) (.getText))
-          expr (list 'like-regex (.accept (.expr ctx) this)
-                     (-> (.xqueryPattern ctx) (.accept this))
-                     (if (#{"~*" "!~*"} pro) "i" ""))]
-      (if (#{"!~" "!~*"} pro)
-        (list 'not expr)
-        expr)))
+    (pg-regex-expr (.postgresRegexOperator ctx)
+                   (-> (.expr ctx) (.accept this))
+                   (-> (.xqueryPattern ctx) (.accept this))))
 
   (visitPostgresRegexPredicatePart2 [{:keys [pt1] :as this} ctx]
-    (let [pro (-> (.postgresRegexOperator ctx) (.getText))
-          expr (list 'like-regex pt1
-                     (-> (.xqueryPattern ctx) (.accept this))
-                     (if (#{"~*" "!~*"} pro) "i" ""))]
-      (if (#{"!~" "!~*"} pro)
-        (list 'not expr)
-        expr)))
+    (pg-regex-expr (.postgresRegexOperator ctx)
+                   pt1
+                   (-> (.xqueryPattern ctx) (.accept this))))
 
   (visitPostgresLikePredicate [this ctx]
     (pg-like-expr (.postgresLikeOperator ctx)
@@ -2274,7 +2292,12 @@
     (let [quantifier (case (str/lower-case (.getText (.quantifier ctx)))
                        "all" :all
                        ("some" "any") :any)
-          op ((some-fn {'!= '<>, '= '==} identity) (symbol (.getText (.compOp ctx))))]
+          comp-op (if-let [qualified-op (.qualifiedCompOp ctx)]
+                    (do
+                      (check-operator-schema (.schema qualified-op))
+                      (.compOp qualified-op))
+                    (.compOp ctx))
+          op ((some-fn {'!= '<>, '= '==} identity) (symbol (.getText comp-op)))]
       (.accept (.quantifiedComparisonPredicatePart3 ctx)
                (assoc this :qc-pt2 {:expr (.accept (.expr ctx) this)
                                     :op (cond-> op

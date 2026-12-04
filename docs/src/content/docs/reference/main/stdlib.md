@@ -40,7 +40,7 @@ Operators on the same row associate left to right.
 | `*` `/` `%` | multiplication, division, modulo |
 | `+` `-` | addition, subtraction |
 | `~` | bitwise not |
-| `\|\|` `&` `\|` `#` `<<` `>>` | concatenation, bitwise and, or, xor and shifts |
+| `\|\|` `&` `\|` `#` `<<` `>>` `OPERATOR(…)` | concatenation, bitwise and, or, xor and shifts, and any schema-qualified operator |
 | `BETWEEN` `IN` `LIKE` `LIKE_REGEX` `~` `~*` `!~` `!~*` `OVERLAPS` `CONTAINS` `PRECEDES` … | predicates, including the regex matches and the period predicates |
 | `=` `<>` `!=` `<` `>` `<=` `>=` | comparisons, including `= ANY (…)` and `= ALL (…)` |
 | `IS` | `IS NULL`, `IS TRUE`, `IS DISTINCT FROM` and their negations |
@@ -54,6 +54,11 @@ This follows PostgreSQL's operator precedence, with two exceptions:
 
 - The JSON-style access operators bind tighter than arithmetic, so `data -> 'n' + 1` adds one to the field rather than looking up `'n' + 1`.
 - The regex operators bind as predicates alongside `LIKE`, so `a ~ 'x' || y` matches against `'x' || y`.
+
+PostgreSQL's schema-qualified operator syntax, `OPERATOR(pg_catalog.op)` (v2.2.2+), means the bare operator `op`, for the comparisons, the regex matches, `||`, and `~~` `!~~` `~~*` `!~~*` (`LIKE`, `NOT LIKE`, `ILIKE`, `NOT ILIKE`).
+As in PostgreSQL, it binds at `||`'s level rather than at `op`'s own: `a OPERATOR(pg_catalog.=) b = c` is `(a = b) = c`.
+With a comparison followed by `ANY`, `SOME` or `ALL`, it is that quantified comparison, binding as `= ANY (…)` does: `a OPERATOR(pg_catalog.=) ANY (ARRAY[1, 2])` is `a = ANY (ARRAY[1, 2])`.
+`pg_catalog` is the only schema operators are available in.
 
 The following control structures are available in XTDB:
 
