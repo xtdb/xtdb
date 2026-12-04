@@ -20,12 +20,9 @@ import xtdb.util.Hasher
 @ExtendWith(AllocatorResolver::class)
 class BuildSideTest {
 
-    private fun BuildSide.getMatches(hash: Int): List<Int> {
-        val matches = mutableListOf<Int>()
-        for (idx in iterator(hash)) {
-            matches.add(idx)
-        }
-        return matches
+    private fun BuildSide.candidates(hash: Int): List<Int> {
+        val cursor = cursor().also { it.seek(hash) }
+        return buildList { while (cursor.hasNext()) add(cursor.nextInt()) }
     }
 
     private fun RelationReader.idHash(al: BufferAllocator, idx: Int) =
@@ -74,7 +71,7 @@ class BuildSideTest {
                     assertEquals(partOneRows, rel.toMaps(SNAKE_CASE_STRING))
 
                     val bobHash = rel.idHash(al, 0)
-                    assertEquals(listOf(0, 1, 2), buildSide.getMatches(bobHash).sorted())
+                    assertEquals(listOf(0, 1, 2), buildSide.candidates(bobHash).sorted())
                 }
 
                 buildSide.loadPart(1)
@@ -83,7 +80,7 @@ class BuildSideTest {
                     assertEquals(partTwoRows, rel.toMaps(SNAKE_CASE_STRING))
 
                     val johnHash = rel.idHash(al, 0)
-                    assertEquals(listOf(0, 2, 4), buildSide.getMatches(johnHash).sorted())
+                    assertEquals(listOf(0, 2, 4), buildSide.candidates(johnHash).sorted())
                 }
 
                 buildSide.loadPart(2)

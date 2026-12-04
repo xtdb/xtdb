@@ -120,7 +120,7 @@ class BuildSide(
     fun indexOf(hashCode: Int, cmp: IntUnaryOperator, removeOnMatch: Boolean): Int =
         requireNotNull(buildMap).findValue(hashCode, cmp, removeOnMatch)
 
-    fun iterator(hashCode: Int) = requireNotNull(buildMap).iterator(hashCode)
+    fun cursor() = requireNotNull(buildMap).Cursor()
 
     override fun close() {
         buildMap?.close()

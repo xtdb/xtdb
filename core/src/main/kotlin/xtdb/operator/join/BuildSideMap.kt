@@ -37,44 +37,35 @@ class BuildSideMap private constructor(
         }
     }
 
-    fun iterator(hash: Int) = object : IntIterator() {
-        private val srcIdxsReader = srcIdxs.valueReader()
-        private val srcHashesReader = srcHashes.valueReader()
+    /** The build rows whose hash is the sought one, tombstoned or not. */
+    inner class Cursor : IntIterator() {
+        private var hash = 0
+        private var slot = -1
+        private var nextIdx = -1
 
-        private var lookupIdx = homeIdx(hash, hashShift, hashMask)
-            set(value) {
-                field = value
-                srcIdxsReader.pos = value
-                srcHashesReader.pos = value
-            }
-
-        private var nextValue = -1
-        private var hasNextValue = false
-
-        init {
-            srcIdxsReader.pos = lookupIdx
-            srcHashesReader.pos = lookupIdx
+        fun seek(hash: Int) {
+            this.hash = hash
+            slot = homeIdx(hash, hashShift, hashMask)
+            nextIdx = -1
         }
-        
-        override fun hasNext(): Boolean {
-            if (hasNextValue) return true
 
-            while (true) {
-                if (srcIdxsReader.isNull) return false
-                if (srcHashesReader.readInt() == hash) {
-                    nextValue = srcIdxsReader.readInt()
-                    hasNextValue = true
-                    lookupIdx = lookupIdx.inc() and hashMask
+        override fun hasNext(): Boolean {
+            if (nextIdx >= 0) return true
+            while (slot >= 0 && !srcIdxs.isNull(slot)) {
+                val idx = slot
+                slot = idx.inc() and hashMask
+                if (srcHashes.getInt(idx) == hash) {
+                    nextIdx = srcIdxs.getInt(idx)
                     return true
                 }
-                lookupIdx = lookupIdx.inc() and hashMask
             }
+            slot = -1
+            return false
         }
 
         override fun nextInt(): Int {
             if (!hasNext()) throw NoSuchElementException()
-            hasNextValue = false
-            return nextValue
+            return nextIdx.also { nextIdx = -1 }
         }
     }
 
