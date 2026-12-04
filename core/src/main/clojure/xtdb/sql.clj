@@ -27,7 +27,7 @@
            (org.apache.arrow.vector.types.pojo Field)
            (org.apache.commons.codec.binary Hex)
            (xtdb.tx TxOp$PatchDocs TxOp$PutDocs)
-           (xtdb.antlr Sql$CommonValueExpr0Context Sql$DirectlyExecutableStatementContext Sql$DynamicParameterContext Sql$FunctionCallContext Sql$XtqlQueryContext Sql$GroupByClauseContext Sql$HavingClauseContext Sql$JoinSpecificationContext Sql$JoinTypeContext Sql$ObjectNameAndValueContext Sql$OrderByClauseContext Sql$QualifiedRenameColumnContext Sql$QuerySpecificationContext Sql$QueryTailContext Sql$RenameColumnContext Sql$RowValueListContext Sql$SearchedWhenClauseContext Sql$SelectClauseContext Sql$SetClauseContext Sql$SimpleWhenClauseContext Sql$SortSpecificationContext Sql$SortSpecificationListContext Sql$WhenOperandContext Sql$WhereClauseContext Sql$WithTimeZoneContext Sql$WrappedExprContext SqlLexer SqlVisitor)
+           (xtdb.antlr Sql$CommonValueExpr0Context Sql$DirectlyExecutableStatementContext Sql$DynamicParameterContext Sql$FunctionCallContext Sql$XtqlQueryContext Sql$GroupByClauseContext Sql$HavingClauseContext Sql$JoinSpecificationContext Sql$JoinTypeContext Sql$ObjectNameAndValueContext Sql$OrderByClauseContext Sql$QualifiedOperatorContext Sql$QualifiedRenameColumnContext Sql$QuerySpecificationContext Sql$QueryTailContext Sql$RenameColumnContext Sql$RowValueListContext Sql$SearchedWhenClauseContext Sql$SelectClauseContext Sql$SetClauseContext Sql$SimpleWhenClauseContext Sql$SortSpecificationContext Sql$SortSpecificationListContext Sql$WhenOperandContext Sql$WhereClauseContext Sql$WithTimeZoneContext Sql$WrappedExprContext SqlLexer SqlVisitor)
            (xtdb.arrow RelationReader VectorReader)
            (xtdb.query DmlCacheKey ParsedStatement$Dml SqlParser SqlPlanner)
            (xtdb.xtql QueryWithParams)
@@ -1295,6 +1295,7 @@
 ;; system info
 (def-sql-fns [col_description pg_indexam_has_property] 2 2)
 (def-sql-fns [format_type] 2 2)
+(def-sql-fns [pg_type_is_visible pg_is_other_temp_schema] 1 1)
 
 (defn- json-field-access [obj-expr field-expr]
   (cond
@@ -1363,6 +1364,31 @@
           (if (= 1 (count disjuncts))
             (first disjuncts)
             (list* 'or disjuncts)))))))
+
+(defn- check-operator-schema [schema-ctx]
+  (let [schema (identifier-sym schema-ctx)]
+    (when-not (= 'pg_catalog schema)
+      (throw (err/incorrect ::unsupported-operator-schema
+                            (format "Operators are only available in the pg_catalog schema, not '%s'" schema))))))
+
+(defn- plan-qualified-operator [^Sql$QualifiedOperatorContext ctx lhs rhs]
+  (check-operator-schema (.schema ctx))
+
+  (let [op (.getText (.operatorSymbol ctx))
+        regex (fn [flags] (list 'like-regex lhs rhs flags))]
+    (case op
+      "||" (list 'concat lhs rhs)
+      "~" (regex "")
+      "~*" (regex "i")
+      "!~" (list 'not (regex ""))
+      "!~*" (list 'not (regex "i"))
+      "~~" (list 'like lhs rhs)
+      "!~~" (list 'not (list 'like lhs rhs))
+      "~~*" (list 'ilike lhs rhs)
+      "!~~*" (list 'not (list 'ilike lhs rhs))
+      "=" (list '== lhs rhs)
+      "!=" (list '<> lhs rhs)
+      ("<>" "<" ">" "<=" ">=") (list (symbol op) lhs rhs))))
 
 (defn- row-operand-exprs
   [^ParserRuleContext ctx]
@@ -1565,15 +1591,18 @@
           (-> (.commonValueExpr ctx) (.accept this))))
 
   (visitConcatOrBitwiseExpr [this ctx]
-    (list (condp = (.getType (.op ctx))
-            SqlLexer/CONCAT 'concat
-            SqlLexer/AMPERSAND 'bit_and
-            SqlLexer/BITWISE_OR 'bit_or
-            SqlLexer/BITWISE_XOR 'bit_xor
-            SqlLexer/BITWISE_SHIFT_LEFT 'bit_shift_left
-            SqlLexer/BITWISE_SHIFT_RIGHT 'bit_shift_right)
-          (-> (.commonValueExpr ctx 0) (.accept this))
-          (-> (.commonValueExpr ctx 1) (.accept this))))
+    (let [lhs (-> (.commonValueExpr ctx 0) (.accept this))
+          rhs (-> (.commonValueExpr ctx 1) (.accept this))]
+      (if-let [qualified-op (.qualifiedOperator ctx)]
+        (plan-qualified-operator qualified-op lhs rhs)
+        (list (condp = (.getType (.op ctx))
+                SqlLexer/CONCAT 'concat
+                SqlLexer/AMPERSAND 'bit_and
+                SqlLexer/BITWISE_OR 'bit_or
+                SqlLexer/BITWISE_XOR 'bit_xor
+                SqlLexer/BITWISE_SHIFT_LEFT 'bit_shift_left
+                SqlLexer/BITWISE_SHIFT_RIGHT 'bit_shift_right)
+              lhs rhs))))
 
   (visitFunctionCall [this ctx]
     (plan-fn env
@@ -2254,7 +2283,12 @@
     (let [quantifier (case (str/lower-case (.getText (.quantifier ctx)))
                        "all" :all
                        ("some" "any") :any)
-          op ((some-fn {'= '==} identity) (symbol (.getText (.compOp ctx))))]
+          comp-op (if-let [qualified-op (.qualifiedCompOp ctx)]
+                    (do
+                      (check-operator-schema (.schema qualified-op))
+                      (.compOp qualified-op))
+                    (.compOp ctx))
+          op ((some-fn {'!= '<>, '= '==} identity) (symbol (.getText comp-op)))]
       (.accept (.quantifiedComparisonPredicatePart3 ctx)
                (assoc this :qc-pt2 {:expr (.accept (.expr ctx) this)
                                     :op (cond-> op
@@ -2265,7 +2299,7 @@
     (let [quantifier (case (str/lower-case (.getText (.quantifier ctx)))
                        "all" :all
                        ("some" "any") :any)
-          op ((some-fn {'= '==} identity) (symbol (.getText (.compOp ctx))))]
+          op ((some-fn {'!= '<>, '= '==} identity) (symbol (.getText (.compOp ctx))))]
       (.accept (.quantifiedComparisonPredicatePart3 ctx)
                (assoc this :qc-pt2 {:expr pt1
                                     :op (cond-> op
