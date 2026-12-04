@@ -239,16 +239,36 @@ class FixedWidthVectorTest {
     
     @Test
     fun `copy rows in batch`(al: BufferAllocator) = runTest {
-        checkAll(Arb.list(Arb.int(), 0..12), Arb.int()) { ints, seed ->
-            val rand = Random(seed)
-            val idxs = (0..<ints.size).shuffled(rand).toIntArray()
+        val widths: List<Pair<() -> FixedWidthVector, (Random) -> Any>> = listOf(
+            { ByteVector(al, true) } to { r -> r.nextInt().toByte() },
+            { ShortVector(al, true) } to { r -> r.nextInt().toShort() },
+            { IntVector.open(al, true) } to { r -> r.nextInt() },
+            { LongVector(al, true) } to { r -> r.nextLong() },
+            *listOf(1, 2, 4, 8, 16, 12).map { w ->
+                { FixedSizeBinaryVector(al, true, w) } to { r: Random -> r.nextBytes(w) }
+            }.toTypedArray()
+        )
 
-            Vector.fromList(al, I32, ints).use { src ->
-                al.openVector(src.type).use { dest ->
-                    val copier = src.rowCopier(dest)
-                    copier.copyRows(idxs)
+        for ((open, randomValue) in widths) {
+            checkAll(Arb.int(0..24), Arb.int(0..48), Arb.int()) { srcRows, selSize, seed ->
+                val rand = Random(seed)
 
-                    dest.asList shouldBe idxs.map { src[it] }
+                open().use { src ->
+                    repeat(srcRows) {
+                        if (rand.nextInt(4) == 0) src.writeNull() else src.writeObject(randomValue(rand))
+                    }
+
+                    val sel = if (srcRows == 0) IntArray(0) else IntArray(selSize) { rand.nextInt(srcRows) }
+
+                    open().use { dest ->
+                        val copier = src.rowCopier(dest)
+                        if (srcRows > 0) copier.copyRow(srcRows - 1)
+                        val prefix = dest.asList
+
+                        copier.copyRows(sel)
+
+                        dest.asList shouldBe prefix + sel.map { src[it] }
+                    }
                 }
             }
         }

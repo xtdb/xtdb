@@ -224,7 +224,7 @@ sealed class FixedWidthVector : MonoVector() {
                 val destStart = valueCount
                 ensureCapacity(destStart + sel.size)
                 destValidity?.setBits(destStart, srcValidity, sel)
-                for ((i, srcIdx) in sel.withIndex()) copyBytes(destStart + i, srcIdx, 1)
+                destData.gather(destStart, srcData, sel, byteWidth)
                 valueCount = destStart + sel.size
             }
 
