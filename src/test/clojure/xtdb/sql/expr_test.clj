@@ -2262,3 +2262,22 @@ SELECT DATE_BIN(INTERVAL 'P1D', TIMESTAMP '2020-01-01T00:00:00Z'),
 
   (t/is (= [{:p #xt/tstz-range [nil nil]}]
            (xt/q tu/*node* "SELECT PERIOD(NULL, NULL) p"))))
+
+(t/deftest test-not-equals-quantified-comparison-plans-as-not-equals
+  (let [opts {:table-info {#xt/table x #{"y" "z"}
+                           #xt/table y #{"z"}}}]
+    (t/are [not-equals ltgt] (= (sql/plan ltgt opts) (sql/plan not-equals opts))
+      "SELECT x.y FROM x WHERE x.z != ANY (ARRAY[1, 2])"
+      "SELECT x.y FROM x WHERE x.z <> ANY (ARRAY[1, 2])"
+
+      "SELECT x.y FROM x WHERE x.z != SOME (ARRAY[1, 2])"
+      "SELECT x.y FROM x WHERE x.z <> SOME (ARRAY[1, 2])"
+
+      "SELECT x.y FROM x WHERE x.z != ALL (SELECT y.z FROM y)"
+      "SELECT x.y FROM x WHERE x.z <> ALL (SELECT y.z FROM y)"
+
+      "SELECT CASE x.z WHEN != ANY (ARRAY[1, 2]) THEN 1 END FROM x"
+      "SELECT CASE x.z WHEN <> ANY (ARRAY[1, 2]) THEN 1 END FROM x"
+
+      "SELECT CASE x.z WHEN != ALL (SELECT y.z FROM y) THEN 1 END FROM x"
+      "SELECT CASE x.z WHEN <> ALL (SELECT y.z FROM y) THEN 1 END FROM x")))

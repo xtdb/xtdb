@@ -2254,7 +2254,7 @@
     (let [quantifier (case (str/lower-case (.getText (.quantifier ctx)))
                        "all" :all
                        ("some" "any") :any)
-          op ((some-fn {'= '==} identity) (symbol (.getText (.compOp ctx))))]
+          op ((some-fn {'!= '<>, '= '==} identity) (symbol (.getText (.compOp ctx))))]
       (.accept (.quantifiedComparisonPredicatePart3 ctx)
                (assoc this :qc-pt2 {:expr (.accept (.expr ctx) this)
                                     :op (cond-> op
@@ -2265,7 +2265,7 @@
     (let [quantifier (case (str/lower-case (.getText (.quantifier ctx)))
                        "all" :all
                        ("some" "any") :any)
-          op ((some-fn {'= '==} identity) (symbol (.getText (.compOp ctx))))]
+          op ((some-fn {'!= '<>, '= '==} identity) (symbol (.getText (.compOp ctx))))]
       (.accept (.quantifiedComparisonPredicatePart3 ctx)
                (assoc this :qc-pt2 {:expr pt1
                                     :op (cond-> op
