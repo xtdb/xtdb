@@ -145,3 +145,13 @@
   {:return-type #xt/type :null
    :->call-code (fn [[_am-code _property-code]]
                   nil)})
+
+;; one search path and no temp schemas: every type is visible, and no schema is another session's temp schema.
+(doseq [oid-type [:int :oid]]
+  (defmethod expr/codegen-call [:pg_type_is_visible oid-type] [_]
+    {:return-type #xt/type :bool
+     :->call-code (constantly true)})
+
+  (defmethod expr/codegen-call [:pg_is_other_temp_schema oid-type] [_]
+    {:return-type #xt/type :bool
+     :->call-code (constantly false)}))
