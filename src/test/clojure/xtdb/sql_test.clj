@@ -3731,6 +3731,15 @@ UNION ALL
   (t/is (= [{:result false}]
            (xt/q tu/*node* "SELECT 10 = ANY(SELECT col1 FROM docs) AS result"))))
 
+(t/deftest test-not-equals-quantified-comparison
+  (xt/execute-tx tu/*node* [[:put-docs :docs {:xt/id 1 :col1 8} {:xt/id 2 :col1 9}]])
+
+  (t/is (= [{:all-10 true, :all-8 false, :any-8 true, :any-arr false}]
+           (xt/q tu/*node* "SELECT 10 != ALL(SELECT col1 FROM docs) AS all_10,
+                                   8 != ALL(SELECT col1 FROM docs) AS all_8,
+                                   8 != ANY(SELECT col1 FROM docs) AS any_8,
+                                   8 != ANY(ARRAY[8, 8]) AS any_arr"))))
+
 (t/deftest test-quantified-comparison-binds-tighter-than-and-or-6481
   (xt/execute-tx tu/*node* [[:put-docs :docs {:xt/id "a" :x 5} {:xt/id "b" :x 1}]
                             [:put-docs :ids {:xt/id "a"} {:xt/id "b"}]])

@@ -2317,6 +2317,28 @@ SELECT DATE_BIN(INTERVAL 'P1D', TIMESTAMP '2020-01-01T00:00:00Z'),
                           (sql/plan "SELECT x.y FROM x WHERE x.z OPERATOR(public.=) ANY (ARRAY[1, 2])"
                                     {:table-info {#xt/table x #{"y" "z"}}}))))
 
+(t/deftest test-not-equals-quantified-comparison-plans-as-not-equals
+  (let [opts {:table-info {#xt/table x #{"y" "z"}
+                           #xt/table y #{"z"}}}]
+    (t/are [not-equals ltgt] (= (sql/plan ltgt opts) (sql/plan not-equals opts))
+      "SELECT x.y FROM x WHERE x.z != ANY (ARRAY[1, 2])"
+      "SELECT x.y FROM x WHERE x.z <> ANY (ARRAY[1, 2])"
+
+      "SELECT x.y FROM x WHERE x.z != ALL (SELECT y.z FROM y)"
+      "SELECT x.y FROM x WHERE x.z <> ALL (SELECT y.z FROM y)"
+
+      "SELECT x.y FROM x WHERE x.z OPERATOR(pg_catalog.!=) SOME (ARRAY[1, 2])"
+      "SELECT x.y FROM x WHERE x.z <> SOME (ARRAY[1, 2])"
+
+      "SELECT x.y FROM x WHERE x.z OPERATOR(pg_catalog.!=) ALL (ARRAY[1, 2])"
+      "SELECT x.y FROM x WHERE x.z <> ALL (ARRAY[1, 2])"
+
+      "SELECT CASE x.z WHEN != ANY (ARRAY[1, 2]) THEN 1 END FROM x"
+      "SELECT CASE x.z WHEN <> ANY (ARRAY[1, 2]) THEN 1 END FROM x"
+
+      "SELECT CASE x.z WHEN != ALL (SELECT y.z FROM y) THEN 1 END FROM x"
+      "SELECT CASE x.z WHEN <> ALL (SELECT y.z FROM y) THEN 1 END FROM x")))
+
 (t/deftest test-qualified-operator-quantified-comparison-runs
   (xt/execute-tx tu/*node* [[:put-docs :docs {:xt/id 1} {:xt/id 2} {:xt/id 3}]])
 
