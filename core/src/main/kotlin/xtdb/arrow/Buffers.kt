@@ -116,6 +116,30 @@ internal class ExtensibleBuffer private constructor(
         buf.setBytes(startByte, src.buf, srcStart, len)
     }
 
+    fun gather(destStart: Int, src: ExtensibleBuffer, sel: IntArray, byteWidth: Int) {
+        val dst = buf
+        val srcBuf = src.buf
+        val w = byteWidth.toLong()
+        val base = destStart * w
+
+        // a per-row setBytes gathers i64 at under half this speed (#6589)
+        when (byteWidth) {
+            1 -> for (i in sel.indices) dst.setByte(base + i, srcBuf.getByte(sel[i].toLong()).toInt())
+            2 -> for (i in sel.indices) dst.setShort(base + i * 2L, srcBuf.getShort(sel[i] * 2L).toInt())
+            4 -> for (i in sel.indices) dst.setInt(base + i * 4L, srcBuf.getInt(sel[i] * 4L))
+            8 -> for (i in sel.indices) dst.setLong(base + i * 8L, srcBuf.getLong(sel[i] * 8L))
+
+            16 -> for (i in sel.indices) {
+                val s = sel[i] * 16L
+                val d = base + i * 16L
+                dst.setLong(d, srcBuf.getLong(s))
+                dst.setLong(d + 8, srcBuf.getLong(s + 8))
+            }
+
+            else -> for (i in sel.indices) dst.setBytes(base + i * w, srcBuf, sel[i] * w, w)
+        }
+    }
+
     fun setBigDecimal(idx: Int, value: BigDecimal, byteWidth: Int) {
         DecimalUtility.writeBigDecimalToArrowBuf(value, buf, idx, byteWidth)
     }
