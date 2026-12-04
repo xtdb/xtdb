@@ -34,10 +34,13 @@ interface JoinType {
             repeat(probeSide.rowCount) { probeIdx ->
                 var matched = false
 
-                for (buildIdx in probeSide.iterator(probeIdx)) {
+                probeSide.seek(probeIdx)
+                var buildIdx = probeSide.nextMatch()
+                while (buildIdx >= 0) {
                     matched = true
                     matchingBuildIdxs.add(buildIdx)
                     matchingProbeIdxs.add(probeIdx)
+                    buildIdx = probeSide.nextMatch()
                 }
 
                 if (outerJoinType != LEFT_FLIPPED && !matched) {
@@ -112,13 +115,15 @@ interface JoinType {
             return RelationReader.from(probeRel.cols + (markColName to markCol), probeRel.rowCount)
         }
 
-        private fun ProbeSide.ForBatch.markOver(buildIdxs: IntIterator, probeIdx: Int, markCmp: IntBinaryOperator?): Int {
+        private fun ProbeSide.ForBatch.markOver(probeIdx: Int, markCmp: IntBinaryOperator?): Int {
+            seek(probeIdx)
             var acc = -1
-            while (buildIdxs.hasNext()) {
-                val buildIdx = buildIdxs.nextInt()
+            var buildIdx = nextCandidate()
+            while (buildIdx >= 0) {
                 val res = if (!passes(buildIdx, probeIdx)) -1 else markCmp?.applyAsInt(buildIdx, probeIdx) ?: 1
                 if (res == 1) return 1
                 acc = maxOf(acc, res)
+                buildIdx = nextCandidate()
             }
             return acc
         }
@@ -130,7 +135,7 @@ interface JoinType {
             return withMarkCol(probeSide.probeRel) { probeIdx ->
                 // the keys are two-valued, so a NULL one can't pass: its bucket holds every NULL-keyed build row, unwalked
                 val keyIsNull = keyCols.any { it.isNull(probeIdx) }
-                val res = if (keyIsNull) -1 else probeSide.markOver(probeSide.candidates(probeIdx), probeIdx, markCmp)
+                val res = if (keyIsNull) -1 else probeSide.markOver(probeIdx, markCmp)
 
                 when (spec) {
                     Spec.Exists, is Spec.Compare -> res
@@ -160,10 +165,9 @@ interface JoinType {
             fun markAgainstLoadedRows() {
                 val probeSide = ProbeSide.ForBatch.Unhashed(buildSide, probeRel, probeKeyColNames, cmpFactory.build(buildSide, probeRel, probeKeyColNames))
                 val markCmp = markCmpFactory?.apply(buildSide.dataRel, probeRel)
-                val buildRowCount = buildSide.dataRel.rowCount
                 repeat(probeSide.rowCount) { probeIdx ->
                     if (res[probeIdx] != 1)
-                        res[probeIdx] = maxOf(res[probeIdx], probeSide.markOver((0 until buildRowCount).iterator(), probeIdx, markCmp))
+                        res[probeIdx] = maxOf(res[probeIdx], probeSide.markOver(probeIdx, markCmp))
                 }
             }
 
@@ -186,9 +190,12 @@ interface JoinType {
                 val matchingProbeIdxs = IntArrayList()
 
                 repeat(probeSide.rowCount) { probeIdx ->
-                    for (buildIdx in probeSide.iterator(probeIdx)) {
+                    probeSide.seek(probeIdx)
+                    var buildIdx = probeSide.nextMatch()
+                    while (buildIdx >= 0) {
                         matchingBuildIdxs.add(buildIdx)
                         matchingProbeIdxs.add(probeIdx)
+                        buildIdx = probeSide.nextMatch()
                     }
                 }
 
@@ -254,13 +261,16 @@ interface JoinType {
 
                 repeat(probeSide.rowCount) { probeIdx ->
                     var matched = false
-                    for (buildIdx in probeSide.iterator(probeIdx)) {
+                    probeSide.seek(probeIdx)
+                    var buildIdx = probeSide.nextMatch()
+                    while (buildIdx >= 0) {
                         if (matched)
                             throw Incorrect("cardinality violation", "xtdb.single-join/cardinality-violation")
                         matched = true
 
                         matchingBuildIdxs.add(buildIdx)
                         matchingProbeIdxs.add(probeIdx)
+                        buildIdx = probeSide.nextMatch()
                     }
 
                     if (!matched) {

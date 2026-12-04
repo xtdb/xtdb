@@ -21,12 +21,9 @@ class BuildSideMapTest {
         assertEquals(32, hashBits(Int.MAX_VALUE))
     }
 
-    private fun BuildSideMap.getMatches(hash: Int): List<Int> {
-        val matches = mutableListOf<Int>()
-        for (idx in iterator(hash)) {
-            matches.add(idx)
-        }
-        return matches
+    private fun BuildSideMap.candidates(hash: Int): List<Int> {
+        val cursor = BuildSideMap.Cursor().also { it.seek(this, hash) }
+        return generateSequence { cursor.next().takeIf { it >= 0 } }.toList()
     }
 
     @Test
@@ -37,9 +34,9 @@ class BuildSideMapTest {
             hashCol.writeInt(300)
             
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertEquals(listOf(0), map.getMatches(100))
-                assertEquals(listOf(1), map.getMatches(200))
-                assertEquals(listOf(2), map.getMatches(300))
+                assertEquals(listOf(0), map.candidates(100))
+                assertEquals(listOf(1), map.candidates(200))
+                assertEquals(listOf(2), map.candidates(300))
             }
         }
     }
@@ -51,7 +48,7 @@ class BuildSideMapTest {
             hashCol.writeInt(200)
             
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertTrue(map.getMatches(999).isEmpty())
+                assertTrue(map.candidates(999).isEmpty())
             }
         }
     }
@@ -65,7 +62,7 @@ class BuildSideMapTest {
             hashCol.writeInt(sameHash)
             
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertEquals(listOf(0, 1, 2), map.getMatches(sameHash).sorted())
+                assertEquals(listOf(0, 1, 2), map.candidates(sameHash).sorted())
             }
         }
     }
@@ -74,7 +71,7 @@ class BuildSideMapTest {
     fun testEmptyMap(al: BufferAllocator) {
         IntVector.open(al, false).use { hashCol ->
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertTrue(map.getMatches(100).isEmpty())
+                assertTrue(map.candidates(100).isEmpty())
             }
         }
     }
@@ -85,8 +82,8 @@ class BuildSideMapTest {
             hashCol.writeInt(42)
             
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertEquals(listOf(0), map.getMatches(42))
-                assertTrue(map.getMatches(99).isEmpty())
+                assertEquals(listOf(0), map.candidates(42))
+                assertTrue(map.candidates(99).isEmpty())
             }
         }
     }
@@ -98,9 +95,9 @@ class BuildSideMapTest {
             repeat(size) { i -> hashCol.writeInt(i * 7) }
             
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertEquals(listOf(50), map.getMatches(350))
-                assertEquals(listOf(100), map.getMatches(700))
-                assertTrue(map.getMatches(1).isEmpty())
+                assertEquals(listOf(50), map.candidates(350))
+                assertEquals(listOf(100), map.candidates(700))
+                assertTrue(map.candidates(1).isEmpty())
             }
         }
     }
@@ -112,7 +109,7 @@ class BuildSideMapTest {
             
             BuildSideMap.from(al, hashCol, 0, 0.5).use { map ->
                 repeat(20) { i ->
-                    assertEquals(listOf(i), map.getMatches(i), "Failed to find element $i")
+                    assertEquals(listOf(i), map.candidates(i), "Failed to find element $i")
                 }
             }
         }
@@ -125,7 +122,7 @@ class BuildSideMapTest {
             hashCol.writeInt(100)
             
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertEquals(listOf(0), map.getMatches(0))
+                assertEquals(listOf(0), map.candidates(0))
             }
         }
     }
@@ -138,9 +135,9 @@ class BuildSideMapTest {
             hashCol.writeInt(Int.MIN_VALUE)
             
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertEquals(listOf(0), map.getMatches(-100))
-                assertEquals(listOf(1), map.getMatches(-200))
-                assertEquals(listOf(2), map.getMatches(Int.MIN_VALUE))
+                assertEquals(listOf(0), map.candidates(-100))
+                assertEquals(listOf(1), map.candidates(-200))
+                assertEquals(listOf(2), map.candidates(Int.MIN_VALUE))
             }
         }
     }
@@ -152,8 +149,8 @@ class BuildSideMapTest {
             hashCol.writeInt(Int.MAX_VALUE - 1)
             
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertEquals(listOf(0), map.getMatches(Int.MAX_VALUE))
-                assertEquals(listOf(1), map.getMatches(Int.MAX_VALUE - 1))
+                assertEquals(listOf(0), map.candidates(Int.MAX_VALUE))
+                assertEquals(listOf(1), map.candidates(Int.MAX_VALUE - 1))
             }
         }
     }
@@ -168,10 +165,10 @@ class BuildSideMapTest {
             hashCol.writeInt(2000)  // collision group
             
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertEquals(listOf(0), map.getMatches(1000))
-                assertEquals(listOf(1, 2, 4), map.getMatches(2000).sorted())
-                assertEquals(listOf(3), map.getMatches(3000))
-                assertTrue(map.getMatches(9999).isEmpty())
+                assertEquals(listOf(0), map.candidates(1000))
+                assertEquals(listOf(1, 2, 4), map.candidates(2000).sorted())
+                assertEquals(listOf(3), map.candidates(3000))
+                assertTrue(map.candidates(9999).isEmpty())
             }
         }
     }
@@ -203,7 +200,7 @@ class BuildSideMapTest {
             hashCol.writeInt(0)
 
             BuildSideMap.from(al, hashCol, 0).use { map ->
-                assertEquals(listOf(0, 1), map.getMatches(0))
+                assertEquals(listOf(0, 1), map.candidates(0))
             }
         }
     }
@@ -220,7 +217,7 @@ class BuildSideMapTest {
 
             BuildSideMap.from(al, hashCol, 4).use { map ->
                 hashes.forEachIndexed { idx, hash ->
-                    assertEquals(listOf(idx), map.getMatches(hash), "hash $hash")
+                    assertEquals(listOf(idx), map.candidates(hash), "hash $hash")
                     assertEquals(idx, map.findValue(hash, { 1 }, false), "hash $hash")
                 }
             }
@@ -234,7 +231,7 @@ class BuildSideMapTest {
 
             BuildSideMap.from(al, hashCol, 4).use { map ->
                 partHashes(4, 5, 200).drop(100).forEach { hash ->
-                    assertTrue(map.getMatches(hash).isEmpty(), "hash $hash")
+                    assertTrue(map.candidates(hash).isEmpty(), "hash $hash")
                     assertEquals(-1, map.findValue(hash, { 1 }, false), "hash $hash")
                 }
             }
@@ -249,8 +246,8 @@ class BuildSideMapTest {
             listOf(shared, unique, shared, shared).forEach { hashCol.writeInt(it) }
 
             BuildSideMap.from(al, hashCol, 4).use { map ->
-                assertEquals(listOf(0, 2, 3), map.getMatches(shared).sorted())
-                assertEquals(listOf(1), map.getMatches(unique))
+                assertEquals(listOf(0, 2, 3), map.candidates(shared).sorted())
+                assertEquals(listOf(1), map.candidates(unique))
 
                 assertEquals(2, map.findValue(shared, { idx -> if (idx == 2) 1 else -1 }, true))
                 assertEquals(-1, map.findValue(shared, { idx -> if (idx == 2) 1 else -1 }, true))
