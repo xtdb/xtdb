@@ -2,6 +2,7 @@ package xtdb.arrow
 
 import io.kotest.matchers.shouldBe
 import org.apache.arrow.memory.BufferAllocator
+import org.apache.arrow.vector.types.pojo.ArrowType
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.arrow.VectorIndirection.Companion.selection
@@ -94,6 +95,34 @@ class IndirectRelationTest {
         }.use { slice ->
             slice.rowCount shouldBe mask.cardinality
             slice.asMaps shouldBe expected
+        }
+    }
+
+    @Test
+    fun `copying rows through a selection or a mask copies the rows they pick`(al: BufferAllocator) {
+        al.openRel().use { rel ->
+            val baseRows = rel.asMaps
+            val idxs = IntArray(ROWS / 2) { ROWS - 1 - 2 * it }
+            val mask = rowMask(ROWS) { it % 3 == 0 || it in 60..70 }
+
+            for ((indirected, picked) in listOf(rel.select(idxs) to idxs, rel.select(mask) to mask.toSelection())) {
+                Relation(al).use { dest ->
+                    val absent = dest.vectorFor("c", ArrowType.Int(64, true), true)
+                    val copier = indirected.rowCopier(dest)
+
+                    val rows = intArrayOf(5, picked.size - 1, 0, 5, 21, 21, 3)
+                    copier.copyRows(rows)
+                    copier.copyRange(10, 15)
+                    copier.copyRow(7)
+
+                    val copied = rows.toList() + (10 until 25) + 7
+
+                    dest.rowCount shouldBe copied.size
+                    dest.asMaps shouldBe copied.map { baseRows[picked[it]] }
+                    absent.valueCount shouldBe copied.size
+                    (0 until copied.size).all { absent.isNull(it) } shouldBe true
+                }
+            }
         }
     }
 }
