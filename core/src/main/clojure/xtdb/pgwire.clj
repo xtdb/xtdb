@@ -1074,9 +1074,12 @@
 (defn- statement-head [s]
   (-> s (str/split #"\s+") first str/upper-case strip-semi-colon))
 
-(def ^:private pgjdbc-type-query
-  ;; need to allow this one in RW transactions
-  "SELECT pg_type.oid, typname FROM pg_catalog.pg_type LEFT JOIN (select ns.oid as nspoid, ns.nspname, r.r from pg_namespace as ns join ( select s.r, (current_schemas(false))[s.r] as nspname from generate_series(1, array_upper(current_schemas(false), 1)) as s(r) ) as r using ( nspname ) ) as sp ON sp.nspoid = typnamespace WHERE typname = $1 ORDER BY sp.r, pg_type.oid DESC LIMIT 1")
+(def ^:private pgjdbc-type-queries
+  #{;; pgjdbc up to 42.7.14
+    "SELECT pg_type.oid, typname FROM pg_catalog.pg_type LEFT JOIN (select ns.oid as nspoid, ns.nspname, r.r from pg_namespace as ns join ( select s.r, (current_schemas(false))[s.r] as nspname from generate_series(1, array_upper(current_schemas(false), 1)) as s(r) ) as r using ( nspname ) ) as sp ON sp.nspoid = typnamespace WHERE typname = $1 ORDER BY sp.r, pg_type.oid DESC LIMIT 1"
+
+    ;; pgjdbc 42.7.15 onwards
+    "SELECT pg_type.oid, typname FROM pg_catalog.pg_type WHERE typname OPERATOR(pg_catalog.=) $1 AND NOT pg_catalog.pg_is_other_temp_schema(typnamespace) ORDER BY pg_catalog.pg_type_is_visible(pg_type.oid) DESC, pg_type.oid DESC LIMIT 1"})
 
 (defn- verify-permissibility
   [{:keys [conn-state server]} {:keys [^ParsedStatement parsed]}]
@@ -1097,7 +1100,7 @@
                             {:query (.getOriginalSql parsed)})))
 
     (when (and query? (.isTxReadWrite node-conn)
-               (not= pgjdbc-type-query (str/replace (.getOriginalSql parsed) #"  +" " ")))
+               (not (contains? pgjdbc-type-queries (str/replace (.getOriginalSql parsed) #"  +" " "))))
       (throw (err/incorrect :xtdb/queries-in-read-write-tx
                             "Queries are unsupported in a DML transaction"
                             {:query (.getOriginalSql parsed)})))))

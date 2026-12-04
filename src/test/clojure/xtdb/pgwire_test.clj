@@ -2248,6 +2248,34 @@ ORDER BY t.oid DESC LIMIT 1"
         (jdbc/execute! conn ["ROLLBACK"])
         (throw t)))))
 
+(t/deftest test-pgjdbc-type-queries-in-read-write-tx
+  (doseq [[pgjdbc-version sql] {"42.7.14" (str "SELECT pg_type.oid, typname "
+                                               "  FROM pg_catalog.pg_type "
+                                               "  LEFT "
+                                               "  JOIN (select ns.oid as nspoid, ns.nspname, r.r "
+                                               "          from pg_namespace as ns "
+                                               "          join ( select s.r, (current_schemas(false))[s.r] as nspname "
+                                               "                   from generate_series(1, array_upper(current_schemas(false), 1)) as s(r) ) as r "
+                                               "         using ( nspname ) "
+                                               "       ) as sp "
+                                               "    ON sp.nspoid = typnamespace "
+                                               " WHERE typname = ? "
+                                               " ORDER BY sp.r, pg_type.oid DESC LIMIT 1;")
+
+                                "42.7.15" (str "SELECT pg_type.oid, typname "
+                                               "  FROM pg_catalog.pg_type "
+                                               " WHERE typname OPERATOR(pg_catalog.=) ?"
+                                               " AND NOT pg_catalog.pg_is_other_temp_schema(typnamespace)"
+                                               " ORDER BY pg_catalog.pg_type_is_visible(pg_type.oid) DESC, pg_type.oid DESC LIMIT 1;")}]
+    (with-open [conn (jdbc-conn)]
+      (jdbc/execute! conn ["BEGIN READ WRITE"])
+      (try
+        (t/is (= [{:oid 20, :typname "int8"}]
+                 (q conn [sql "int8"]))
+              (str "pgjdbc " pgjdbc-version "'s type-by-name lookup"))
+        (finally
+          (jdbc/execute! conn ["ROLLBACK"]))))))
+
 (deftest test-nested-transit
   (with-open [conn (jdbc-conn)]
     (jdbc/execute! conn ["INSERT INTO foo RECORDS {_id: 1, nest: {ts: TIMESTAMP '2020-01-01Z'}}"])
