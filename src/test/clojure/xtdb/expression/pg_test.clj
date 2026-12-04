@@ -270,3 +270,19 @@
   (t/is (= [{:v "timestamp with time zone"}]
            (xt/q tu/*node* "SELECT pg_catalog.format_type(atttypid, atttypmod) v FROM pg_attribute WHERE attname = '_system_from' LIMIT 1"))
         "composes with pg_attribute, as psql's describe-result does"))
+
+(t/deftest test-pg-type-is-visible-and-pg-is-other-temp-schema
+  (t/is (= [{:int-visible true, :oid-visible true, :int-other-temp false, :oid-other-temp false}]
+           (xt/q tu/*node* "SELECT pg_type_is_visible(23) int_visible, pg_type_is_visible(23::oid) oid_visible,
+                                   pg_is_other_temp_schema(11) int_other_temp, pg_is_other_temp_schema(11::oid) oid_other_temp")))
+
+  (t/is (= [{}]
+           (xt/q tu/*node* "SELECT pg_type_is_visible(NULL) visible, pg_is_other_temp_schema(NULL) other_temp")
+           (xt/q tu/*node* "SELECT pg_type_is_visible(NULL::oid) visible, pg_is_other_temp_schema(NULL::oid) other_temp"))
+        "a NULL oid gives NULL, as Postgres' strict functions do")
+
+  (t/is (= [{:typname "int4"}]
+           (xt/q tu/*node* "SELECT typname FROM pg_catalog.pg_type
+                            WHERE typname = 'int4' AND NOT pg_catalog.pg_is_other_temp_schema(typnamespace)
+                            ORDER BY pg_catalog.pg_type_is_visible(pg_type.oid) DESC, pg_type.oid DESC LIMIT 1"))
+        "composes with pg_type, as pgjdbc's type-by-name lookup does"))
