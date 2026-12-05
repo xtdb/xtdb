@@ -12,6 +12,12 @@ XTDB has support for first-class URIs, with the following functions:
 `CAST('…​' AS URI)`, `'…​'::URI`
 : cast a string to a URI
 
+## Over the Postgres wire protocol
+
+A URI column has the type `uri`, sent as the URI's text.
+`information_schema.columns` reports it with `data_type` `USER-DEFINED` and `udt_name` `uri`.
+The XTDB JDBC driver reads a `uri` value as a `java.net.URI`.
+
 ## Extraction functions
 
 The following functions extract components from a URI:
