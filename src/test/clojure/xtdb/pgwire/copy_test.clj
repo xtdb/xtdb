@@ -9,9 +9,9 @@
             [xtdb.test-util :as tu]
             [xtdb.util :as util])
   (:import [java.nio.channels WritableByteChannel]
-           [java.util Map]
+           [java.util LinkedHashMap Map]
            [org.postgresql.copy CopyIn]
-           [xtdb.arrow Relation ArrowUnloader$Mode]))
+           [xtdb.arrow Relation ArrowUnloader$Mode ListVector UriVector Utf8Vector Vector]))
 
 (t/use-fixtures :each tu/with-allocator tu/with-mock-clock tu/with-node)
 
@@ -172,3 +172,43 @@
               {:xt/id 4, :v 4, :xt/valid-from #xt/zdt "2020-01-01[UTC]"}]
              (xt/q conn "SELECT *, _valid_from FROM multi_batch_stream ORDER BY _id"))
           "all at the same valid-time this time")))
+
+(defn- raw-uri-rel
+  ^xtdb.arrow.Relation [uri-strs]
+  (let [els (Utf8Vector. tu/*allocator* false)
+        us (ListVector. tu/*allocator* false (UriVector. els))]
+    (doseq [^String s uri-strs]
+      (.writeObject els s)
+      (.endList us))
+
+    (Relation. tu/*allocator*
+               (doto (LinkedHashMap.)
+                 (.put "_id" (Vector/fromList tu/*allocator* #xt/type :i64 (range (count uri-strs))))
+                 (.put "u" (UriVector. ^Utf8Vector (Vector/fromList tu/*allocator* #xt/type :utf8 uri-strs)))
+                 (.put "us" us))
+               (count uri-strs))))
+
+(t/deftest test-arrow-copy-normalises-uris
+  (with-open [conn (jdbc/get-connection tu/*node*)]
+    (doseq [[fmt table ->bytes] [["arrow-stream" "uri_stream" #(.getAsArrowStream ^Relation %)]
+                                 ["arrow-file" "uri_file" #(.getAsArrowFile ^Relation %)]]]
+      (let [copy-in (xt-jdbc/copy-in conn (format "COPY %s FROM STDIN WITH (FORMAT '%s')" table fmt))]
+        (with-open [rel (raw-uri-rel ["HTTP://Example.com/a/../b"])]
+          (let [^bytes bytes (->bytes rel)]
+            (.writeToCopy copy-in bytes 0 (alength bytes))))
+
+        (t/is (= 1 (.endCopy copy-in))))
+
+      (t/is (= [{:xt/id 0, :u #xt/uri "http://example.com/b", :us [#xt/uri "http://example.com/b"]}]
+               (xt/q conn (format "SELECT * FROM %s WHERE u = URI 'http://example.com/b'" table)))
+            fmt))))
+
+(t/deftest test-arrow-copy-rejects-malformed-uri
+  (with-open [conn (jdbc/get-connection tu/*node*)]
+    (t/is (anomalous? [:incorrect :xtdb/malformed-uri]
+                      (err/wrap-anomaly {}
+                        (let [copy-in (xt-jdbc/copy-in conn "COPY bad_uri FROM STDIN WITH (FORMAT 'arrow-stream')")]
+                          (with-open [rel (raw-uri-rel ["http://a b"])]
+                            (let [bytes (.getAsArrowStream rel)]
+                              (.writeToCopy copy-in bytes 0 (alength bytes))))
+                          (.endCopy copy-in)))))))

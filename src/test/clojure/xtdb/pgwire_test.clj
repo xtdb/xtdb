@@ -3179,6 +3179,20 @@ ORDER BY 1,2;")
                                                     (.setValue "http://example.com/b"))]))
           "a param typed uri reads as a URI")
 
+    (t/is (= [{:v #xt/uri "http://example.com/b"}]
+             (jdbc/execute! conn ["SELECT ? AS v" (doto (PGobject.)
+                                                    (.setType "uri")
+                                                    (.setValue "HTTP://Example.com/a/../b"))]))
+          "a param typed uri is normalised")
+
+    (t/is (= [{:v #xt/uri "http://example.com/b"}]
+             (jdbc/execute! conn ["SELECT ?::uri AS v" "HTTP://Example.com/a/../b"]))
+          "a text param cast to uri is normalised")
+
+    (t/is (= [{:v #xt/uri "http://example.com/b"}]
+             (jdbc/execute! conn ["SELECT URI 'HTTP://Example.com/a/../b' AS v"]))
+          "a uri literal is normalised")
+
     (t/is (thrown-with-msg? PSQLException #"Illegal character"
                             (jdbc/execute! conn ["SELECT ? AS v" (doto (PGobject.)
                                                                    (.setType "uri")

@@ -1,7 +1,8 @@
 (ns xtdb.expression.uri-test
   (:require [clojure.test :as t]
             [xtdb.expression-test :as et]
-            [xtdb.test-util :as tu]))
+            [xtdb.test-util :as tu])
+  (:import [java.net URI]))
 
 (t/use-fixtures :each tu/with-allocator)
 
@@ -41,3 +42,28 @@
 
   (t/is (nil? (et/project1 '(uri-fragment #xt/uri "https://xtdb.com") {})))
   (t/is (= "foo" (et/project1 '(uri-fragment #xt/uri "https://xtdb.com#foo") {}))))
+
+(t/deftest test-cast-normalises
+  (t/is (= #xt/uri "http://example.com/b?q=%2F"
+           (et/project1 '(cast "HTTP://Example.COM/a/../b?q=%2f" #xt/type :uri) {})))
+
+  (t/is (= #xt/uri "mailto:A@B.com"
+           (et/project1 '(cast "MAILTO:A@B.com" #xt/type :uri) {}))))
+
+(t/deftest test-uri-equality-compares-normal-forms
+  (t/is (= [true false]
+           (et/project '(== x y) [{:x (URI. "HTTP://Example.com/a/%2E%2E/b"), :y (URI. "http://example.com/b")}
+                                  {:x (URI. "http://example.com/a"), :y (URI. "http://example.com/b")}])))
+
+  (t/is (= [false true true]
+           (et/project '(<> x y) [{:x (URI. "file:/a/./b"), :y (URI. "file:/a/b")}
+                                  {:x (URI. "http://h/a"), :y (URI. "http://h/A")}
+                                  {:x (URI. "http://h:080/"), :y (URI. "http://h:80/")}]))))
+
+(t/deftest test-cast-rejects-malformed-uri
+  (t/is (anomalous? [:incorrect :xtdb/malformed-uri]
+                    (et/project1 '(cast "http://a b" #xt/type :uri) {}))))
+
+(t/deftest test-literal-normalises
+  (t/is (= "http://example.com/b"
+           (et/project1 (list 'cast (URI. "HTTP://Example.com/x/../b") #xt/type :utf8) {}))))
