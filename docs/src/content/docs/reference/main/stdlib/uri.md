@@ -2,6 +2,20 @@
 title: URI functions
 ---
 
+<details>
+<summary>Changelog (last updated v2.2.2)</summary>
+
+v2.2.2: pgwire reports a URI column as the type `uri`
+
+: A URI column has its own Postgres type, `uri`, sent as the URI's text — see [Over the Postgres wire protocol](#over-the-postgres-wire-protocol).
+
+  Previously a URI column had no type of its own: it went out in the session's fallback output format, as `json` (or `transit`, where the client had chosen it), and `information_schema.columns` reported it as `json`.
+
+  A client that decoded the column as JSON or transit reads it as text instead and parses it as a URI.
+  The XTDB JDBC driver's `getObject` does this itself, returning a `java.net.URI`.
+
+</details>
+
 XTDB has support for first-class URIs, with the following functions:
 
 ## Constructors
@@ -11,6 +25,12 @@ XTDB has support for first-class URIs, with the following functions:
 
 `CAST('…​' AS URI)`, `'…​'::URI`
 : cast a string to a URI
+
+## Over the Postgres wire protocol
+
+A URI column has the type `uri`, sent as the URI's text.
+`information_schema.columns` reports it with `data_type` `USER-DEFINED` and `udt_name` `uri`.
+The XTDB JDBC driver reads a `uri` value as a `java.net.URI`.
 
 ## Extraction functions
 
