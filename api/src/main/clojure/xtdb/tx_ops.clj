@@ -26,7 +26,7 @@
 (defmethod parse-tx-op ::default [[op]]
   (throw (err/incorrect :xtql/unknown-tx-op "Unknown tx-op" {:op op})))
 
-(def ^:private eid? (some-fn uuid? integer? string? keyword?))
+(def ^:private eid? (some-fn uuid? integer? string? keyword? uri?))
 
 (def ^:private table? keyword?)
 

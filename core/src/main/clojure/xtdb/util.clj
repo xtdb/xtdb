@@ -203,7 +203,7 @@
   (Iid/getAsIid eid))
 
 ;; `int?` rather than `integer?`: `Iid/getAsIid` throws on BigInt and BigInteger.
-(def valid-iid? (some-fn uuid? string? keyword? int?))
+(def valid-iid? (some-fn uuid? string? keyword? uri? int?))
 
 (defn ->lex-hex-string
   "Turn a long into a lexicographically-sortable hex string by prepending the length"

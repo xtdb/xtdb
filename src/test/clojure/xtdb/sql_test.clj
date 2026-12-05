@@ -16,6 +16,8 @@
             [xtdb.vector.writer :as vw])
   (:import (java.nio ByteBuffer)
            (xtdb.api.error Incorrect)
+           (xtdb.api.query QueryOpts)
+           (xtdb.api.tx OpenTx)
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)
 ))
@@ -2562,6 +2564,63 @@
 
   (t/is (= [{:xt/id "james", :name "James", :email "james@example.com"}]
            (xt/q tu/*node* "SELECT * FROM users"))))
+
+(t/deftest test-uri-id-6601
+  (xt/execute-tx tu/*node* [[:sql "INSERT INTO uris (_id, v) VALUES (URI 'https://example.org/alice', 1)"]
+                            [:put-docs :uris {:xt/id #xt/uri "HTTPS://Example.org/x/../bob", :v 2}]
+                            [:put-docs :uris {:xt/id "https://example.org/alice", :v 3}]])
+
+  (t/is (= #{{:xt/id #xt/uri "https://example.org/alice", :v 1}
+             {:xt/id #xt/uri "https://example.org/bob", :v 2}
+             {:xt/id "https://example.org/alice", :v 3}}
+           (set (xt/q tu/*node* "SELECT * FROM uris")))
+        "a URI and a string with the same text are different entities")
+
+  (t/is (= [{:v 1}] (xt/q tu/*node* "SELECT v FROM uris WHERE _id = URI 'https://example.org/alice'")))
+  (t/is (= [{:v 3}] (xt/q tu/*node* "SELECT v FROM uris WHERE _id = 'https://example.org/alice'")))
+
+  (t/is (= ["https://example.org/bob"]
+           (map (comp str :xt/id) (xt/q tu/*node* "SELECT _id FROM uris WHERE _id = URI 'https://example.org/bob'")))
+        "a non-normal put-docs _id is stored in its normal form")
+
+  (t/is (= [{:v 2}] (xt/q tu/*node* "SELECT v FROM uris WHERE _id = URI 'https://EXAMPLE.org/bob'"))
+        "SQL literal in a non-normal spelling")
+
+  (t/is (= [{:v 2}] (xt/q tu/*node* '(from :uris [{:xt/id #xt/uri "https://example.org/y/../bob"} v])))
+        "XTQL literal in a non-normal spelling")
+
+  (t/is (= [{:v 2}] (xt/q tu/*node* ["SELECT v FROM uris WHERE _id = ?" #xt/uri "HTTPS://example.org/bob"]))
+        "param in a non-normal spelling")
+
+  (t/is (= [{:v 1}]
+           (xt/q tu/*node* "SELECT u.v FROM (VALUES (URI 'https://example.org/alice')) AS k(id) JOIN uris u ON u._id = k.id"))
+        "join on a URI _id")
+
+  (xt/execute-tx tu/*node* [[:sql "PATCH INTO uris RECORDS {_id: URI 'HTTPS://example.org/alice', w: 'a'}, {_id: 'https://example.org/alice', w: 's'}"]
+                            [:sql "UPDATE uris SET v = 20 WHERE _id = URI 'https://example.org/bob'"]])
+
+  (t/is (= #{{:xt/id #xt/uri "https://example.org/alice", :v 1, :w "a"}
+             {:xt/id #xt/uri "https://example.org/bob", :v 20}
+             {:xt/id "https://example.org/alice", :v 3, :w "s"}}
+           (set (xt/q tu/*node* "SELECT * FROM uris")))
+        "PATCH over a mixed URI/string _id column")
+
+  (xt/execute-tx tu/*node* [[:delete-docs :uris #xt/uri "https://Example.org/bob"]])
+
+  (t/is (= [] (xt/q tu/*node* "SELECT v FROM uris WHERE _id = URI 'https://example.org/bob'"))))
+
+(t/deftest test-external-writer-uri-id-is-found-by-its-normal-form-6601
+  (with-open [^OpenTx open-tx (tu/->open-tx #xt/tx-key {:tx-id 0, :system-time #xt/instant "2020-01-01T00:00:00Z"})]
+    (let [table (.table open-tx "docs")
+          id #xt/uri "HTTPS://Example.org/x/../alice"]
+      (.writeId table id)
+      (.writeDefaultValidTime table)
+      (.writeObject (.getPutDocWriter table) {:xt/id id, :v 1})
+      (.endPut table))
+
+    (with-open [cursor (.openQuery open-tx "SELECT _id, v FROM docs WHERE _id = URI 'https://example.org/alice'" nil (QueryOpts.))]
+      (t/is (= [["https://example.org/alice" 1]]
+               (->> (tu/<-cursor cursor) (mapcat identity) (mapv (juxt (comp str :xt/id) :v))))))))
 
 (t/deftest test-date-id-caught-3446
   (t/is (anomalous? [:incorrect nil #"Invalid ID type: java.time.LocalDate"]

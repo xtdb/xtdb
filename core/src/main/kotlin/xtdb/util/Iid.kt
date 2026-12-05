@@ -4,6 +4,8 @@ package xtdb.util
 import clojure.lang.Keyword
 import xtdb.asBytes
 import xtdb.api.error.Incorrect
+import xtdb.arrow.UriVector
+import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -16,6 +18,7 @@ val Any?.asIid: ByteArray
             val eidBytes = when (this) {
                 is String -> "s$this".toByteArray()
                 is Keyword -> "k$this".toByteArray()
+                is URI -> "u${UriVector.normalise(this)}".toByteArray()
                 is Int, is Long, is Short, is Byte -> "i$this".toByteArray()
                 else -> throw Incorrect(
                     "Invalid ID type: ${this?.javaClass?.name}",

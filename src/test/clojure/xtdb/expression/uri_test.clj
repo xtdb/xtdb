@@ -1,7 +1,8 @@
 (ns xtdb.expression.uri-test
   (:require [clojure.test :as t]
             [xtdb.expression-test :as et]
-            [xtdb.test-util :as tu])
+            [xtdb.test-util :as tu]
+            [xtdb.util :as util])
   (:import [java.net URI]))
 
 (t/use-fixtures :each tu/with-allocator)
@@ -75,3 +76,8 @@
                (URI. "http" "example.com" "/a b/é" nil)]]
     (t/is (= uri (read-string (binding [*print-dup* true] (pr-str uri))))
           (str uri))))
+
+(t/deftest test-iid-dispatches-per-leg-6601
+  (t/is (= (mapv (comp vec util/->iid) [#xt/uri "https://example.org/a" "https://example.org/a"])
+           (mapv vec
+                 (et/project '(_iid id) [{:id #xt/uri "https://example.org/a"} {:id "https://example.org/a"}])))))
