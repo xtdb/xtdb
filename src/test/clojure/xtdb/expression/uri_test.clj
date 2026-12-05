@@ -67,3 +67,27 @@
 (t/deftest test-literal-normalises
   (t/is (= "http://example.com/b"
            (et/project1 (list 'cast (URI. "HTTP://Example.com/x/../b") #xt/type :utf8) {}))))
+
+(t/deftest test-non-ascii-literal-keeps-its-characters
+  (t/is (= "http://example.com/e\u0301"
+           (str (et/project1 '#xt/uri "http://example.com/e\u0301" {}))))
+
+  (t/is (= "http://example.com/e\u0301"
+           (et/project1 '(cast #xt/uri "http://example.com/e\u0301" #xt/type :utf8) {}))))
+
+(t/deftest test-print-keeps-non-ascii-characters
+  (t/is (= "#xt/uri \"http://example.com/café\"" (pr-str (URI. "http://example.com/café"))))
+
+  (doseq [uri [(URI. "http://example.com/café")
+               (URI. "http://example.com/a%E2%80%8Fé")
+               (URI. "http://example.com/e\u0301")
+               (URI. "http://example.com/a\u200Fb")
+               (URI. "http://exämple.com/ä")
+               (URI. "http://example.com/b?q=%2F#F%3A")
+               (URI. "http://[fe80::a]:80/a")
+               (URI. "mailto:A@B.COM")
+               (URI. "file:/a/b")
+               (URI. "a/../b/c")
+               (URI. "http" "example.com" "/a b/é" nil)]]
+    (t/is (= uri (read-string (binding [*print-dup* true] (pr-str uri))))
+          (str uri))))
