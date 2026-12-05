@@ -75,7 +75,7 @@
   (ZonedDateTimeRange. (time/->zdt from) (time/->zdt to)))
 
 (defmethod print-dup URI [^URI uri, ^Writer w]
-  (.write w (str "#xt/uri " (pr-str (.toASCIIString uri)))))
+  (.write w (str "#xt/uri " (pr-str (str uri)))))
 
 (defmethod print-method URI [uri w]
   (print-dup uri w))
