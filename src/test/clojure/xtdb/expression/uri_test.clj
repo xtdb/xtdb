@@ -41,3 +41,14 @@
 
   (t/is (nil? (et/project1 '(uri-fragment #xt/uri "https://xtdb.com") {})))
   (t/is (= "foo" (et/project1 '(uri-fragment #xt/uri "https://xtdb.com#foo") {}))))
+
+(t/deftest test-cast-normalises
+  (t/is (= #xt/uri "http://example.com/b?q=%2F"
+           (et/project1 '(cast "HTTP://Example.COM/a/../b?q=%2f" #xt/type :uri) {})))
+
+  (t/is (= #xt/uri "mailto:A@B.com"
+           (et/project1 '(cast "MAILTO:A@B.com" #xt/type :uri) {}))))
+
+(t/deftest test-literal-normalises
+  (t/is (= "http://example.com/b"
+           (et/project1 '(cast #xt/uri "HTTP://Example.com/x/../b" #xt/type :utf8) {}))))

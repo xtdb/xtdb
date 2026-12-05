@@ -1372,3 +1372,27 @@ VALUES(1, OBJECT (foo: OBJECT(bibble: true), bar: OBJECT(baz: 1001)))"]])
                :committed true,
                :user-metadata {:source "clojure-api", :tags ["api-test"], :request-id "req-12345"}}]
              (xt/q conn ["SELECT * FROM xt.txs ORDER BY _id"])))))
+
+(deftest uris-are-normalised-whichever-path-they-enter-by
+  (xt/execute-tx tu/*node* [[:put-docs :docs {:xt/id 1, :u (java.net.URI. "HTTP://Example.COM/a/../b")}]
+                            [:put-docs :docs {:xt/id 2, :u (java.net.URI. "http://example.com/b")}]
+                            [:sql "INSERT INTO docs (_id, u) VALUES (3, URI 'Http://EXAMPLE.com/b')"]
+                            [:sql "INSERT INTO docs (_id, u) VALUES (4, ?::uri)" ["HTTP://example.com/c/../b"]]])
+
+  (t/is (= [{:xt/id 1, :u #xt/uri "http://example.com/b"}
+            {:xt/id 2, :u #xt/uri "http://example.com/b"}
+            {:xt/id 3, :u #xt/uri "http://example.com/b"}
+            {:xt/id 4, :u #xt/uri "http://example.com/b"}]
+           (xt/q tu/*node* "SELECT _id, u FROM docs ORDER BY _id")))
+
+  (t/is (= [{:n 4, :u #xt/uri "http://example.com/b"}]
+           (xt/q tu/*node* "SELECT count(*) AS n, u FROM docs GROUP BY u"))
+        "one group")
+
+  (t/is (= [{:n 4}]
+           (xt/q tu/*node* ["SELECT count(*) AS n FROM docs WHERE u = ?" (java.net.URI. "HTTP://EXAMPLE.com/b")])))
+
+  (t/is (= [{:u [#xt/uri "http://example.com/b"], :s {:k #xt/uri "http://example.com/b"}}]
+           (xt/q tu/*node* ["SELECT [?] AS u, OBJECT(k: ?) AS s"
+                            (java.net.URI. "HTTP://Example.com/x/../b") (java.net.URI. "HTTP://Example.com/x/../b")]))
+        "in-process params, nested"))

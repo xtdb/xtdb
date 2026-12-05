@@ -28,7 +28,7 @@
            (org.apache.commons.codec.binary Hex)
            (xtdb.tx TxOp$PatchDocs TxOp$PutDocs)
            (xtdb.antlr Sql$CommonValueExpr0Context Sql$DirectlyExecutableStatementContext Sql$DynamicParameterContext Sql$FunctionCallContext Sql$XtqlQueryContext Sql$GroupByClauseContext Sql$HavingClauseContext Sql$JoinSpecificationContext Sql$JoinTypeContext Sql$ObjectNameAndValueContext Sql$OrderByClauseContext Sql$QualifiedRenameColumnContext Sql$QuerySpecificationContext Sql$QueryTailContext Sql$RenameColumnContext Sql$RowValueListContext Sql$SearchedWhenClauseContext Sql$SelectClauseContext Sql$SetClauseContext Sql$SimpleWhenClauseContext Sql$SortSpecificationContext Sql$SortSpecificationListContext Sql$WhenOperandContext Sql$WhereClauseContext Sql$WithTimeZoneContext Sql$WrappedExprContext SqlLexer SqlVisitor)
-           (xtdb.arrow RelationReader VectorReader)
+           (xtdb.arrow RelationReader UriVector VectorReader)
            (xtdb.query DmlCacheKey ParsedStatement$Dml SqlParser SqlPlanner)
            (xtdb.xtql QueryWithParams)
            xtdb.api.TableRef
@@ -1037,7 +1037,7 @@
 
 (defn- parse-uri-literal [u-str env]
   (try
-    (URI. u-str)
+    (UriVector/normalise (URI. u-str))
     (catch Exception e
       (add-err! env (->CannotParseURI u-str (.getMessage e))))))
 
