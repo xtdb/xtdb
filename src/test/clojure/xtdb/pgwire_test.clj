@@ -3199,6 +3199,13 @@ ORDER BY 1,2;")
                                                                    (.setValue "http://a b"))]))
           "a malformed param typed uri is rejected")))
 
+(deftest uri-id-param-6601
+  (with-open [conn (jdbc-conn)]
+    (jdbc/execute! conn ["INSERT INTO docs (_id, v) VALUES (?::uri, 1)" "HTTPS://Example.org/x/../alice"])
+
+    (t/is (= [{:_id #xt/uri "https://example.org/alice", :v 1}]
+             (jdbc/execute! conn ["SELECT _id, v FROM docs WHERE _id = URI 'https://example.org/alice'"])))))
+
 (deftest keyword-roundtripping-4237
   (with-open [conn (jdbc-conn)]
     (jdbc/execute! conn ["INSERT INTO docs RECORDS ?" {:xt/id 1, :foo :bar}])

@@ -338,6 +338,17 @@
       (t/is (= [{:v #xt/uri "http://example.com/b"}] (.getAsMaps rel))
             "via ADBC"))))
 
+(t/deftest test-uri-param-as-id-6601
+  (with-open [stmt (.createStatement *adbc-conn*)
+              param-root (raw-uri-param-root "HTTPS://Example.org/x/../alice")]
+    (.setSqlQuery stmt "INSERT INTO docs (_id, v) VALUES (?, 1)")
+    (.prepare stmt)
+    (.bind stmt param-root)
+    (.executeUpdate stmt))
+
+  (t/is (= [{:xt/id #xt/uri "https://example.org/alice", :v 1}]
+           (xt/q tu/*node* "SELECT * FROM docs WHERE _id = URI 'https://example.org/alice'"))))
+
 (t/deftest test-malformed-uri-param-is-incorrect
   (with-open [ps (.prepare *client* "SELECT ? AS v" empty-call-opts)
               param-root (raw-uri-param-root "http://a b")]

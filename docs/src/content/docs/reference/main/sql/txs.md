@@ -2,6 +2,19 @@
 title: SQL Transactions
 ---
 
+<details>
+<summary>Changelog (last updated v2.2.2)</summary>
+
+v2.2.2: a URI can be an `_id`
+
+: A URI is one of the [ID types](#id-types).
+
+  Previously, a URI `_id` failed the transaction with `Invalid ID type`.
+
+  Upgrade every node to v2.2.2 before writing a URI `_id`.
+
+</details>
+
 For examples on how to submit SQL transactions in each client library, see the [individual driver documentation](/drivers).
 
 ## ID types
@@ -14,11 +27,14 @@ Every document's `_id` must be one of these types:
 | `VARCHAR` | `'james'` | its hash |
 | `SMALLINT`, `INTEGER`, `BIGINT` | `42` | its hash |
 | Keyword (Clojure only) | `:james` | its hash |
+| `URI` | `URI 'https://example.org/james'` | its hash |
 
 Any other type fails the transaction with `Invalid ID type`.
 
 - IDs of different types are different records: `'42'` and `42` don't match.
 - Integers match across widths: `42` as an `INTEGER` and as a `BIGINT` are the same record.
+- URIs match in their [normal form](/reference/main/stdlib/uri#normal-form): `URI 'HTTPS://Example.org/james'` and `URI 'https://example.org/james'` are the same record.
+- A relative URI is an ID as written: XTDB never resolves it against a base, so `URI 'a/../b'` and `URI 'b'` are different records.
 
 See [Data modeling in XTDB](/about/data-modeling-in-xtdb#choosing-ids) for choosing between them, and for why UUIDs aren't hashed.
 

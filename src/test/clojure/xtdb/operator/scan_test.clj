@@ -14,7 +14,8 @@
             [xtdb.types :as types]
             [xtdb.util :as util]
             [xtdb.vector.writer :as vw])
-  (:import (java.time Duration InstantSource)
+  (:import (java.net URI)
+           (java.time Duration InstantSource)
            java.util.Arrays
            java.util.Date
            java.util.SortedSet
@@ -535,6 +536,17 @@
                  (tu/query-ra [:scan {:db-name "xtdb", :table #xt/table xt_docs
                                       :for-valid-time :all-time, :columns ['version {'_id (list '== '_id search-uuid)}]}]
                               {:node tu/*node*})))))))
+
+(t/deftest test-iid-fast-path-uri-6601
+  (let [iid (util/->iid #xt/uri "https://example.org/alice")]
+    (t/is (= [(seq iid)]
+             (map seq (scan/selects->iid-set {"_id" (list '== '_id (URI. "HTTPS://Example.org/x/../alice"))} vw/empty-args)))
+          "a URI in a non-normal spelling narrows to the normal form's IID")
+
+    (with-open [^RelationReader args-rel (tu/open-args {:id #xt/uri "HTTPS://Example.org/alice"})]
+      (t/is (= [(seq iid)]
+               (map seq (scan/selects->iid-set '{"_id" (== _id ?id)} args-rel)))
+            "a URI param narrows to its IID"))))
 
 (t/deftest test-iid-fast-path-or-chain
   (let [uuid1 #uuid "00000000-0000-0000-0000-000000000001"
