@@ -7,11 +7,12 @@
            (org.apache.arrow.flight CallOption FlightCallHeaders FlightClient FlightEndpoint FlightInfo HeaderCallOption Location)
            (org.apache.arrow.flight.client ClientCookieMiddleware$Factory)
            (org.apache.arrow.flight.sql FlightSqlClient)
-           (org.apache.arrow.vector VectorLoader VectorSchemaRoot)
+           (org.apache.arrow.vector ExtensionTypeVector VarCharVector VectorLoader VectorSchemaRoot)
            org.apache.arrow.vector.types.pojo.Schema
            xtdb.api.Xtdb
            xtdb.XtdbInternal
-           xtdb.arrow.Relation))
+           xtdb.arrow.Relation
+           xtdb.arrow.extensions.UriType))
 
 (def ^:private ^:dynamic ^FlightSqlClient *client* nil)
 (def ^:private ^:dynamic ^AdbcConnection *adbc-conn* nil)
@@ -306,3 +307,54 @@
                    (->> (.getAsMaps rel)
                         (mapv (comp #(.toInstant ^java.time.ZonedDateTime %) :tstz))))
                 "the DATE is read at midnight in the session's zone"))))))
+
+(defn- raw-uri-param-root
+  ^VectorSchemaRoot [^String s]
+  (let [root (VectorSchemaRoot/create (Schema. [#xt/field {"$1" :uri}]) tu/*allocator*)]
+    (.allocateNew root)
+    (.setSafe ^VarCharVector (.getUnderlyingVector ^ExtensionTypeVector (.getVector root 0)) 0 (.getBytes s "UTF-8"))
+    (.setRowCount root 1)
+    root))
+
+(t/deftest test-uri-param-is-normalised
+  (with-open [ps (.prepare *client* "SELECT ? AS v" empty-call-opts)
+              param-root (raw-uri-param-root "HTTP://Example.COM/a/../b%2f")]
+    (.setParameters ps param-root)
+
+    (let [info (.execute ps empty-call-opts)]
+      (t/is (= UriType/INSTANCE (-> info .getSchemaOptional .get .getFields first .getType)))
+      (t/is (= [{:v #xt/uri "http://example.com/b%2F"}]
+               (flight-info->rows info)))))
+
+  (with-open [stmt (.createStatement *adbc-conn*)
+              param-root (raw-uri-param-root "HTTP://Example.COM/a/../b")]
+    (.setSqlQuery stmt "SELECT ? AS v")
+    (.prepare stmt)
+    (.bind stmt param-root)
+    (with-open [rdr (.getReader (.executeQuery stmt))
+                rel (Relation/fromRoot tu/*allocator* (.getVectorSchemaRoot rdr))]
+      (.loadNextBatch rdr)
+      (.loadFromArrow rel (.getVectorSchemaRoot rdr))
+      (t/is (= [{:v #xt/uri "http://example.com/b"}] (.getAsMaps rel))
+            "via ADBC"))))
+
+(t/deftest test-uri-param-as-id-6601
+  (with-open [stmt (.createStatement *adbc-conn*)
+              param-root (raw-uri-param-root "HTTPS://Example.org/x/../alice")]
+    (.setSqlQuery stmt "INSERT INTO docs (_id, v) VALUES (?, 1)")
+    (.prepare stmt)
+    (.bind stmt param-root)
+    (.executeUpdate stmt))
+
+  (t/is (= [{:xt/id #xt/uri "https://example.org/alice", :v 1}]
+           (xt/q tu/*node* "SELECT * FROM docs WHERE _id = URI 'https://example.org/alice'"))))
+
+(t/deftest test-malformed-uri-param-is-incorrect
+  (with-open [ps (.prepare *client* "SELECT ? AS v" empty-call-opts)
+              param-root (raw-uri-param-root "http://a b")]
+    (.setParameters ps param-root)
+
+    (let [ex (t/is (thrown? org.apache.arrow.flight.FlightRuntimeException
+                            (flight-info->rows (.execute ps empty-call-opts))))]
+      (t/is (= org.apache.arrow.flight.FlightStatusCode/INVALID_ARGUMENT (.code (.status ex))))
+      (t/is (re-find #"Cannot parse uri: http://a b" (.getMessage ex))))))

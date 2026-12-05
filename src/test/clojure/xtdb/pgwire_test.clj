@@ -3100,6 +3100,49 @@ ORDER BY 1,2;")
                     (every? #(compare-decimals-with-scale (:data (first %)) (:data (second %))))))
             "correct scale"))))
 
+(deftest uri-roundtripping
+  (with-open [conn (jdbc-conn)]
+    (jdbc/execute! conn ["INSERT INTO docs RECORDS ?" {:xt/id 1, :foo #xt/uri "http://example.com/a"}])
+
+    (with-open [ps (jdbc/prepare conn ["FROM docs"])]
+      (t/is (= [{"_id" "int8"} {"foo" "uri"}]
+               (result-metadata ps)))
+
+      (t/is (= [{:_id 1, :foo #xt/uri "http://example.com/a"}] (jdbc/execute! ps))))
+
+    (t/is (= [{:v #xt/uri "http://example.com/b"}]
+             (jdbc/execute! conn ["SELECT ? AS v" (doto (PGobject.)
+                                                    (.setType "uri")
+                                                    (.setValue "http://example.com/b"))]))
+          "a param typed uri reads as a URI")
+
+    (t/is (= [{:v #xt/uri "http://example.com/b"}]
+             (jdbc/execute! conn ["SELECT ? AS v" (doto (PGobject.)
+                                                    (.setType "uri")
+                                                    (.setValue "HTTP://Example.com/a/../b"))]))
+          "a param typed uri is normalised")
+
+    (t/is (= [{:v #xt/uri "http://example.com/b"}]
+             (jdbc/execute! conn ["SELECT ?::uri AS v" "HTTP://Example.com/a/../b"]))
+          "a text param cast to uri is normalised")
+
+    (t/is (= [{:v #xt/uri "http://example.com/b"}]
+             (jdbc/execute! conn ["SELECT URI 'HTTP://Example.com/a/../b' AS v"]))
+          "a uri literal is normalised")
+
+    (t/is (thrown-with-msg? PSQLException #"Illegal character"
+                            (jdbc/execute! conn ["SELECT ? AS v" (doto (PGobject.)
+                                                                   (.setType "uri")
+                                                                   (.setValue "http://a b"))]))
+          "a malformed param typed uri is rejected")))
+
+(deftest uri-id-param-6601
+  (with-open [conn (jdbc-conn)]
+    (jdbc/execute! conn ["INSERT INTO docs (_id, v) VALUES (?::uri, 1)" "HTTPS://Example.org/x/../alice"])
+
+    (t/is (= [{:_id #xt/uri "https://example.org/alice", :v 1}]
+             (jdbc/execute! conn ["SELECT _id, v FROM docs WHERE _id = URI 'https://example.org/alice'"])))))
+
 (deftest keyword-roundtripping-4237
   (with-open [conn (jdbc-conn)]
     (jdbc/execute! conn ["INSERT INTO docs RECORDS ?" {:xt/id 1, :foo :bar}])

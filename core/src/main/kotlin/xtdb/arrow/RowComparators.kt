@@ -159,7 +159,7 @@ internal fun equiBytes(l: Vector, r: Vector): IntBinaryOperator {
 
 /**
  * The vectors whose values are compared for `=` as their bytes, whatever their types - so `'foo' = :foo`.
- * A URI isn't one of them: it compares as a [java.net.URI].
+ * A URI isn't one of them: it equals only another URI.
  */
 internal val Vector.isBytes get() =
     this is VariableWidthVector || this is FixedSizeBinaryVector || this is KeywordVector || this is UuidVector

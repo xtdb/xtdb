@@ -249,7 +249,8 @@
                                        [17 "bytea"]
                                        [1009 "_text"]
                                        [11111 "keyword"]
-                                       [11112 "duration"]]]
+                                       [11112 "duration"]
+                                       [11113 "uri"]]]
                     {:typtypmod -1,
                      :oid oid,
                      :typtype "b",
@@ -634,7 +635,7 @@
                                               :ts #xt/zdt "2020-01-01T00:00Z[UTC]", :ldt #xt/ldt "2020-01-01T00:00"
                                               :d #xt/date "2020-01-01", :bytes (byte-array 2)
                                               :ints [1 2], :strs ["a"], :uuid #uuid "00000000-0000-0000-0000-000000000001"
-                                              :nested {:a 1}, :kw :foo}]])
+                                              :nested {:a 1}, :kw :foo, :uri #xt/uri "http://example.com"}]])
 
   (t/is (= {"_id" ["bigint" "int8" 64 2 0]
             "i32" ["integer" "int4" 32 2 0]
@@ -649,7 +650,8 @@
             "strs" ["ARRAY" "_text" nil nil nil]
             "uuid" ["uuid" "uuid" nil nil nil]
             "nested" ["json" "json" nil nil nil]
-            "kw" ["USER-DEFINED" "keyword" nil nil nil]}
+            "kw" ["USER-DEFINED" "keyword" nil nil nil]
+            "uri" ["USER-DEFINED" "uri" nil nil nil]}
            (->> (xt/q tu/*node* "SELECT column_name, data_type, udt_name, numeric_precision, numeric_precision_radix, numeric_scale
                                  FROM information_schema.columns
                                  WHERE table_name = 'docs' AND column_name NOT IN ('_system_from', '_system_to', '_valid_from', '_valid_to')")

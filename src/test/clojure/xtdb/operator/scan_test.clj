@@ -536,6 +536,17 @@
                                       :for-valid-time :all-time, :columns ['version {'_id (list '== '_id search-uuid)}]}]
                               {:node tu/*node*})))))))
 
+(t/deftest test-iid-fast-path-uri-6601
+  (let [iid (util/->iid #xt/uri "https://example.org/alice")]
+    (t/is (= [(seq iid)]
+             (map seq (scan/selects->iid-set {"_id" (list '== '_id #xt/uri "HTTPS://Example.org/x/../alice")} vw/empty-args)))
+          "a URI literal in a non-normal spelling narrows to the normal form's IID")
+
+    (with-open [^RelationReader args-rel (tu/open-args {:id #xt/uri "HTTPS://Example.org/alice"})]
+      (t/is (= [(seq iid)]
+               (map seq (scan/selects->iid-set '{"_id" (== _id ?id)} args-rel)))
+            "a URI param narrows to its IID"))))
+
 (t/deftest test-iid-fast-path-or-chain
   (let [uuid1 #uuid "00000000-0000-0000-0000-000000000001"
         uuid2 #uuid "00000000-0000-0000-0000-000000000002"

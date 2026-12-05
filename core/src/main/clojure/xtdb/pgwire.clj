@@ -34,7 +34,7 @@
            (org.apache.arrow.vector.types.pojo ArrowType$List ArrowType$Null Field)
            (xtdb.api Authenticator$Method DataSource DataSource$ConnectionBuilder FlightSql FlightSqlConfig ServerConfig Xtdb Xtdb$Config Xtdb$Connection Xtdb$Statement Xtdb$ExecutedTx Xtdb$SubmittedTx)
            xtdb.api.module.XtdbModule
-           (xtdb.arrow Relation Relation$ILoader RelationReader RowValueReader VectorType)
+           (xtdb.arrow Relation Relation$ILoader RelationReader RowValueReader UriVector VectorType)
            xtdb.database.Database$Config
            (xtdb.api.error Incorrect)
            xtdb.api.ResultCursor
@@ -1498,25 +1498,29 @@
                                              :arrow-stream (Relation/streamLoader allocator copy-file)
                                              :arrow-file (Relation/loader allocator copy-file))
                      rel (Relation. allocator (.getSchema ldr))]
-      (if (.isTxOpen node-conn)
-        ;; inside an open tx: buffer every batch on it (the connection rejects a read-only tx, resolves an
-        ;; unresolved one to read-write); the user's COMMIT submits them.
-        (while (.loadNextPage ldr rel)
-          (copy-exec-op conn (TxOp$PutDocs. (or (namespace table-name) "public") (name table-name)
-                                            nil nil (.openDirectSlice rel allocator)))
-          (swap! !doc-count + (.getRowCount rel)))
-
-        ;; no active tx: the input is naturally batched, so we commit a transaction per record-batch.
-        (while (.loadNextPage ldr rel)
-          (begin-implicit conn :read-write)
-          (try
+      (letfn [(load-next-page []
+                (when (.loadNextPage ldr rel)
+                  (run! #(UriVector/normaliseUris %) (.values (.getVecs rel)))
+                  true))]
+        (if (.isTxOpen node-conn)
+          ;; inside an open tx: buffer every batch on it (the connection rejects a read-only tx, resolves an
+          ;; unresolved one to read-write); the user's COMMIT submits them.
+          (while (load-next-page)
             (copy-exec-op conn (TxOp$PutDocs. (or (namespace table-name) "public") (name table-name)
-                                            nil nil (.openDirectSlice rel allocator)))
-            (cmd-commit conn)
-            (swap! !doc-count + (.getRowCount rel))
-            (catch Throwable t
-              (cmd-rollback conn)
-              (throw t))))))
+                                              nil nil (.openDirectSlice rel allocator)))
+            (swap! !doc-count + (.getRowCount rel)))
+
+          ;; no active tx: the input is naturally batched, so we commit a transaction per record-batch.
+          (while (load-next-page)
+            (begin-implicit conn :read-write)
+            (try
+              (copy-exec-op conn (TxOp$PutDocs. (or (namespace table-name) "public") (name table-name)
+                                              nil nil (.openDirectSlice rel allocator)))
+              (cmd-commit conn)
+              (swap! !doc-count + (.getRowCount rel))
+              (catch Throwable t
+                (cmd-rollback conn)
+                (throw t)))))))
     @!doc-count))
 
 (defmethod handle-msg* :msg-copy-done [{:keys [conn-state] :as conn} _msg]

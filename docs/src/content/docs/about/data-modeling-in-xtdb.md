@@ -13,7 +13,7 @@ XTDB doesn't store your rows in `_id` order.
 It derives a 16-byte internal ID from each `_id`, and partitions each table's data by that internal ID.
 
 - A UUID `_id` is used as the internal ID unchanged.
-- Any other `_id` - a string, an integer, a keyword - is hashed to give its internal ID.
+- Any other `_id` - a string, an integer, a keyword, a URI - is hashed to give its internal ID.
 
 So hashed IDs are spread evenly across a table whatever values you choose, while UUIDs are laid out exactly as you generate them.
 That gives you control over where a row is stored, and with it a responsibility to spread your UUIDs evenly.

@@ -1,6 +1,7 @@
 (ns xtdb.expression.uri
   (:require [xtdb.expression :as expr])
-  (:import [java.net URI]))
+  (:import [java.net URI]
+           xtdb.arrow.UriVector))
 
 (defmethod expr/read-value-code :uri [_ & args]
   (-> `(.readObject ~@args)
@@ -9,9 +10,11 @@
 (defmethod expr/write-value-code :uri [_ & args]
   `(.writeObject ~@args))
 
+(defmethod expr/emit-value URI [_ uri] (UriVector/normalise uri))
+
 (defmethod expr/codegen-cast [:utf8 :uri] [_]
   {:return-type #xt/type :uri
-   :->call-code #(do `(URI/create (expr/resolve-string ~(first %))))})
+   :->call-code #(do `(UriVector/normalise (URI/create (expr/resolve-string ~(first %)))))})
 
 (defmethod expr/codegen-cast [:uri :utf8] [_]
   {:return-type #xt/type :utf8

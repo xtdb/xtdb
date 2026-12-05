@@ -1219,6 +1219,11 @@
    :->call-code (fn [[id]]
                   `(resolve-buf (util/->iid (keyword (buf->str ~id)))))})
 
+(defmethod codegen-call [:_iid :uri] [_]
+  {:return-type #xt/type [:fixed-size-binary 16]
+   :->call-code (fn [[id]]
+                  `(resolve-buf (util/->iid ~id)))})
+
 (defmethod codegen-call [:like :varbinary :varbinary] [{[_ {:keys [literal]}] :args}]
   {:return-type #xt/type :bool
    :->call-code (fn [[haystack-code needle-code]]
