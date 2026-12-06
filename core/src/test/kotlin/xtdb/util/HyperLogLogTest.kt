@@ -22,4 +22,23 @@ class HyperLogLogTest {
             }
         }
     }
+
+    @Test
+    fun `estimate tracks the distinct count beyond the small-range correction`() {
+        RootAllocator().use { al ->
+            val n = 100_000
+            val rows = List(n) { TaggedValue("put".kw, mapOf("many" to it.toLong())) }
+
+            DenseUnionVector(al).apply { rows.forEach(::writeObject) }.use { opVec ->
+                assertEquals(n.toDouble(), opVec.computeHlls(al).getValue("many").estimate(), n * 0.1)
+            }
+        }
+    }
+
+    @Test
+    fun `estimate applies the large-range correction above 2^32 over 30`() {
+        val hll = createHLL().apply { for (i in 0 until capacity() step Integer.BYTES) putInt(i, 18) }
+
+        assertEquals(1.979e8, hll.estimate(), 1e5)
+    }
 }

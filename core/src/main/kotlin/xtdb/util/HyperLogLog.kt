@@ -33,7 +33,6 @@ operator fun HLL.plusAssign(hash: Int) {
 }
 
 private const val TWO_TO_32 = 1L shl 32
-private const val LARGEST_UNSIGNED_INT : Int = (TWO_TO_32 - 1).toInt()
 
 @Suppress("unused")
 fun HLL.estimate(): Double {
@@ -64,8 +63,8 @@ fun HLL.estimate(): Double {
         }
     }
 
-    if (e > LARGEST_UNSIGNED_INT / 30.0 ) {
-        return TWO_TO_32 * ln(1.0 - e / LARGEST_UNSIGNED_INT)
+    if (e > TWO_TO_32 / 30.0) {
+        return -TWO_TO_32 * ln(1.0 - e / TWO_TO_32)
     }
 
     return e
