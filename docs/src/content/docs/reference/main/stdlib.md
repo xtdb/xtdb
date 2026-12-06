@@ -37,6 +37,7 @@ Operators on the same row associate left to right.
 | `.` `[]` `::` | field access, array element, PostgreSQL-style cast |
 | `->` `->>` `#>` `#>>` | JSON-style field and path access |
 | `+` `-` | unary plus and minus |
+| `COLLATE` | collation |
 | `*` `/` `%` | multiplication, division, modulo |
 | `+` `-` | addition, subtraction |
 | `~` | bitwise not |
@@ -59,6 +60,9 @@ PostgreSQL's schema-qualified operator syntax, `OPERATOR(pg_catalog.op)` (v2.2.2
 As in PostgreSQL, it binds at `||`'s level rather than at `op`'s own: `a OPERATOR(pg_catalog.=) b = c` is `(a = b) = c`.
 With a comparison followed by `ANY`, `SOME` or `ALL`, it is that quantified comparison, binding as `= ANY (…)` does: `a OPERATOR(pg_catalog.=) ANY (ARRAY[1, 2])` is `a = ANY (ARRAY[1, 2])`.
 `pg_catalog` is the only schema operators are available in.
+
+XTDB compares and orders strings bytewise, as PostgreSQL's `C` collation does.
+`x COLLATE "C"`, `x COLLATE "POSIX"` and `x COLLATE default` (v2.2.2+), each optionally qualified with `pg_catalog`, mean `x`; any other collation is unsupported.
 
 The following control structures are available in XTDB:
 

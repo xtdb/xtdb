@@ -2153,6 +2153,19 @@
           data-type (-> (.dataType ctx) (.accept (->CastArgsVisitor env)))]
       (handle-cast-expr ve data-type)))
 
+  (visitCollateExpr [this ctx]
+    (let [collation (.collationName ctx)
+          schema (some-> (.schema collation) identifier-sym)
+          collation-name (if-let [id (.name collation)]
+                           (str/lower-case (str (identifier-sym id)))
+                           "default")]
+      (when-not (and (contains? #{nil 'pg_catalog} schema)
+                     (contains? #{"default" "c" "posix"} collation-name))
+        (throw (err/unsupported ::unsupported-collation
+                                (format "Unsupported collation '%s' - XTDB compares strings bytewise, as the C collation does"
+                                        (.getText collation)))))
+      (-> (.commonValueExpr ctx) (.accept this))))
+
   (visitAggregateFunctionExpr [{:keys [!aggs !agg-subqs !subqs] :as this} ctx]
     (if-not !aggs
       (add-err! env (->AggregatesDisallowed))

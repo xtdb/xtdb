@@ -2427,3 +2427,34 @@ SELECT DATE_BIN(INTERVAL 'P1D', TIMESTAMP '2020-01-01T00:00:00Z'),
 (t/deftest test-pg-catalog-qualified-type-runs
   (t/is (= [{:i 1, :a [1 2], :t "3"}]
            (xt/q tu/*node* "SELECT '1'::pg_catalog.int8 AS i, ARRAY['1', '2']::pg_catalog.int4[] AS a, CAST(3 AS pg_catalog.text) AS t"))))
+
+(t/deftest test-bytewise-collation-plans-as-the-bare-expression
+  (t/are [sql] (= (plan-expr-with-foo "foo.a") (plan-expr-with-foo sql))
+    "foo.a COLLATE pg_catalog.default"
+    "foo.a COLLATE default"
+    "foo.a COLLATE \"default\""
+    "foo.a COLLATE pg_catalog.\"default\""
+    "foo.a COLLATE \"C\""
+    "foo.a COLLATE C"
+    "foo.a COLLATE pg_catalog.\"C\""
+    "foo.a COLLATE \"POSIX\""
+    "foo.a COLLATE posix")
+
+  (t/is (= (plan-expr-with-foo "foo.a OPERATOR(pg_catalog.~) '^(foo)$'")
+           (plan-expr-with-foo "foo.a OPERATOR(pg_catalog.~) '^(foo)$' COLLATE pg_catalog.default")))
+
+  (t/is (= (plan-expr-with-foo "-foo.a || foo.b")
+           (plan-expr-with-foo "-foo.a COLLATE \"C\" || foo.b COLLATE \"C\""))))
+
+(t/deftest test-other-collations-are-unsupported
+  (t/are [sql] (thrown-with-msg? Exception #"Unsupported collation"
+                                 (plan-expr-with-foo sql))
+    "foo.a COLLATE \"en_GB\""
+    "foo.a COLLATE pg_catalog.\"en-x-icu\""
+    "foo.a COLLATE public.\"C\""))
+
+(t/deftest test-collate-runs
+  (xt/execute-tx tu/*node* [[:put-docs :docs {:xt/id 1, :s "b"} {:xt/id 2, :s "B"} {:xt/id 3, :s "a"}]])
+
+  (t/is (= [{:s "B"} {:s "a"} {:s "b"}]
+           (xt/q tu/*node* "SELECT s FROM docs WHERE s COLLATE pg_catalog.default ~ '^[a-zA-Z]$' ORDER BY s COLLATE \"C\""))))

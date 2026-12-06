@@ -167,6 +167,7 @@ nonReservedKeyword
     | SYSTEM_TIME | VALID_TIME
     | SELECT | INSERT | UPDATE | DELETE | ERASE
     | OPERATOR
+    | COLLATE
     | SETTING
     | ROLE
     | USER | PASSWORD
@@ -304,6 +305,7 @@ commonValueExpr
     | obj=commonValueExpr op=(JSON_ARROW | JSON_ARROW_TEXT | JSON_PATH | JSON_PATH_TEXT) arg=commonValueExpr #JsonAccessExpr
     | '+' commonValueExpr #UnaryPlusExpr
     | '-' commonValueExpr #UnaryMinusExpr
+    | commonValueExpr COLLATE collationName #CollateExpr
     | commonValueExpr (SOLIDUS | ASTERISK | PERCENT) commonValueExpr #NumericFactorExpr
     | commonValueExpr (PLUS | MINUS) commonValueExpr #NumericTermExpr
     | op=(TILDE | TILDE_TILDE) commonValueExpr #NumericBitwiseNotExpr
@@ -778,6 +780,8 @@ inPredicateValue
 
 postgresRegexOperator : '~' | '~*' | '!~' | '!~*' ;
 postgresLikeOperator : '~~' | '!~~' | '~~*' | '!~~*' ;
+
+collationName : (schema=identifier '.')? (name=identifier | 'DEFAULT') ;
 
 qualifiedOperator : OPERATOR '(' schema=identifier '.' operatorSymbol ')' ;
 qualifiedCompOp : OPERATOR '(' schema=identifier '.' compOp ')' ;
