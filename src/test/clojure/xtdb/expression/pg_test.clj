@@ -37,6 +37,46 @@
            (xt/q tu/*node* "SELECT 12345::oid = 12345::oid v"))
         "oid equality"))
 
+(t/deftest test-oid-matches-int-and-orders
+  (xt/submit-tx tu/*node* [[:sql "INSERT INTO foo (_id, n) VALUES (1, 1), (2, 2), (3, 3)"]])
+
+  (t/is (= #{{:n 1} {:n 3}}
+           (set (xt/q tu/*node* "SELECT n FROM foo WHERE n = ANY (ARRAY[1, 3]::oid[])")))
+        "= ANY an oid array")
+
+  (t/is (= [{:n 2}]
+           (xt/q tu/*node* "SELECT foo.n FROM foo JOIN (SELECT 2::oid AS o) x ON foo.n = x.o"))
+        "join on an oid and an int")
+
+  (t/is (= [{:v (Oid. 1)} {:v (Oid. 3)} {:v (Oid. -1)}]
+           (xt/q tu/*node* "SELECT v FROM (VALUES (3::oid), ((-1)::oid), (1::oid)) t (v) ORDER BY v"))
+        "oids order unsigned")
+
+  (t/is (= [{:v 1} {:v (Oid. 2)} {:v 3}]
+           (xt/q tu/*node* "SELECT n AS v FROM foo WHERE n <> 2 UNION ALL SELECT 2::oid AS v ORDER BY v"))
+        "oids order among ints")
+
+  (t/is (= [{:v (Oid. 3)} {:v -1}]
+           (xt/q tu/*node* "SELECT CAST(-1 AS INTEGER) AS v UNION ALL SELECT 3::oid AS v ORDER BY v"))
+        "an integer orders against an oid as the oid with its bits")
+
+  (t/is (= []
+           (xt/q tu/*node* "SELECT x.n FROM (VALUES (-1)) x (n) JOIN (SELECT (-1)::oid AS o) y ON x.n = y.o"))
+        "a bigint joins an oid as a bigint"))
+
+(t/deftest test-oid-comparison-operators
+  (t/is (= [{:oid-oid true, :oid-bigint true, :bigint-oid true, :oid-int true, :int-oid true
+             :neg-bigint-eq false, :neg-bigint-ne true, :int-eq true, :bigint-eq true}]
+           (xt/q tu/*node* "SELECT (-1294967296)::oid > 5::oid AS oid_oid,
+                                   (-1294967296)::oid >= 16384 AS oid_bigint,
+                                   16384 <= (-1294967296)::oid AS bigint_oid,
+                                   (-1294967296)::oid > CAST(5 AS INTEGER) AS oid_int,
+                                   CAST(-1 AS INTEGER) > 3::oid AS int_oid,
+                                   (-1)::oid = -1 AS neg_bigint_eq,
+                                   (-1)::oid <> -1 AS neg_bigint_ne,
+                                   (-1)::oid = CAST(-1 AS INTEGER) AS int_eq,
+                                   (-1)::oid = 4294967295 AS bigint_eq"))))
+
 (t/deftest test-col-description
   (t/testing "col_description returns NULL (stub - XTDB doesn't support comments yet)"
     (t/is (= [{}]

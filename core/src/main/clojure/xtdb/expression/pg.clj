@@ -110,6 +110,22 @@
   {:return-type #xt/type :oid
    :->call-code first})
 
+;; As PostgreSQL resolves the operators: an integer of up to 32 bits is cast to an oid, an oid to a bigint.
+
+(defn- oid->long [oid-code] `(Integer/toUnsignedLong ~oid-code))
+(defn- int->long [int-code] (oid->long `(int ~int-code)))
+
+(doseq [[l-type r-type ->l ->r] [[:oid :oid oid->long oid->long]
+                                 [:oid :int oid->long int->long]
+                                 [:int :oid int->long oid->long]
+                                 [:oid :i64 oid->long identity]
+                                 [:i64 :oid identity oid->long]]
+        f [:== :< :<= :> :>=]]
+  (defmethod expr/codegen-call [f l-type r-type] [_]
+    {:return-type #xt/type :bool
+     :->call-code (fn [[l-code r-code]]
+                    `(~(symbol "clojure.core" (name f)) ~(->l l-code) ~(->r r-code)))}))
+
 ;;; col_description
 
 (defmethod expr/codegen-call [:col_description :int :int] [expr]

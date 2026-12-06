@@ -59,6 +59,7 @@ private fun equiLeaf(l: Vector, r: Vector, zone: ZoneId): IntBinaryOperator = wh
 private fun orderLeaf(l: Vector, r: Vector, zone: ZoneId): IntBinaryOperator = when {
     l is NullVector || r is NullVector -> NULL_LEG
     else -> l.compareRows(r, zone)
+        ?: r.compareRows(l, zone)?.let { flipped -> IntBinaryOperator { lIdx, rIdx -> -Integer.signum(flipped.applyAsInt(rIdx, lIdx)) } }
         ?: throw Incorrect(
             "compare not applicable to types ${l.arrowType.toLeg()} and ${r.arrowType.toLeg()}",
             "xtdb.expression/function-type-mismatch"

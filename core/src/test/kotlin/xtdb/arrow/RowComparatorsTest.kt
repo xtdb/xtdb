@@ -14,6 +14,7 @@ import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorType.Companion.INTERVAL_MDN
 import xtdb.arrow.VectorType.Companion.INTERVAL_YEAR
 import xtdb.arrow.VectorType.Companion.KEYWORD
+import xtdb.arrow.VectorType.Companion.OID
 import xtdb.arrow.VectorType.Companion.maybe
 import xtdb.arrow.VectorType.Companion.setTypeOf
 import xtdb.arrow.VectorType.Companion.I64
@@ -21,6 +22,7 @@ import xtdb.arrow.VectorType.Null
 import xtdb.arrow.VectorType.Scalar
 import xtdb.test.AllocatorResolver
 import xtdb.time.Interval
+import xtdb.types.Oid
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.LocalDate
@@ -60,6 +62,36 @@ class RowComparatorsTest {
         assertEquals(listOf(listOf(0, -1, 1)), order(al, listOf(2.5), listOf(2.5f, 3L, 2L)))
         assertEquals(listOf(listOf(-1)), order(al, listOf(Long.MAX_VALUE - 1), listOf(Long.MAX_VALUE)), "two longs compare exactly")
         assertEquals(listOf(listOf(0)), order(al, listOf(BigDecimal("9007199254740993")), listOf(9007199254740992L)), "a decimal orders as a double")
+    }
+
+    @Test
+    fun `an oid compares with an integer of up to 32 bits as an oid, and with a bigint as a bigint`(al: BufferAllocator) {
+        fun oids(vararg oids: Int) = open(al, oids.map(::Oid), OID)
+
+        oids(3, -1).use { l ->
+            open(al, listOf(3, -1, (-1).toByte(), 3L, -1L, 4294967295L, 4294967296L)).use { r ->
+                assertEquals(
+                    listOf(listOf(1, -1, -1, 1, -1, -1, -1), listOf(-1, 1, 1, -1, -1, 1, -1)),
+                    l.equiComparator(r, false, utc).table(l, r)
+                )
+
+                assertEquals(
+                    listOf(listOf(0, -1, -1, 0, 1, -1, -1), listOf(1, 0, 0, 1, 1, 0, -1)),
+                    l.orderComparator(r, false, utc).table(l, r).map { row -> row.map(Integer::signum) }
+                )
+            }
+
+            oids(3, 1, -2).use { r ->
+                assertEquals(
+                    listOf(listOf(0, 1, -1), listOf(1, 1, 1)),
+                    l.orderComparator(r, false, utc).table(l, r).map { row -> row.map(Integer::signum) }
+                )
+            }
+
+            open(al, listOf(5L)).use { r ->
+                assertEquals(listOf(listOf(1, -1)), r.orderComparator(l, false, utc).table(r, l).map { row -> row.map(Integer::signum) })
+            }
+        }
     }
 
     @Test
