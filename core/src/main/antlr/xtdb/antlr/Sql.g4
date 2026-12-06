@@ -224,6 +224,7 @@ dataType
     | 'VARBINARY' #VarbinaryType
     | 'BYTEA' #VarbinaryType
     | 'URI' # UriType
+    | schema=identifier '.' dataType # SchemaQualifiedType
     | dataType 'ARRAY' ('[' maximumCardinality ']')? # ArrayType
     | dataType '[' maximumCardinality? ']' # ArrayType
     ;

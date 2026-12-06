@@ -1079,6 +1079,10 @@
   PlanError
   (error-string [_] (format "Unsupported array element type: %s" element-type)))
 
+(defrecord UnsupportedTypeSchema [schema]
+  PlanError
+  (error-string [_] (format "Types are only available in the pg_catalog schema, not '%s'" schema)))
+
 (defrecord CastArgsVisitor [env]
   SqlVisitor
   (visitArrayType [this ctx]
@@ -1087,6 +1091,12 @@
       (if cast-type
         {:cast-type (types/->type [:list cast-type]), :cast-opts cast-opts}
         (add-err! env (->UnsupportedArrayElementType (.getText el-ctx))))))
+
+  (visitSchemaQualifiedType [this ctx]
+    (let [schema (identifier-sym (.schema ctx))]
+      (if (= 'pg_catalog schema)
+        (.accept (.dataType ctx) this)
+        (add-err! env (->UnsupportedTypeSchema schema)))))
 
   (visitBooleanType [_ _] {:cast-type #xt/type :bool})
   (visitIntegerType [_ ctx]

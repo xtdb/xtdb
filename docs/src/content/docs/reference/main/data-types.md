@@ -22,6 +22,8 @@ The following types are available within XTDB:
 : 64-bit (IEEE double-precision) floating-point number
 
 The Postgres spellings (`INT2`, `INT4`, `INT8`, `FLOAT4`, `FLOAT8`, and `BOOL`, `BPCHAR` and `NAME` below) are accepted as cast targets (v2.2+).
+A cast target may be qualified with PostgreSQL's `pg_catalog` schema (v2.2.2+): `x::pg_catalog.int8` and `CAST(x AS pg_catalog.int8)` mean `x::int8`.
+Any other schema is an error.
 
 ### Decimal type
 

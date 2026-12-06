@@ -2408,3 +2408,22 @@ SELECT DATE_BIN(INTERVAL 'P1D', TIMESTAMP '2020-01-01T00:00:00Z'),
 
   (t/is (= [{:xt/id 1}]
            (xt/q tu/*node* "SELECT _id FROM docs WHERE _id OPERATOR(pg_catalog.<) ALL (ARRAY[2, 3]) ORDER BY _id"))))
+
+(t/deftest test-pg-catalog-qualified-type
+  (t/are [qualified bare] (= (plan-expr-with-foo bare) (plan-expr-with-foo qualified))
+    "foo.a::pg_catalog.text" "foo.a::text"
+    "foo.a::PG_CATALOG.int8" "foo.a::int8"
+    "CAST(foo.a AS pg_catalog.int8)" "CAST(foo.a AS int8)"
+    "foo.a::pg_catalog.timestamp with time zone" "foo.a::timestamp with time zone"
+    "ARRAY[foo.a]::pg_catalog.oid[]" "ARRAY[foo.a]::oid[]"
+    "ARRAY[foo.a]::pg_catalog.int4 ARRAY" "ARRAY[foo.a]::int4 ARRAY")
+
+  (t/is (thrown-with-msg? Exception #"pg_catalog"
+                          (plan-expr-with-foo "foo.a::public.text")))
+
+  (t/is (thrown-with-msg? Exception #"pg_catalog"
+                          (plan-expr-with-foo "ARRAY[foo.a]::public.int4[]"))))
+
+(t/deftest test-pg-catalog-qualified-type-runs
+  (t/is (= [{:i 1, :a [1 2], :t "3"}]
+           (xt/q tu/*node* "SELECT '1'::pg_catalog.int8 AS i, ARRAY['1', '2']::pg_catalog.int4[] AS a, CAST(3 AS pg_catalog.text) AS t"))))
