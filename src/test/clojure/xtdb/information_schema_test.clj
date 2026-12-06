@@ -154,6 +154,12 @@
                        WHERE attname IN ('_id', '_valid_from', '_valid_to', '_system_from', '_system_to',
                                          'col1', 'col2', 'error', 'system_time', 'committed')"))))))
 
+(deftest an-oid-columns-attlen-is-4
+  (xt/execute-tx tu/*node* [[:sql "INSERT INTO docs (_id, o) VALUES (1, 16386::oid)"]])
+
+  (t/is (= [{:atttypid 26, :attlen 4}]
+           (xt/q tu/*node* "SELECT atttypid, attlen FROM pg_attribute WHERE attname = 'o'"))))
+
 (deftest test-pg-tables
   (xt/submit-tx tu/*node* test-data)
 
@@ -245,7 +251,7 @@
                                        [700 "float4"] [701 "float8"] [1700 "numeric"]
                                        [1082 "date"] [1083 "time"] [1114 "timestamp"] [1184 "timestamptz"] [3910 "tstz-range"] [1186 "interval"]
                                        [26 "oid"] [2205 "regclass"] [24 "regproc"]
-                                       [1007 "_int4"] [1016 "_int8"]
+                                       [1007 "_int4"] [1016 "_int8"] [1028 "_oid"]
                                        [17 "bytea"]
                                        [1009 "_text"]
                                        [11111 "keyword"]

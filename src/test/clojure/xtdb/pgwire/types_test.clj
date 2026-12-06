@@ -1,8 +1,10 @@
 (ns xtdb.pgwire.types-test
   (:require [clojure.test :as t]
             [xtdb.test-util :as tu])
-  (:import (java.time LocalDate)
-           (xtdb.pgwire PgType)))
+  (:import (java.nio ByteBuffer)
+           (java.time LocalDate)
+           (xtdb.pgwire PgType PgType$Oids PgType$PgOid)
+           (xtdb.types Oid)))
 
 (t/use-fixtures :each tu/with-allocator)
 
@@ -33,3 +35,36 @@
     (with-open [rdr (tu/open-vec vec-type [val])]
       (t/is (= expected (.readBinary PgType/PG_TIMESTAMP (.write (.binaryWriter PgType/PG_TIMESTAMP rdr) {} (.next (.valueReader rdr)))))
             (str vec-type)))))
+
+(t/deftest test-pg-oid-sends-unsigned-4-byte-ints
+  (letfn [(write [^PgType pg-type text? vec-type v]
+            (with-open [rdr (tu/open-vec vec-type [v])]
+              (.write (if text? (.textWriter pg-type rdr) (.binaryWriter pg-type rdr)) {} (.next (.valueReader rdr)))))]
+    (t/is (= [0 0 0x40 2] (vec (write PgType$PgOid/INSTANCE false #xt/type :oid (Oid. 16386)))))
+    (t/is (= [-1 -1 -1 -1] (vec (write PgType$PgOid/INSTANCE false #xt/type :oid (Oid. -1)))))
+    (t/is (= "4294967295" (String. ^bytes (write PgType$PgOid/INSTANCE true #xt/type :oid (Oid. -1)))))
+
+    (let [bb (ByteBuffer/wrap (write PgType$Oids/INSTANCE false #xt/type [:list :oid] [(Oid. 16386) (Oid. -1)]))]
+      (t/is (= [1 0 26 2 1 4 16386 4 -1]
+               (vec (repeatedly 9 #(.getInt bb))))
+            "dims, no nulls, elem oid 26, count 2, lower bound 1, then each element's length and bits")
+      (t/is (zero? (.remaining bb))))
+
+    (t/is (= "{16386,4294967295}"
+             (String. ^bytes (write PgType$Oids/INSTANCE true #xt/type [:list :oid] [(Oid. 16386) (Oid. -1)]))))
+
+    (let [bb (ByteBuffer/wrap (write PgType$Oids/INSTANCE false #xt/type [:list [:? :oid]] [nil (Oid. 16386)]))]
+      (t/is (= [1 1 26 2 1 -1 4 16386]
+               (vec (repeatedly 8 #(.getInt bb))))
+            "has-nulls flag set, and a NULL element's length is -1, with no bytes")
+      (t/is (zero? (.remaining bb))))))
+
+(t/deftest test-pg-oids-read-a-param
+  (t/is (= [(Oid. 1) (Oid. -1) nil]
+           (.readText PgType$Oids/INSTANCE (.getBytes "{1,4294967295,NULL}"))))
+
+  (t/is (= [(Oid. 16386) (Oid. -1)]
+           (.readBinary PgType$Oids/INSTANCE
+                        (let [bb (ByteBuffer/allocate 36)]
+                          (doseq [i [1 0 26 2 1 4 16386 4 -1]] (.putInt bb (int i)))
+                          (.array bb))))))

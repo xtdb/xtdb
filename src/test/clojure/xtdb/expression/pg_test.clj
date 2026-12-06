@@ -284,13 +284,13 @@
              :bool "boolean", :text "text", :varchar "character varying", :numeric "numeric"
              :ts "timestamp without time zone", :tstz "timestamp with time zone", :date "date"
              :time "time without time zone", :interval "interval", :bytea "bytea", :int4s "integer[]"
-             :int8s "bigint[]", :texts "text[]", :uuid "uuid", :oid "oid", :json "json", :jsonb "jsonb"}]
+             :int8s "bigint[]", :oids "oid[]", :texts "text[]", :uuid "uuid", :oid "oid", :json "json", :jsonb "jsonb"}]
            (xt/q tu/*node* "SELECT format_type(20, NULL) int8, format_type(23, NULL) int4, format_type(21, NULL) int2,
                                    format_type(700, NULL) float4, format_type(701, NULL) float8, format_type(16, NULL) bool,
                                    format_type(25, NULL) text, format_type(1043, NULL) varchar, format_type(1700, NULL) numeric,
                                    format_type(1114, NULL) ts, format_type(1184, NULL) tstz, format_type(1082, NULL) date,
                                    format_type(1083, NULL) time, format_type(1186, NULL) interval, format_type(17, NULL) bytea,
-                                   format_type(1007, NULL) int4s, format_type(1016, NULL) int8s, format_type(1009, NULL) texts,
+                                   format_type(1007, NULL) int4s, format_type(1016, NULL) int8s, format_type(1028, NULL) oids, format_type(1009, NULL) texts,
                                    format_type(2950, NULL) uuid, format_type(26, NULL) oid, format_type(114, NULL) json,
                                    format_type(3802, NULL) jsonb"))
         "format_type spells each oid as Postgres does")

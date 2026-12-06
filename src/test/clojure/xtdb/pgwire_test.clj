@@ -1680,8 +1680,8 @@
 
 (t/deftest array-params-execute-against-their-described-type
   (with-open [conn (jdbc-conn {"prepareThreshold" -1})]
-    (doseq [[pg-type els] [["int4" [1 2]] ["int8" [1 2]] ["text" ["a"]]
-                           ["int4" []] ["int8" []] ["text" []]]]
+    (doseq [[pg-type els] [["int4" [1 2]] ["int8" [1 2]] ["text" ["a"]] ["oid" [1 4294967295]]
+                           ["int4" []] ["int8" []] ["text" []] ["oid" []]]]
       (with-open [stmt (.prepareStatement conn "SELECT ? AS a")]
         (.setArray stmt 1 (.createArrayOf conn pg-type (object-array els)))
         (t/is (= [{"a" (vec els)}] (rs->maps (.executeQuery stmt)))

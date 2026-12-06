@@ -139,7 +139,7 @@ fun readBinaryIntArray(ba: ByteArray): List<Long> {
     var start = 24 + dataOffset  // 24 - header = 20 bytes + length of element = 4 bytes
 
     val (typlen, getElem) = when (elemOid) {
-        23 -> 4 to { buf: ByteBuffer, pos: Int -> buf.getInt(pos).toLong() }
+        23, 26 -> 4 to { buf: ByteBuffer, pos: Int -> buf.getInt(pos).toLong() }
         20 -> 8 to { buf: ByteBuffer, pos: Int -> buf.getLong(pos) }
         else -> throw IllegalArgumentException("Unsupported element OID: $elemOid")
     }
