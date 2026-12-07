@@ -185,6 +185,44 @@
     {:return-type #xt/type :null
      :->call-code (constantly nil)}))
 
+(def ^:private namespace-names
+  (into {} (map (juxt :oid :schema-name)) info/pg-namespaces))
+
+(defn- long->oid
+  "An integer in [-2^31, 2^32), the range `oidin` reads, as the oid's 32 bits read as a signed int."
+  ^long [^long n]
+  (when-not (<= Integer/MIN_VALUE n 0xFFFFFFFF)
+    (throw (err/incorrect ::oid-out-of-range (format "OID out of range: %d" n))))
+  (unchecked-int n))
+
+(defn regtype-out [^long oid]
+  (let [oid (int (long->oid oid))]
+    (if (or (zero? oid) (PgType/fromOid oid))
+      (PgType/formatType oid -1)
+      (Integer/toUnsignedString oid))))
+
+(defn regnamespace-out [^long oid]
+  (let [oid (int (long->oid oid))]
+    (if (zero? oid)
+      "-"
+      (or (namespace-names oid) (Integer/toUnsignedString oid)))))
+
+(doseq [oid-type [:int :oid]]
+  (defmethod expr/codegen-call [:regtypeout oid-type] [_]
+    {:return-type #xt/type :utf8
+     :->call-code (fn [[oid-code]]
+                    `(expr/resolve-utf8-buf (regtype-out ~oid-code)))})
+
+  (defmethod expr/codegen-call [:regnamespaceout oid-type] [_]
+    {:return-type #xt/type :utf8
+     :->call-code (fn [[oid-code]]
+                    `(expr/resolve-utf8-buf (regnamespace-out ~oid-code)))}))
+
+(doseq [[f type-name] {:regtypeout "regtype", :regnamespaceout "regnamespace"}]
+  (defmethod expr/codegen-call [f :utf8] [_]
+    (throw (err/unsupported ::text-to-reg-type
+                            (format "Casting text to %s isn't supported: only an oid casts to %s" type-name type-name)))))
+
 ;;; pg_indexam_has_property
 
 (doseq [oid-type [:int :oid]]

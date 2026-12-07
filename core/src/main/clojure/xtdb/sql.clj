@@ -1167,6 +1167,8 @@
   (visitOidType [_ _] {:cast-type #xt/type :oid})
   (visitRegClassType [_ _] {:cast-type #xt/type :regclass, :cast-opts {}})
   (visitRegProcType [_ _] {:cast-type #xt/type :regproc, :cast-opts {}})
+  (visitRegTypeType [_ _] {:->cast-fn (fn [ve] (list 'regtypeout ve))})
+  (visitRegNamespaceType [_ _] {:->cast-fn (fn [ve] (list 'regnamespaceout ve))})
 
   (visitCharacterStringType [_ _] {:cast-type #xt/type :utf8})
 

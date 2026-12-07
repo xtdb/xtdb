@@ -244,6 +244,49 @@
            (xt/q tu/*node* "SELECT 1989914641::regproc = 'array_in'::regproc v"))
         "regproc with identical oid are equal"))
 
+(t/deftest test-regtype-and-regnamespace-cast-to-their-names
+  (xt/submit-tx tu/*node* [[:sql "INSERT INTO foo (_id, a) VALUES (1, 'x')"]])
+
+  (t/is (= [{:v "text"}]
+           (xt/q tu/*node* "SELECT a.atttypid::pg_catalog.regtype::pg_catalog.text v
+                            FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+                            WHERE c.relname = 'foo' AND a.attname = 'a'"))
+        "psql's \\d spells a column's type this way")
+
+  (t/is (= [{:v "public"}]
+           (xt/q tu/*node* "SELECT c.relnamespace::pg_catalog.regnamespace::pg_catalog.text v
+                            FROM pg_catalog.pg_class c WHERE c.relname = 'foo'"))
+        "psql's \\d spells a table's schema this way")
+
+  (t/is (= [{:int8 "bigint", :oid "oid", :invalid "-", :missing "999999", :high "4294967295"}]
+           (xt/q tu/*node* "SELECT 20::regtype int8, 26::oid::regtype oid, 0::regtype invalid, 999999::regtype missing,
+                                   4294967295::regtype high"))
+        "as format_type(oid, NULL), but an oid that names no type spells its digits, unsigned")
+
+  (t/is (= [{:v "4294967295"}]
+           (xt/q tu/*node* "SELECT 4294967295::regnamespace v"))
+        "an i64 up to 2^32 - 1 is an oid")
+
+  (doseq [cast ["regtype" "regnamespace"]
+          n ["4294967296" "(-2147483649)"]]
+    (t/is (anomalous? [:incorrect nil #"OID out of range"]
+                      (xt/q tu/*node* (format "SELECT %s::%s" n cast)))
+          (str n "::" cast)))
+
+  (t/is (= [{:pg-catalog "pg_catalog", :invalid "-", :missing "999999", :high "4294967295"}]
+           (xt/q tu/*node* "SELECT (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = 'pg_catalog')::regnamespace pg_catalog,
+                                   0::regnamespace invalid, 999999::oid::regnamespace missing, (-1)::regnamespace high"))
+        "an oid with no namespace spells its digits, unsigned")
+
+  (t/is (= [{}]
+           (xt/q tu/*node* "SELECT NULL::oid::regtype t, NULL::oid::regnamespace n")))
+
+  (t/is (anomalous? [:unsupported nil #"Casting text to regtype isn't supported"]
+                    (xt/q tu/*node* "SELECT 'text'::regtype")))
+
+  (t/is (anomalous? [:unsupported nil #"Casting text to regnamespace isn't supported"]
+                    (xt/q tu/*node* "SELECT 'public'::regnamespace"))))
+
 (t/deftest test-regclass-search-path-precedence
   (xt/submit-tx tu/*node* [[:sql "INSERT INTO pg_class RECORDS {_id: 1}"]])
 

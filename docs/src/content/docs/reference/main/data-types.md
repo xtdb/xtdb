@@ -5,6 +5,11 @@ title: XTDB Data Types
 <details>
 <summary>Changelog (last updated v2.2.2)</summary>
 
+v2.2.2: `::regtype` and `::regnamespace` give a type's and a schema's name
+
+: `atttypid::regtype` and `relnamespace::regnamespace` cast an [`OID`](#other-scalar-types) to the name of the type or schema it identifies, as text; psql's `\d` spells a table's columns and schema this way.
+  The cast doesn't go the other way: `'text'::regtype` isn't supported.
+
 v2.2.2: an `OID` compares with a string of digits
 
 : `c.oid = '16386'` reads the string as an [`OID`](#other-scalar-types), as PostgreSQL does, and `'16386'::oid` casts it; psql's `\d` filters `pg_class` this way.
@@ -253,6 +258,7 @@ When casting to/from intervals from other types, the following rules apply:
   Over pgwire, a result column mixing `OID`s with integers, such as `coalesce(t.typelem, 0)`, has type `oid`, as in PostgreSQL.
   A string compared with an `OID`, or cast to one, is read as one: `c.oid = '16386'`.
   A string that isn't an integer between -2147483648 and 4294967295 is an error, as in PostgreSQL.
+  `::regtype` and `::regnamespace` (v2.2.2+) cast an `OID` to the name of the type or schema it identifies, as `TEXT`, and an `OID` that identifies none gives its digits (`0` gives `-`): `atttypid::regtype` is `format_type(atttypid, NULL)` wherever `atttypid` names a type.
 
 `URI`
 : e.g. `URI 'https://xtdb.com'`
