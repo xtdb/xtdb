@@ -21,9 +21,8 @@
            (java.util LinkedList SortedSet TreeSet)
            (java.util.function IntPredicate Predicate)
            (org.apache.arrow.memory BufferAllocator)
-           [org.roaringbitmap.buffer MutableRoaringBitmap]
            xtdb.arrow.RelationReader
-           (xtdb.bloom BloomUtils)
+           (xtdb.operator.join PushdownBloom PushdownBloom$ScanFilter)
            (xtdb Bytes)
            (xtdb.api ICursor)
            (xtdb.indexer DatabaseSnapshot Snapshot Snapshot$Source TableSnapshot)
@@ -180,8 +179,8 @@
           (doto (TreeSet. Bytes/COMPARATOR)
             (.addAll iids)))))))
 
-(defn filter-pushdown-bloom-page-idx-pred ^IntPredicate [^PageMetadata page-metadata, pushdown-blooms, ^String col-name]
-  (when-let [^MutableRoaringBitmap pushdown-bloom (get pushdown-blooms (symbol col-name))]
+(defn filter-pushdown-bloom-page-idx-pred ^IntPredicate [^PageMetadata page-metadata, bloom-filters, ^String col-name]
+  (when-let [^PushdownBloom$ScanFilter bloom-filter (get bloom-filters (symbol col-name))]
     (let [metadata-rdr (.getMetadataLeafReader page-metadata)
           bloom-rdr (-> (.fieldVectorOrNull metadata-rdr "columns")
                         (.getListElements)
@@ -193,7 +192,7 @@
            (let [bloom-vec-idx (.rowIndex page-metadata col-name page-idx)]
              (and (>= bloom-vec-idx 0)
                   (or (.isNull bloom-rdr bloom-vec-idx)
-                      (MutableRoaringBitmap/intersects pushdown-bloom (BloomUtils/bloomToBitmap bloom-rdr bloom-vec-idx)))))))))))
+                      (.mayContain bloom-filter bloom-rdr bloom-vec-idx))))))))))
 
 
 (defn ->path-pred [^SortedSet iid-set]
@@ -317,7 +316,8 @@
                            ;; TODO (#5835) walk every partition's Snapshot and UNION at scan,
                            ;; instead of picking the only partition.
                            ^Snapshot snapshot (first (.getPartitions db-snapshot))
-                           derived-table-schema (info-schema/derived-table table)]
+                           derived-table-schema (info-schema/derived-table table)
+                           bloom-filters (some-> pushdown-blooms (update-vals #(.forScan ^PushdownBloom %)))]
                        (cond
                          (log-tables/log-table table)
                          (log-tables/->cursor db allocator table col-names col-preds selects schema args)
@@ -334,8 +334,8 @@
                              {:span-name (format "query.cursor.scan.%s" (.getTableName table))
                               :pushdowns (not-empty
                                           (merge-with merge
-                                                      (when pushdown-blooms
-                                                        (update-keys (update-vals pushdown-blooms (fn [b] {:bloom-filter b}))
+                                                      (when bloom-filters
+                                                        (update-keys (update-vals bloom-filters (fn [b] {:bloom-filter b}))
                                                                      str))
                                                       (update-keys (update-vals (into {} (filter val) (or pushdown-iids {}))
                                                                                 (fn [s] {:iids s}))
@@ -353,7 +353,7 @@
                                                    (build [_ page-metadata]
                                                      (-> (.build metadata-pred page-metadata)
                                                          (as-> pred (reduce (fn [^IntPredicate page-idx-pred col-name]
-                                                                              (if-let [bloom-page-idx-pred (filter-pushdown-bloom-page-idx-pred page-metadata pushdown-blooms col-name)]
+                                                                              (if-let [bloom-page-idx-pred (filter-pushdown-bloom-page-idx-pred page-metadata bloom-filters col-name)]
                                                                                 (.and page-idx-pred bloom-page-idx-pred)
                                                                                 page-idx-pred))
                                                                             pred

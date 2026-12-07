@@ -696,6 +696,7 @@
             scans (filter #(= :scan (:op %)) ea-results)
             probe-scan (second scans)]
         (t/is (some? probe-scan))
+        (t/is (= "active" (get-in (first (:pushdowns probe-scan)) [:bloom-filter :state])))
         (t/is (pos-int? (get-in (first (:pushdowns probe-scan)) [:bloom-filter :cardinality])))
         (t/is (= 1 (:page-count probe-scan))
               "bloom filter should reduce probe-side to 1 page")))))
@@ -720,6 +721,49 @@
             probe-scan (second scans)]
         (t/is (= "col" (:column (first (:pushdowns probe-scan))))
               "pushdown should be keyed by scan's column name, not project's")))))
+
+(defn- load-compacted! [table docs]
+  (doseq [batch (partition-all 5000 docs)]
+    (xt/execute-tx tu/*node* [(into [:put-docs table] batch)]))
+  (tu/flush-block! tu/*node*)
+  (c/compact-all! tu/*node* #xt/duration "PT1S"))
+
+(def ^:private dim-fact-join
+  '[:join {:conditions [{k fk}]}
+    [:scan {:db-name "xtdb", :table #xt/table dim, :columns [k]}]
+    [:scan {:db-name "xtdb", :table #xt/table fact, :columns [fk]}]])
+
+(defn- fact-scan []
+  (->> (tu/query-ra dim-fact-join {:node tu/*node* :explain-analyze? true})
+       (filter #(= "public.fact" (get-in % [:attributes :scan-source])))
+       first))
+
+(deftest pushdown-bloom-prunes-for-a-build-of-few-distinct-keys
+  (let [fks (mapv #(str "key-" %) (shuffle (range 100000)))]
+    (load-compacted! :fact (map-indexed (fn [i k] {:xt/id i, :fk k}) (take 20000 fks)))
+    (load-compacted! :dim (for [i (range 5000)] {:xt/id i, :k (nth fks (mod i 20))}))
+
+    (t/is (= 5000 (count (tu/query-ra dim-fact-join {:node tu/*node*}))))
+    (t/is (pos? (get-in (fact-scan) [:attributes :scan-pages-pruned]))
+          "5000 build rows over 20 distinct keys prune the probe pages")))
+
+(deftest pushdown-bloom-prunes-pages-of-few-distinct-keys
+  (load-compacted! :fact (for [i (range 20000)] {:xt/id i, :fk (str "pop-" (mod i 10))}))
+  (load-compacted! :dim (for [i (range 1500)] {:xt/id i, :k (str "absent-1500-" i)}))
+
+  (t/is (empty? (tu/query-ra dim-fact-join {:node tu/*node*})))
+  (t/is (zero? (get-in (fact-scan) [:attributes :scan-pages-used]))
+        "1500 build keys prune every page that holds only 10 distinct keys"))
+
+(deftest pushdown-bloom-that-cannot-prune-is-never-filled
+  (let [fks (mapv #(str "key-" %) (range 20000))]
+    (load-compacted! :fact (map-indexed (fn [i k] {:xt/id i, :fk k}) fks))
+    (load-compacted! :dim (for [i (range 5000)] {:xt/id i, :k (nth fks i)}))
+
+    (t/is (= 5000 (count (tu/query-ra dim-fact-join {:node tu/*node*}))))
+    (let [[{:keys [bloom-filter]}] (:pushdowns (fact-scan))]
+      (t/is (= {:state "pending", :tested 0, :pruned 0} (dissoc bloom-filter :pending-pages))
+            "no page of 20000 distinct keys justifies filling a 5000-key bloom"))))
 
 (deftest duplicate-rows-2815
   (let [page-limit 16]

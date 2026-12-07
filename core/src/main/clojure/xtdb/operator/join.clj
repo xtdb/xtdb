@@ -11,12 +11,10 @@
             [xtdb.util :as util])
   (:import (java.util ArrayList Iterator List Set SortedSet TreeSet)
            (org.apache.arrow.memory BufferAllocator)
-           (org.roaringbitmap.buffer MutableRoaringBitmap)
            (xtdb Bytes)
            (xtdb.api ICursor)
            (xtdb.arrow RelationReader VectorType)
-           (xtdb.bloom BloomUtils)
-           (xtdb.operator.join BuildSide BuildKeyFacts ComparatorFactory ComparatorFactory$Theta DiskHashJoin EveryRowMarkJoin JoinType JoinType$Mark JoinType$Mark$Spec$Compare JoinType$Mark$Spec$Exists JoinType$Mark$Spec$KeyedIn MemoryHashJoin)))
+           (xtdb.operator.join BuildSide BuildKeyFacts ComparatorFactory ComparatorFactory$Theta DiskHashJoin EveryRowMarkJoin JoinType JoinType$Mark JoinType$Mark$Spec$Compare JoinType$Mark$Spec$Exists JoinType$Mark$Spec$KeyedIn MemoryHashJoin PushdownBloom)))
 
 (defmethod lp/ra-expr :cross-join [_]
   (s/cat :op #{:⨯ :cross-join}
@@ -173,22 +171,19 @@
                         (when on-build-rel (on-build-rel build-rel))))
    (.end build-side)))
 
-(defn- build-pushdowns [^BufferAllocator allocator, ^BuildSide build-side, pushdown-blooms, pushdown-iids]
-  (when pushdown-blooms
-    (let [build-rel (.getDataRel build-side)
-          build-key-col-names (vec (.getKeyColNames build-side))]
-      (dotimes [col-idx (count build-key-col-names)]
-        (let [build-col-name (nth build-key-col-names col-idx)
-              build-col (.vectorForOrNull build-rel (str build-col-name))
-              ^MutableRoaringBitmap pushdown-bloom (nth pushdown-blooms col-idx)
-              ^SortedSet col-pushdown-iids (nth pushdown-iids col-idx)
-              iid-col? (= "_iid" (name build-col-name))]
-          (when col-pushdown-iids
-            (dotimes [build-idx (.getRowCount build-rel)]
-              (when-not (.isNull build-col build-idx)
-                (let [v (.getObject build-col build-idx)]
-                  (.add col-pushdown-iids (if iid-col? v (util/->iid v)))))))
-          (.add pushdown-bloom (BloomUtils/bloomPositions build-col allocator nil)))))))
+(defn- build-pushdowns [^BufferAllocator allocator, ^BuildSide build-side, pushdown-iids]
+  (let [build-rel (.getDataRel build-side)]
+    (->> (.getKeyColNames build-side)
+         (into [] (map-indexed (fn [col-idx build-col-name]
+                                 (let [build-col (.vectorForOrNull build-rel (str build-col-name))
+                                       ^SortedSet col-pushdown-iids (nth pushdown-iids col-idx)
+                                       iid-col? (= "_iid" (name build-col-name))]
+                                   (when col-pushdown-iids
+                                     (dotimes [build-idx (.getRowCount build-rel)]
+                                       (when-not (.isNull build-col build-idx)
+                                         (let [v (.getObject build-col build-idx)]
+                                           (.add col-pushdown-iids (if iid-col? v (util/->iid v)))))))
+                                   (PushdownBloom. allocator build-col))))))))
 
 (defn- ->child-cursors [build-plan-side build-cursor probe-cursors]
   (if (= build-plan-side :left)
@@ -199,7 +194,7 @@
                      ^BuildSide build-side, ^ICursor build-cursor, build-plan-side
                      probe-vec-types probe-key-cols ->probe-cursor
                      ^:unsynchronized-mutable ^ICursor hash-join-cursor
-                     pushdown-blooms, ^Set pushdown-iids
+                     pushdown-blooms?, ^Set pushdown-iids
                      ^ComparatorFactory cmp-factory, ^JoinType join-type]
   ICursor
   (getCursorType [_] (.getJoinTypeName join-type))
@@ -210,11 +205,10 @@
   (tryAdvance [this c]
     (when-not hash-join-cursor
       (build-phase build-side build-cursor)
-      (let [shuffle? (boolean (.getShuffle build-side))]
-        (when-not shuffle?
-          (build-pushdowns allocator build-side pushdown-blooms pushdown-iids))
-
-        (util/with-close-on-catch [probe-cursor (->probe-cursor (when (and (not shuffle?) pushdown-blooms)
+      (let [shuffle? (boolean (.getShuffle build-side))
+            pushdown-blooms (when (and pushdown-blooms? (not shuffle?))
+                              (build-pushdowns allocator build-side pushdown-iids))]
+        (util/with-close-on-catch [probe-cursor (->probe-cursor (when pushdown-blooms
                                                                   (zipmap (map symbol probe-key-cols) pushdown-blooms))
                                                                 (when (and (not shuffle?) pushdown-iids)
                                                                   (zipmap (map symbol probe-key-cols) pushdown-iids)))]
@@ -232,7 +226,6 @@
     (.tryAdvance hash-join-cursor c))
 
   (close [_]
-    (run! #(.clear ^MutableRoaringBitmap %) pushdown-blooms)
     (util/try-close hash-join-cursor)
     (util/try-close build-side)
     (util/try-close build-cursor)))
@@ -420,9 +413,7 @@
                                   (->probe-cursor (cond-> opts
                                                     our-pushdown-blooms (update :pushdown-blooms (fnil into {}) our-pushdown-blooms)
                                                     our-pushdown-iids (update :pushdown-iids (fnil into {}) our-pushdown-iids))))]
-                          (let [pushdown-blooms (when pushdown-blooms?
-                                                  (vec (repeatedly (count build-key-col-names) #(MutableRoaringBitmap.))))
-                                pushdown-iids (->> probe-key-col-names
+                          (let [pushdown-iids (->> probe-key-col-names
                                                    (mapv (fn [col-name]
                                                            (when (#{"_id" "_iid"} (name col-name))
                                                              (TreeSet. Bytes/COMPARATOR)))))
@@ -439,7 +430,7 @@
                               (JoinCursor. allocator build-side build-cursor build-plan-side
                                            probe-vec-types probe-key-col-names
                                            ->probe-cursor-with-pushdowns nil
-                                           pushdown-blooms pushdown-iids cmp-factory
+                                           pushdown-blooms? pushdown-iids cmp-factory
                                            (case join-type
                                              ::inner-join JoinType/INNER
                                              ::left-outer-join JoinType/LEFT_OUTER
