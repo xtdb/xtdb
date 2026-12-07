@@ -363,6 +363,27 @@
             {:name "Steve", :film "Shaun of the Dead", :ord 2}]
            (xt/q tu/*node* "SELECT name, film, ord FROM actors, UNNEST(films) WITH ORDINALITY AS films(film, ord)"))))
 
+(t/deftest unnest-aliased-without-column-list-names-its-column-after-the-alias
+  (t/is (= [{:x 1} {:x 2}]
+           (xt/q tu/*node* "SELECT * FROM UNNEST([1, 2]) AS x")))
+
+  (t/is (= [{:film "a"} {:film "b"}]
+           (xt/q tu/*node* "SELECT film.film FROM UNNEST(['a', 'b']) film")))
+
+  (t/is (= [{:y 1} {:y 2}]
+           (xt/q tu/*node* "SELECT * FROM UNNEST([1, 2]) AS x(y)"))
+        "a column list still names the column")
+
+  (t/is (= [{:x 1, :xt/column-2 1} {:x 2, :xt/column-2 2}]
+           (xt/q tu/*node* "SELECT * FROM UNNEST([1, 2]) WITH ORDINALITY AS x"))
+        "the ordinality column keeps its generated name")
+
+  (xt/execute-tx tu/*node* [[:put-docs :stars {:xt/id 1, :films ["a" "b"]}]])
+
+  (t/is (thrown-with-msg? Exception #"Ambiguous column reference: films"
+                          (xt/q tu/*node* "SELECT films FROM stars si, UNNEST(si.films) AS films"))
+        "an alias matching another source's column makes a bare reference to it ambiguous, as in PostgreSQL"))
+
 (t/deftest test-unnest-null-or-missing-4075
   (xt/execute-tx tu/*node* ["CREATE TABLE foo (b)"])
   (xt/execute-tx tu/*node* ["INSERT INTO foo RECORDS {_id: 1, a: 2}"])

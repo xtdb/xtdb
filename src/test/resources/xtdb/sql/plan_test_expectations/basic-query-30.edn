@@ -1,7 +1,7 @@
 [:project
- {:projections [{films si.1/films} {_column_2 film.3/_unnest.4}]}
+ {:projections [{films si.1/films} {film film.3/film}]}
  [:unnest
-  {:columns {film.3/_unnest.4 _unnest_0}}
+  {:columns {film.3/film _unnest_0}}
   [:map
    {:projections [{_unnest_0 si.1/films}]}
    [:rename

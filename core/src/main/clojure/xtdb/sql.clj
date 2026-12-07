@@ -797,9 +797,7 @@
         (add-err! env (->TableProjectionMismatch table-alias table-projection))
         (->UnnestTable env table-alias
                        (symbol (str table-alias "." (swap! !id-count inc)))
-                       (or (->col-sym (first table-projection))
-                           (-> (->col-sym (str "_unnest." (swap! !id-count inc)))
-                               (vary-meta assoc :unnamed-unnest-col? true)))
+                       (->col-sym (or (first table-projection) table-alias))
                        expr
                        (when with-ordinality?
                          (or (->col-sym (second table-projection))
