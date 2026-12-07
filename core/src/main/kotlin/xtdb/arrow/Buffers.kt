@@ -159,7 +159,7 @@ internal class ExtensibleBuffer private constructor(
 
         val base = getInt(startIdx)
         out.writeBuffer(byteLen) { dst ->
-            for (i in 0..len) dst.setIntLE(i * Int.SIZE_BYTES, getInt(startIdx + i) - base)
+            for (i in 0..len) dst.putInt(getInt(startIdx + i) - base)
         }
     }
 

@@ -13,6 +13,8 @@ import org.apache.arrow.vector.ipc.message.IpcOption
 import org.apache.arrow.vector.ipc.message.MessageSerializer
 import org.apache.arrow.vector.ipc.message.MessageSerializer.IPC_CONTINUATION_TOKEN
 import org.apache.arrow.vector.types.pojo.Schema
+import java.lang.invoke.MethodHandles
+import java.lang.invoke.VarHandle
 import java.nio.ByteBuffer
 import java.nio.ByteOrder.LITTLE_ENDIAN
 
@@ -35,17 +37,19 @@ class PageOutput internal constructor() {
         nodes += ArrowFieldNode(length.toLong(), nullCount.toLong())
     }
 
-    internal fun writeBuffer(byteLen: Long, fill: (ByteArray) -> Unit) {
+    internal fun writeBuffer(byteLen: Long, gen: (ByteSink) -> Unit) {
         buffers += ArrowBuffer(bodyLength, byteLen)
         if (byteLen == 0L) return
 
         val paddedLen = byteLen.roundUpTo8()
-        body += UnsafeByteOperations.unsafeWrap(ByteArray(Math.toIntExact(paddedLen)).also(fill))
+        val bytes = ByteArray(Math.toIntExact(paddedLen))
+        gen(ByteSink(bytes))
+        body += UnsafeByteOperations.unsafeWrap(bytes)
         bodyLength += paddedLen
     }
 
     internal fun writeBuffer(src: ArrowBuf, srcOffset: Long, byteLen: Long) =
-        writeBuffer(byteLen) { dst -> src.getBytes(srcOffset, dst, 0, byteLen.toInt()) }
+        writeBuffer(byteLen) { it.put(src, srcOffset, byteLen) }
 
     internal fun writeEmptyBuffer() = writeBuffer(0) {}
 
@@ -99,9 +103,24 @@ class PageOutput internal constructor() {
     }
 }
 
-internal fun ByteArray.setIntLE(offset: Int, value: Int) {
-    this[offset] = value.toByte()
-    this[offset + 1] = (value ushr 8).toByte()
-    this[offset + 2] = (value ushr 16).toByte()
-    this[offset + 3] = (value ushr 24).toByte()
+internal class ByteSink(private val bytes: ByteArray) {
+    private var pos = 0
+
+    fun putByte(v: Byte) {
+        bytes[pos] = v; pos += 1
+    }
+
+    fun putInt(v: Int) {
+        INT_LE.set(bytes, pos, v); pos += 4
+    }
+
+    fun put(src: ArrowBuf, srcOffset: Long, len: Long) {
+        val n = Math.toIntExact(len)
+        src.getBytes(srcOffset, bytes, pos, n)
+        pos += n
+    }
+
+    private companion object {
+        val INT_LE: VarHandle = MethodHandles.byteArrayViewVarHandle(IntArray::class.java, LITTLE_ENDIAN)
+    }
 }

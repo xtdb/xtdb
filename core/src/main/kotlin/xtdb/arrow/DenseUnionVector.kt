@@ -485,7 +485,7 @@ class DenseUnionVector private constructor(
                 for (i in 0 until len) {
                     val typeId = getTypeId(startIdx + i).toInt()
                     val rebased = if (typeId < 0) 0 else getLegOffset(startIdx + i) - legStarts[typeId]
-                    dst.setIntLE(i * Int.SIZE_BYTES, rebased)
+                    dst.putInt(rebased)
                 }
             }
 
