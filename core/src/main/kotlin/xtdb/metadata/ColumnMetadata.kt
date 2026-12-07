@@ -1,10 +1,10 @@
 package xtdb.metadata
 
+import xtdb.api.error.Fault
 import com.carrotsearch.hppc.IntArrayList
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.arrow.*
-import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.metadata.DoubleMinMax
 import xtdb.bloom.RoaringSerializer
 import xtdb.bloom.bloomPositions
@@ -31,9 +31,9 @@ class ColumnMetadata(
         }
     }
 
-    private fun bloomOf(bytes: List<Pair<Vector, Mask>>): ByteBuffer {
+    private fun bloomOf(bytes: List<Pair<Vector, IntArray?>>): ByteBuffer {
         val positions = IntArrayList()
-        for ((vec, mask) in bytes) bloomPositions(vec, al, mask.selection()).let { positions.add(it, 0, it.size) }
+        for ((vec, sel) in bytes) bloomPositions(vec, al, sel).let { positions.add(it, 0, it.size) }
         return RoaringSerializer.serialize(positions.buffer, positions.size())
     }
 
@@ -52,40 +52,42 @@ class ColumnMetadata(
         var dateTimes: DoubleMinMax? = null
         var times: DoubleMinMax? = null
         var durations: DoubleMinMax? = null
-        val bytes = mutableListOf<Pair<Vector, Mask>>()
+        val bytes = mutableListOf<Pair<Vector, IntArray?>>()
         val presence = mutableListOf<ArrowType>()
 
-        private inline fun DoubleMinMax?.over(vec: Vector, mask: Mask, metaDouble: (Int) -> Double) =
+        private inline fun DoubleMinMax?.over(vec: Vector, sel: IntArray?, metaDouble: (Int) -> Double) =
             (this ?: DoubleMinMax()).also { minMax ->
-                repeat(vec.valueCount) { if (mask.isSet(it) && !vec.isNull(it)) minMax.applyMinMax(metaDouble(it)) }
+                forEachRow(vec.valueCount, sel) { if (!vec.isNull(it)) minMax.applyMinMax(metaDouble(it)) }
             }
 
-        private fun addListElements(els: Vector, refColName: String) {
-            val childIdx = writeMetadata(LIST_ELS_NAME, els, false, Mask.all(els.valueCount))
+        private fun addListElements(els: Vector, refColName: String, elSel: IntArray?) {
+            val childIdx = writeMetadata(LIST_ELS_NAME, els, false, elSel)
             childRefWrites += { colsVec.fieldVector(refColName, I32_TYPE, true).writeInt(childIdx) }
         }
 
-        fun add(vec: Vector, mask: Mask) {
+        fun add(vec: Vector, sel: IntArray?) {
             when (vec) {
-                is DenseUnionVector ->
-                    vec.vectors.forEachIndexed { typeId, leg -> add(leg, vec.legMask(typeId.toByte(), mask)) }
+                is DenseUnionVector -> {
+                    val legSels = sel?.let { vec.legSelections(it) }
+                    vec.vectors.forEachIndexed { typeId, leg -> add(leg, legSels?.get(typeId)) }
+                }
 
-                is RunEndEncodedVector -> add(vec.runValues, vec.runMask(mask))
+                is RunEndEncodedVector -> add(vec.runValues, sel?.let { vec.runSelection(it) })
 
-                is MonoVector -> addMono(vec, mask)
+                is MonoVector -> addMono(vec, sel)
             }
         }
 
-        private fun addMono(vec: MonoVector, mask: Mask) {
+        private fun addMono(vec: MonoVector, sel: IntArray?) {
             when (vec) {
-                is FixedWidthVector -> addFixedWidth(vec, mask)
+                is FixedWidthVector -> addFixedWidth(vec, sel)
 
-                is VariableWidthVector -> bytes += vec to mask
+                is VariableWidthVector -> bytes += vec to sel
 
                 is ExtensionVector -> when (vec) {
-                    is KeywordVector, is UriVector, is UuidVector -> bytes += vec to mask
+                    is KeywordVector, is UriVector, is UuidVector -> bytes += vec to sel
 
-                    is SetVector -> addListElements(vec.listElements, "set")
+                    is SetVector -> addListElements(vec.listElements, "set", sel?.let { vec.elementSelection(it) })
 
                     is TransitVector, is OidVector, is RegClassVector, is RegProcVector,
                     is TsTzRangeVector, is IntervalMonthDayMicroVector -> presence += vec.arrowType
@@ -95,12 +97,15 @@ class ColumnMetadata(
 
                 is NullVector -> Unit
 
-                is ListVector -> addListElements(vec.listElements, "list")
-                is FixedSizeListVector -> addListElements(vec.listElements, "list")
+                is ListVector -> addListElements(vec.listElements, "list", sel?.let { vec.elementSelection(it) })
+                is FixedSizeListVector -> addListElements(vec.listElements, "list", sel?.let { vec.elementSelection(it) })
 
                 is StructVector -> {
-                    val childMask = vec.childMask(mask)
-                    val childIdxs = vec.children.map { (childName, child) -> writeMetadata(childName, child, false, childMask) }
+                    vec.children.forEach { (childName, child) ->
+                        if (child.valueCount != vec.valueCount) throw Fault("'$childName' is over ${child.valueCount} rows, its struct over ${vec.valueCount}", "xtdb/struct-child-row-count")
+                    }
+                    val childSel = vec.childSelection(sel)
+                    val childIdxs = vec.children.map { (childName, child) -> writeMetadata(childName, child, false, childSel) }
                     childRefWrites += {
                         val keysVec = colsVec.fieldVector("struct", LIST_TYPE, true)
                         val keyVec = keysVec.getListElements(I32_TYPE, false)
@@ -113,21 +118,21 @@ class ColumnMetadata(
             }
         }
 
-        private fun addFixedWidth(vec: FixedWidthVector, mask: Mask) {
+        private fun addFixedWidth(vec: FixedWidthVector, sel: IntArray?) {
             when (vec) {
-                is NumericVector -> numbers = numbers.over(vec, mask) { vec.getAsDouble(it) }
+                is NumericVector -> numbers = numbers.over(vec, sel) { vec.getAsDouble(it) }
 
-                is DateDayVector -> dateTimes = dateTimes.over(vec, mask) { vec.getMetaDouble(it) }
-                is DateMilliVector -> dateTimes = dateTimes.over(vec, mask) { vec.getMetaDouble(it) }
-                is TimestampLocalVector -> dateTimes = dateTimes.over(vec, mask) { vec.getMetaDouble(it) }
-                is TimestampTzVector -> dateTimes = dateTimes.over(vec, mask) { vec.getMetaDouble(it) }
+                is DateDayVector -> dateTimes = dateTimes.over(vec, sel) { vec.getMetaDouble(it) }
+                is DateMilliVector -> dateTimes = dateTimes.over(vec, sel) { vec.getMetaDouble(it) }
+                is TimestampLocalVector -> dateTimes = dateTimes.over(vec, sel) { vec.getMetaDouble(it) }
+                is TimestampTzVector -> dateTimes = dateTimes.over(vec, sel) { vec.getMetaDouble(it) }
 
-                is Time32Vector -> times = times.over(vec, mask) { vec.getMetaDouble(it) }
-                is Time64Vector -> times = times.over(vec, mask) { vec.getMetaDouble(it) }
+                is Time32Vector -> times = times.over(vec, sel) { vec.getMetaDouble(it) }
+                is Time64Vector -> times = times.over(vec, sel) { vec.getMetaDouble(it) }
 
-                is DurationVector -> durations = durations.over(vec, mask) { vec.getMetaDouble(it) }
+                is DurationVector -> durations = durations.over(vec, sel) { vec.getMetaDouble(it) }
 
-                is FixedSizeBinaryVector -> bytes += vec to mask
+                is FixedSizeBinaryVector -> bytes += vec to sel
 
                 is IntervalYearMonthVector, is IntervalDayTimeVector, is IntervalMonthDayNanoVector ->
                     presence += vec.arrowType
@@ -135,17 +140,18 @@ class ColumnMetadata(
         }
     }
 
-    private fun writeMetadata(name: String, col: Vector, rootCol: Boolean, mask: Mask): RowIndex {
-        check(mask.rowCount == col.valueCount) { "mask is over ${mask.rowCount} rows, '$name' over ${col.valueCount}" }
+    private fun writeMetadata(name: String, col: Vector, rootCol: Boolean, sel: IntArray?): RowIndex {
+        if (sel != null && !(sel.size <= col.valueCount && sel.all { it in 0..<col.valueCount }))
+            throw Fault("selection of ${sel.size} rows isn't within '$name''s ${col.valueCount}", "xtdb/selection-out-of-bounds")
         val withBloom = calculateBlooms || (name == "_iid" && rootCol)
 
-        val fold = Fold().also { it.add(col, mask) }
+        val fold = Fold().also { it.add(col, sel) }
 
         fold.childRefWrites.forEach { it() }
 
         colNameVec.writeObject(name)
         rootColVec.writeBoolean(rootCol)
-        countVec.writeLong((0 until col.valueCount).count { mask.isSet(it) && !col.isNull(it) }.toLong())
+        countVec.writeLong(run { var n = 0L; forEachRow(col.valueCount, sel) { if (!col.isNull(it)) n++ }; n })
 
         writeNumericMetadata(fold.numbers, MetaCol.NUMBER)
         writeNumericMetadata(fold.dateTimes, MetaCol.DATE_TIME)
@@ -162,33 +168,32 @@ class ColumnMetadata(
         return colsVec.valueCount - 1
     }
 
-    fun writeMetadata(name: String, col: Vector): RowIndex = writeMetadata(name, col, true, Mask.all(col.valueCount))
+    fun writeMetadata(name: String, col: Vector): RowIndex = writeMetadata(name, col, null)
+
+    /**
+     * The metadata of the rows [sel] picks, in any order, as though they had been gathered into a vector of their own.
+     * [sel]'s indices must be distinct and within [col]'s rows: one outside them faults, and a repeated one is counted twice.
+     * A null [sel] picks every row.
+     */
+    fun writeMetadata(name: String, col: Vector, sel: IntArray?): RowIndex = writeMetadata(name, col, true, sel)
 }
 
-private fun Mask.selection(): IntArray? = if (cardinality == rowCount) null else toSelection()
+private inline fun forEachRow(rowCount: Int, sel: IntArray?, f: (Int) -> Unit) {
+    if (sel == null) repeat(rowCount, f) else for (idx in sel) f(idx)
+}
 
-private fun StructVector.childMask(mask: Mask): Mask =
-    if (!nullable) mask
-    else Mask.Builder(mask.rowCount).also { rows ->
-        for (idx in 0 until mask.rowCount) if (mask.isSet(idx) && !isNull(idx)) rows.add(idx)
-    }.build()
+private fun StructVector.childSelection(sel: IntArray?): IntArray? =
+    if (!nullable) sel
+    else IntArrayList().also { rows -> forEachRow(valueCount, sel) { if (!isNull(it)) rows.add(it) } }.toArray()
 
-private fun DenseUnionVector.legMask(typeId: Byte, mask: Mask): Mask {
-    val legRowCount = vectors.elementAt(typeId.toInt()).valueCount
-    if (mask.cardinality == mask.rowCount) return Mask.all(legRowCount)
-
-    val legRows = BitSet()
-    repeat(mask.rowCount) { idx ->
-        if (mask.isSet(idx) && getTypeId(idx) == typeId) legRows.set(getLegOffset(idx))
+private fun VectorReader.elementSelection(sel: IntArray): IntArray {
+    val els = IntArrayList()
+    for (idx in sel) {
+        val start = getListStartIndex(idx)
+        repeat(getListCount(idx)) { els.add(start + it) }
     }
-
-    // `toLongArray` drops trailing zero words, so pad back out to the one word per 64 leg rows that `ofWords` requires
-    return Mask.ofWords(legRows.toLongArray().copyOf((legRowCount + 63) ushr 6), legRowCount)
+    return els.toArray()
 }
 
-private fun RunEndEncodedVector.runMask(rowMask: Mask): Mask {
-    val runs = Mask.Builder(runCount)
-    for (run in 0 until runCount)
-        if ((runStart(run)..<runEnd(run)).any(rowMask::isSet)) runs.add(run)
-    return runs.build()
-}
+private fun RunEndEncodedVector.runSelection(sel: IntArray): IntArray =
+    BitSet(runCount).also { runs -> for (idx in sel) runs.set(runIdx(idx)) }.stream().toArray()

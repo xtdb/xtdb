@@ -90,6 +90,20 @@ class DenseUnionVector private constructor(
     internal val legCount get() = legs.size
     internal fun legAt(typeId: Int): Vector = legs[typeId].vector
 
+    /**
+     * For each leg, indexed by type id, the leg offsets of the slots [sel] picks that hold that leg, in [sel]'s order.
+     * Undefined slots appear in no leg's selection.
+     */
+    internal fun legSelections(sel: IntArray): Array<IntArray> {
+        val counts = IntArray(legs.size)
+        for (idx in sel) getTypeId(idx).let { if (it >= 0) counts[it.toInt()]++ }
+
+        val legSels = Array(legs.size) { IntArray(counts[it]) }
+        val next = IntArray(legs.size)
+        for (idx in sel) getTypeId(idx).toInt().let { if (it >= 0) legSels[it][next[it]++] = getLegOffset(idx) }
+        return legSels
+    }
+
     private fun leg(idx: Int) = getTypeId(idx).takeIf { it >= 0 }?.let { legs[it.toInt()].vector }
 
     override fun isNull(idx: Int) = leg(idx)?.isNull(getLegOffset(idx)) ?: true
