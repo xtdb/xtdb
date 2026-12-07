@@ -107,6 +107,26 @@ v2.2: `current_database` requires parentheses
 
   Also spelled `pg_catalog.version()`.
 
+### Constraints, statistics, partitions and publications (v2.2.2+)
+
+XTDB tables have no constraints, extended statistics objects, row-security policies, partitions, inheritance or publications.
+So `pg_catalog`'s `pg_constraint`, `pg_statistic_ext`, `pg_policy`, `pg_inherits`, `pg_publication`, `pg_publication_rel` and `pg_publication_namespace` are empty, carrying the PostgreSQL columns psql's `\d` reads, and these functions answer for a plain table:
+
+`pg_get_constraintdef(oid [, pretty])`
+: returns `NULL`, as PostgreSQL does for an `oid` that identifies no constraint.
+
+`pg_get_statisticsobjdef_columns(oid)`
+: returns `NULL`, as PostgreSQL does for an `oid` that identifies no statistics object.
+
+`pg_partition_ancestors(relation)`
+: returns `NULL`, where PostgreSQL returns no rows: no table is a partition.
+  So `x IN (SELECT pg_partition_ancestors(relation))` matches nothing, as in PostgreSQL, but `FROM pg_partition_ancestors(relation)` gives one row, whose column is `NULL`.
+  `relation` is the table's name or `OID`, and a name that identifies no table is an error.
+
+`pg_relation_is_publishable(relation)`
+: returns `true` for a user table, `false` for a table in `pg_catalog`, `information_schema` or `xt`, and `NULL` for an `OID` that identifies no table.
+  `relation` is the table's name or `OID`, and a name that identifies no table is an error.
+
 ## XTDB functions
 
 `xt.version()`

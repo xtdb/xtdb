@@ -223,6 +223,49 @@
     (throw (err/unsupported ::text-to-reg-type
                             (format "Casting text to %s isn't supported: only an oid casts to %s" type-name type-name)))))
 
+;;; constraints, statistics objects, partitions and publications: XTDB has none
+
+(doseq [oid-type [:int :oid]]
+  (defmethod expr/codegen-call [:pg_get_constraintdef oid-type] [_]
+    {:return-type #xt/type :null, :->call-code (constantly nil)})
+
+  (defmethod expr/codegen-call [:pg_get_constraintdef oid-type :bool] [_]
+    {:return-type #xt/type :null, :->call-code (constantly nil)})
+
+  (defmethod expr/codegen-call [:pg_get_statisticsobjdef_columns oid-type] [_]
+    {:return-type #xt/type :null, :->call-code (constantly nil)})
+
+  (defmethod expr/codegen-call [:pg_partition_ancestors oid-type] [_]
+    {:return-type #xt/type :null, :->call-code (constantly nil)}))
+
+(defmethod expr/codegen-call [:pg_partition_ancestors :utf8] [_]
+  {:return-type #xt/type :null
+   :->call-code (fn [[utf8-code]]
+                  `(do (find-table ~expr/schema-sym (expr/buf->str ~utf8-code))
+                       nil))})
+
+(defn relation-publishable?
+  "PostgreSQL's `pg_relation_is_publishable`: nil where no table has the oid."
+  [schema oid]
+  (when-let [table (oid->table schema oid)]
+    (not (contains? info/internal-schemas (namespace table)))))
+
+(defn- codegen-publishable [->oid-code]
+  {:return-type #xt/type [:? :bool]
+   :continue-call (fn [f [arg-code]]
+                    (let [res-sym (gensym 'publishable)]
+                      `(let [~res-sym (relation-publishable? ~expr/schema-sym ~(->oid-code arg-code))]
+                         (if (nil? ~res-sym)
+                           ~(f #xt/type :null nil)
+                           ~(f #xt/type :bool `(boolean ~res-sym))))))})
+
+(doseq [oid-type [:int :oid]]
+  (defmethod expr/codegen-call [:pg_relation_is_publishable oid-type] [_]
+    (codegen-publishable identity)))
+
+(defmethod expr/codegen-call [:pg_relation_is_publishable :utf8] [_]
+  (codegen-publishable (fn [utf8-code] `(find-table ~expr/schema-sym (expr/buf->str ~utf8-code)))))
+
 ;;; pg_indexam_has_property
 
 (doseq [oid-type [:int :oid]]

@@ -162,6 +162,14 @@
                                     confupdtype :utf8, confdeltype :utf8, confmatchtype :utf8
                                     conislocal :bool, coninhcount :i32, connoinherit :bool
                                     conkey [:? :list :i32], confkey [:? :list :i32]}
+          pg_catalog/pg_policy {oid :oid, polname :utf8, polrelid :oid, polcmd :utf8, polpermissive :bool
+                                polroles [:list :oid], polqual [:? :utf8], polwithcheck [:? :utf8]}
+          pg_catalog/pg_statistic_ext {oid :oid, stxrelid :oid, stxname :utf8, stxnamespace :oid
+                                       stxkind [:list :utf8], stxstattarget [:? :i16]}
+          pg_catalog/pg_inherits {inhrelid :oid, inhparent :oid, inhseqno :i32, inhdetachpending :bool}
+          pg_catalog/pg_publication {oid :oid, pubname :utf8, puballtables :bool}
+          pg_catalog/pg_publication_namespace {oid :oid, pnpubid :oid, pnnspid :oid}
+          pg_catalog/pg_publication_rel {oid :oid, prpubid :oid, prrelid :oid, prqual [:? :utf8], prattrs [:? :list :i16]}
           pg_catalog/pg_extension {oid :oid, extname :utf8, extowner :oid, extnamespace :oid
                                    extrelocatable :bool, extversion :utf8, extconfig [:? :list :i32], extcondition [:? :list :utf8]}
           pg_catalog/pg_attrdef {oid :oid, adrelid :oid, adnum :i32, adbin [:? :utf8]}
@@ -625,6 +633,12 @@
                                      pg_catalog/pg_am (pg-am)
                                      pg_catalog/pg_enum nil
                                      pg_catalog/pg_constraint nil
+                                     pg_catalog/pg_policy nil
+                                     pg_catalog/pg_statistic_ext nil
+                                     pg_catalog/pg_inherits nil
+                                     pg_catalog/pg_publication nil
+                                     pg_catalog/pg_publication_namespace nil
+                                     pg_catalog/pg_publication_rel nil
                                      pg_catalog/pg_extension nil
                                      pg_catalog/pg_attrdef nil
                                      pg_catalog/pg_sequence nil

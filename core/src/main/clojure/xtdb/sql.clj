@@ -1306,6 +1306,8 @@
 (def-sql-fns [col_description pg_indexam_has_property] 2 2)
 (def-sql-fns [format_type] 2 2)
 (def-sql-fns [pg_type_is_visible pg_is_other_temp_schema] 1 1)
+(def-sql-fns [pg_get_constraintdef] 1 2)
+(def-sql-fns [pg_get_statisticsobjdef_columns pg_partition_ancestors pg_relation_is_publishable] 1 1)
 
 (defn- json-field-access [obj-expr field-expr]
   (cond

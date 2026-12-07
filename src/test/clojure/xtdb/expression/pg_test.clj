@@ -287,6 +287,55 @@
   (t/is (anomalous? [:unsupported nil #"Casting text to regnamespace isn't supported"]
                     (xt/q tu/*node* "SELECT 'public'::regnamespace"))))
 
+(t/deftest test-a-plain-table-has-no-constraint-statistics-or-partition-definitions
+  (xt/submit-tx tu/*node* [[:sql "INSERT INTO foo (_id) VALUES (1)"]])
+
+  (let [foo-oid (->table-oid "foo")]
+    (t/is (= [{}]
+             (xt/q tu/*node* (format "SELECT pg_get_constraintdef(%d) a, pg_catalog.pg_get_constraintdef(%d::oid, true) b,
+                                             pg_get_statisticsobjdef_columns(%d::oid) c,
+                                             pg_partition_ancestors('foo') d, pg_partition_ancestors('%d') e, pg_partition_ancestors(%d::oid) f"
+                                     foo-oid foo-oid foo-oid foo-oid foo-oid))))
+
+    (t/is (= [{}] (xt/q tu/*node* (format "SELECT relid FROM pg_partition_ancestors('%d') AS a (relid)" foo-oid)))
+          "one NULL row, where PostgreSQL lists none")
+
+    (t/is (= []
+             (xt/q tu/*node* (format "SELECT conname, conrelid::pg_catalog.regclass AS ontable, pg_catalog.pg_get_constraintdef(oid, true) AS condef
+                                      FROM pg_catalog.pg_constraint c
+                                      WHERE confrelid IN (SELECT pg_catalog.pg_partition_ancestors('%d')
+                                                          UNION ALL VALUES ('%d'::pg_catalog.regclass))
+                                        AND contype = 'f' AND conparentid = 0
+                                      ORDER BY conname"
+                                     foo-oid foo-oid)))
+          "psql's \\d lists the foreign keys referencing a table this way"))
+
+  (t/is (anomalous? [:incorrect nil #"Relation nosuch does not exist"]
+                    (xt/q tu/*node* "SELECT pg_partition_ancestors('nosuch')"))))
+
+(t/deftest test-pg-relation-is-publishable
+  (xt/submit-tx tu/*node* [[:sql "INSERT INTO foo (_id) VALUES (1)"]])
+
+  (let [foo-oid (->table-oid "foo")]
+    (t/is (= [{:by-name true, :by-digits true, :by-oid true}]
+             (xt/q tu/*node* (format "SELECT pg_relation_is_publishable('foo') by_name,
+                                             pg_catalog.pg_relation_is_publishable('%d') by_digits,
+                                             pg_relation_is_publishable(%d::oid) by_oid"
+                                     foo-oid foo-oid)))
+          "a user table is publishable, as in PostgreSQL"))
+
+  (t/is (= [{:pg-class false, :tables false, :txs false}]
+           (xt/q tu/*node* "SELECT pg_relation_is_publishable('pg_catalog.pg_class') pg_class,
+                                   pg_relation_is_publishable('information_schema.tables') tables,
+                                   pg_relation_is_publishable('xt.txs') txs"))
+        "a system table isn't")
+
+  (t/is (= [{}] (xt/q tu/*node* "SELECT pg_relation_is_publishable(999999::oid) v"))
+        "an oid that identifies no table gives NULL")
+
+  (t/is (anomalous? [:incorrect nil #"Relation nosuch does not exist"]
+                    (xt/q tu/*node* "SELECT pg_relation_is_publishable('nosuch')"))))
+
 (t/deftest test-regclass-search-path-precedence
   (xt/submit-tx tu/*node* [[:sql "INSERT INTO pg_class RECORDS {_id: 1}"]])
 
