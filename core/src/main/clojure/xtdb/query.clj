@@ -51,6 +51,7 @@
            (xtdb.arrow RelationReader VectorReader VectorType)
            (xtdb.indexer DatabaseSnapshot Snapshot)
            xtdb.NodeBase
+           xtdb.operator.join.PushdownBloom$ScanFilter
            xtdb.operator.scan.IScanEmitter
            (xtdb.query DmlCacheKey IQuerySource IQuerySource$Factory IQuerySource$QueryDatabase ParsedStatement PlanCacheKey PlanCacheKey$Explain PreparedQuery SqlStatement$Assert SqlStatement$CreateTable SqlStatement$Delete SqlStatement$Erase SqlStatement$GrantRole SqlStatement$Patch SqlStatement$Put SqlStatement$RevokeRole)
            xtdb.util.RefCounter))
@@ -253,13 +254,13 @@
 
 (defn- truncate-pushdown-val [k v]
   (case k
-    :bloom-filter {:cardinality (.getCardinality ^org.roaringbitmap.buffer.MutableRoaringBitmap v)}
+    :bloom-filter (update-keys (.explain ^PushdownBloom$ScanFilter v) keyword)
     :iids {:count (.size ^java.util.Collection v)}
     v))
 
 (defn- truncate-pushdowns
   "Formats pushdowns for readable explain-analyze output.
-   Replaces bloom filters with their cardinality, and large IID sets with a count."
+   Replaces bloom filters with their state and page counts, and large IID sets with a count."
   [pushdowns]
   (vec (for [[col-name col-pushdowns] pushdowns]
          (into {:column col-name}

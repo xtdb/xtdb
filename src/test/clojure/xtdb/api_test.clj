@@ -684,7 +684,8 @@ VALUES (2, DATE '2022-01-01', DATE '2021-01-01')"])
 
         (let [[id-pd] (:pushdowns bar-scan)]
           (t/is (= "_id" (:column id-pd)))
-          (t/is (pos-int? (get-in id-pd [:bloom-filter :cardinality])))
+          (t/is (= {:state "pending", :pending-pages 0, :tested 0, :pruned 0} (:bloom-filter id-pd))
+                "live-index pages have no page blooms to ask it about")
           (t/is (= {:count 2} (:iids id-pd))))))
 
     (t/testing "join on non-id column pushes only bloom filter"
@@ -696,7 +697,7 @@ VALUES (2, DATE '2022-01-01', DATE '2021-01-01')"])
 
         (let [[pd] (:pushdowns bar-scan)]
           (t/is (= "w" (:column pd)))
-          (t/is (pos-int? (get-in pd [:bloom-filter :cardinality])))
+          (t/is (= {:state "pending", :pending-pages 0, :tested 0, :pruned 0} (:bloom-filter pd)))
           (t/is (nil? (:iids pd))))))
 
     (t/testing "simple scan without join has no pushdowns"

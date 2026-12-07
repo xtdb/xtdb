@@ -11,9 +11,10 @@
             [xtdb.test-util :as tu]
             [xtdb.util :as util])
   (:import (org.roaringbitmap.buffer MutableRoaringBitmap)
-           (xtdb.arrow IntVector Relation VectorReader)
-           (xtdb.bloom BloomUtils)
-           (xtdb.expression.map IndexHasher)))
+           (xtdb.arrow IntVector Relation Vector VectorReader)
+           (xtdb.bloom BloomUtils RoaringSerializer)
+           (xtdb.expression.map IndexHasher)
+           (xtdb.operator.join PushdownBloom)))
 
 (t/use-fixtures :each tu/with-allocator)
 
@@ -1606,12 +1607,12 @@
     (.append build-side rel)
     (.end build-side)
 
-    (let [blooms [(MutableRoaringBitmap.) (MutableRoaringBitmap.)]
-          build-rel (.getDataRel build-side)]
-      (#'join/build-pushdowns tu/*allocator* build-side blooms [nil nil])
-
-      (doseq [[col-name bloom] (map vector ["k" "s"] blooms)
-              :let [col (.vectorFor build-rel col-name)]]
-        (t/is (= (MutableRoaringBitmap/bitmapOf (BloomUtils/bloomPositions col tu/*allocator* nil))
-                 bloom)
-              col-name)))))
+    (let [build-rel (.getDataRel build-side)]
+      (doseq [[col-name ^PushdownBloom bloom] (map vector ["k" "s"] (#'join/build-pushdowns tu/*allocator* build-side [nil nil]))
+              :let [positions (BloomUtils/bloomPositions (.vectorFor build-rel col-name) tu/*allocator* nil)]]
+        (with-open [page-bloom (Vector/fromList tu/*allocator* [(.serialize RoaringSerializer/INSTANCE positions (alength positions))])]
+          (let [scan-filter (.forScan bloom)]
+            (t/is (.mayContain scan-filter page-bloom 0) col-name)
+            (t/is (= (.getCardinality (MutableRoaringBitmap/bitmapOf positions))
+                     (get (.explain scan-filter) "cardinality"))
+                  col-name)))))))
