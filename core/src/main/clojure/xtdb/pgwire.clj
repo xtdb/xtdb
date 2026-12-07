@@ -27,7 +27,7 @@
            [java.nio.channels FileChannel]
            [java.nio.file Path]
            [java.security KeyStore]
-           [java.time Clock Duration ZoneId]
+           [java.time Clock DateTimeException Duration ZoneId]
            [java.util.concurrent ArrayBlockingQueue BlockingQueue ExecutorService Future$State FutureTask LinkedBlockingQueue RejectedExecutionException ThreadPoolExecutor TimeUnit]
            [javax.net.ssl KeyManagerFactory SSLContext]
            (org.apache.arrow.memory BufferAllocator)
@@ -237,7 +237,16 @@
   ;; the connection owns the tz; mid-tx it's tx-local (session-scoped on COMMIT, reverted on ROLLBACK) — so
   ;; go through setTimeZone rather than the raw defaultTz setter, which would miss the open tx. SHOW / the echo
   ;; read the zone back derived from connection state (see Connection.sessionParameters), so nothing's stored here.
-  (let [^ZoneId zone-id (if (instance? ZoneId tz) tz (ZoneId/of tz))]
+  (let [^ZoneId zone-id (cond
+                          (instance? ZoneId tz) tz
+                          (string? tz) (try
+                                         (ZoneId/of ^String tz)
+                                         (catch DateTimeException e
+                                           (throw (err/incorrect :xtdb/invalid-time-zone (ex-message e)
+                                                                 {:value tz, ::err/cause e}))))
+                          :else (throw (err/incorrect :xtdb/invalid-time-zone
+                                                      "cannot coerce TIME ZONE to a zone"
+                                                      {:value tz})))]
     (.setTimeZone ^Xtdb$Connection (:node-conn @conn-state) zone-id)
     (send-parameter-status conn time-zone-nf-param-name (str zone-id))))
 
@@ -277,6 +286,7 @@
                                                                         :binary "22P03")}
                            :xtdb.authn/malformed-client-credentials {::severity :error, ::error-code "28P01"}
                            :xtdb/discard-in-tx {::severity :error, ::error-code "25001"}
+                           (:xtdb.adbc/invalid-time-zone :xtdb/invalid-time-zone) {::severity :error, ::error-code "22023"}
 
                            {::severity :error, ::error-code "08P01"})
 

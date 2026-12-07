@@ -916,7 +916,16 @@ interface Xtdb : DataSource, AdbcDatabase, AutoCloseable {
 
         private fun coerceZoneId(value: Any?): ZoneId = when (value) {
             is ZoneId -> value
-            is String -> ZoneId.of(value)
+            is String -> try {
+                ZoneId.of(value)
+            } catch (e: DateTimeException) {
+                throw Incorrect(
+                    e.message ?: "Invalid time zone: $value",
+                    "xtdb.adbc/invalid-time-zone",
+                    mapOf("value" to value),
+                    e
+                )
+            }
             else -> throw Incorrect(
                 "cannot coerce TIME ZONE to a zone",
                 "xtdb.adbc/invalid-time-zone",

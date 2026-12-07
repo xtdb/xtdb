@@ -1086,6 +1086,41 @@
           (jdbc/execute! conn ["SET TIMEZONE 'America/Los_Angeles'"])
           (t/is (= "America/Los_Angeles" (q-tz conn))))))))
 
+(deftest set-time-zone-invalid-error-test
+  (with-open [conn (pgjdbc-conn)]
+    (letfn [(q-tz [conn]
+              (:timezone (jdbc/execute-one! conn ["SHOW TIME ZONE"])))
+            (assert-invalid-tz [f expected-msg-re]
+              (let [^PSQLException ex (try
+                                        (f)
+                                        nil
+                                        (catch PSQLException e e))]
+                (t/is (instance? PSQLException ex))
+                (t/is (= "22023" (.getSQLState ex)))
+                (t/is (re-find expected-msg-re (.getMessage ex)))
+                (let [detail (some-> ex .getServerErrorMessage .getDetail)
+                      decoded (some-> detail JsonSerde/decode)]
+                  (t/is (some? detail))
+                  (t/is (= "incorrect" (get decoded "category"))))))]
+      (exec conn "SET TIME ZONE 'UTC'")
+
+      (t/testing "simple query invalid time zones"
+        (assert-invalid-tz #(exec conn "SET TIME ZONE '-100'") #"Invalid ID for ZoneOffset")
+        (assert-invalid-tz #(exec conn "SET TIME ZONE '-24'") #"Zone offset hours not in valid range")
+        (assert-invalid-tz #(exec conn "SET TIME ZONE '18'") #"Invalid ID for region-based ZoneId"))
+
+      (t/testing "extended query and parameterized SET TIME ZONE"
+        (assert-invalid-tz #(jdbc/execute! conn ["SET TIME ZONE '-100'"]) #"Invalid ID for ZoneOffset")
+        (assert-invalid-tz #(jdbc/execute! conn ["SET TIME ZONE ?" "-100"]) #"Invalid ID for ZoneOffset"))
+
+      (t/testing "SET SESSION TIMEZONE invalid time zone"
+        (assert-invalid-tz #(jdbc/execute! conn ["SET SESSION TIMEZONE TO '-100'"]) #"Invalid ID for ZoneOffset"))
+
+      (t/testing "session stays usable and preserves previous time zone"
+        (t/is (= "UTC" (q-tz conn)))
+        (exec conn "SET TIME ZONE '+18'")
+        (t/is (= "+18:00" (q-tz conn)))))))
+
 (deftest pg-begin-unsupported-syntax-error-test
   (with-open [conn (jdbc-conn {"autocommit" "false"})]
     (is (thrown-with-msg? PSQLException #"line 1:6 mismatched input 'not'" (q conn ["BEGIN not valid sql!"])))
