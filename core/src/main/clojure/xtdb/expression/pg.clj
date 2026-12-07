@@ -34,8 +34,21 @@
                                            [table (info/table-oid oid table)])))
             schema)))
 
-(defn find-table [schema table-name]
-  (or (some (table-oids schema) (symbol-names table-name))
+(defn parse-oid
+  "PostgreSQL's `oidin`: an integer in [-2^31, 2^32), returned as the oid's 32 bits read as a signed int."
+  ^long [^String s]
+  (let [trimmed (str/trim s)]
+    (when-not (re-matches #"[+-]?\d+" trimmed)
+      (throw (err/incorrect ::invalid-oid (format "invalid input syntax for type oid: \"%s\"" s))))
+    (let [n (bigint trimmed)]
+      (when-not (<= Integer/MIN_VALUE n 0xFFFFFFFF)
+        (throw (err/incorrect ::oid-out-of-range (format "value \"%s\" is out of range for type oid" s))))
+      (unchecked-int (long n)))))
+
+(defn find-table [schema ^String table-name]
+  (or (when (re-matches #"\d+" table-name)
+        (parse-oid table-name))
+      (some (table-oids schema) (symbol-names table-name))
       (throw (err/incorrect ::unknown-relation (format "Relation %s does not exist" table-name)))))
 
 (defmethod expr/codegen-cast [:utf8 :regclass] [_]
@@ -112,21 +125,36 @@
   {:return-type #xt/type :oid
    :->call-code first})
 
-;; As PostgreSQL resolves the operators: an integer of up to 32 bits is cast to an oid, an oid to a bigint.
+(defmethod expr/codegen-cast [:utf8 :oid] [_]
+  {:return-type #xt/type :oid
+   :->call-code (fn [[utf8-code]]
+                  `(parse-oid (expr/buf->str ~utf8-code)))})
+
+;; As PostgreSQL resolves the operators: an integer of up to 32 bits or a string is cast to an oid, an oid to a bigint.
 
 (defn- oid->long [oid-code] `(Integer/toUnsignedLong ~oid-code))
 (defn- int->long [int-code] (oid->long `(int ~int-code)))
+(defn- utf8->long [utf8-code] (int->long `(parse-oid (expr/buf->str ~utf8-code))))
 
 (doseq [[l-type r-type ->l ->r] [[:oid :oid oid->long oid->long]
                                  [:oid :int oid->long int->long]
                                  [:int :oid int->long oid->long]
                                  [:oid :i64 oid->long identity]
-                                 [:i64 :oid identity oid->long]]
+                                 [:i64 :oid identity oid->long]
+                                 [:oid :utf8 oid->long utf8->long]
+                                 [:utf8 :oid utf8->long oid->long]]
         f [:== :< :<= :> :>=]]
   (defmethod expr/codegen-call [f l-type r-type] [_]
     {:return-type #xt/type :bool
      :->call-code (fn [[l-code r-code]]
                     `(~(symbol "clojure.core" (name f)) ~(->l l-code) ~(->r r-code)))}))
+
+;; regclass and regproc derive from oid: without these, the overloads above would parse a relation or proc name as an oid.
+(doseq [reg-type [:regclass :regproc]
+        f [:== :< :<= :> :>=]
+        arg-types [[reg-type :utf8] [:utf8 reg-type]]]
+  (defmethod expr/codegen-call (into [f] arg-types) [expr]
+    ((get-method expr/codegen-call [f :any :any]) expr)))
 
 ;;; col_description
 

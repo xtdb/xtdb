@@ -5,6 +5,11 @@ title: XTDB Data Types
 <details>
 <summary>Changelog (last updated v2.2.2)</summary>
 
+v2.2.2: an `OID` compares with a string of digits
+
+: `c.oid = '16386'` reads the string as an [`OID`](#other-scalar-types), as PostgreSQL does, and `'16386'::oid` casts it; psql's `\d` filters `pg_class` this way.
+  `'16386'::regclass` likewise takes a string of digits as the relation's OID rather than its name.
+
 v2.2.2: `pg_catalog`'s OID columns are `OID`
 
 : The OID columns of the `pg_catalog` tables — `pg_class.oid`, `pg_class.relnamespace`, `pg_attribute.attrelid`, `pg_attribute.atttypid`, `pg_type.oid` and the rest — have type [`OID`](#other-scalar-types), as in PostgreSQL.
@@ -246,6 +251,8 @@ When casting to/from intervals from other types, the following rules apply:
   The OID columns of the `pg_catalog` tables have this type.
   An `OID` casts to and from `INT`, and equals the `INT` with the same 32 bits.
   Over pgwire, a result column mixing `OID`s with integers, such as `coalesce(t.typelem, 0)`, has type `oid`, as in PostgreSQL.
+  A string compared with an `OID`, or cast to one, is read as one: `c.oid = '16386'`.
+  A string that isn't an integer between -2147483648 and 4294967295 is an error, as in PostgreSQL.
 
 `URI`
 : e.g. `URI 'https://xtdb.com'`

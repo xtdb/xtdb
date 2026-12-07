@@ -107,6 +107,56 @@
   (t/is (= [{}]
            (xt/q tu/*node* "SELECT pg_indexam_has_property(relam, 'can_order') v FROM pg_catalog.pg_class WHERE relname = 'foo'"))))
 
+(t/deftest test-oid-compares-with-a-digit-string
+  (xt/submit-tx tu/*node* [[:sql "INSERT INTO foo (_id) VALUES (1)"]])
+
+  (let [oid (->table-oid "foo")]
+    (t/is (= [{:relname "foo"}]
+             (xt/q tu/*node* (format "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.oid = '%d'" oid))
+             (xt/q tu/*node* (format "SELECT c.relname FROM pg_catalog.pg_class c WHERE '%d' = c.oid" oid)))
+          "psql's describe-table filter")
+
+    (t/is (= [{:relname "foo"}]
+             (xt/q tu/*node* (format "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.oid IN ('%d', '1')" oid))))
+
+    (t/is (= [{:v (Oid. oid)}]
+             (xt/q tu/*node* (format "SELECT '%d'::oid v" oid))))
+
+    (t/is (= [{:v (RegClass. oid)}]
+             (xt/q tu/*node* (format "SELECT '%d'::regclass v" oid)))
+          "a digit string is a regclass's oid, not a relation name")
+
+    (t/is (= [{:relname "foo"}]
+             (xt/q tu/*node* (format "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.oid >= '%s' AND '%s' >= c.oid"
+                                     (Integer/toUnsignedString oid) (Integer/toUnsignedString oid))))))
+
+  (t/is (= [{:gt true, :ge true, :lt true, :le true, :lt-eq false, :neg false}]
+           (xt/q tu/*node* "SELECT (-1)::oid > '16384' AS gt,
+                                   '4294967295' >= 3::oid AS ge,
+                                   '16384' < (-1294967296)::oid AS lt,
+                                   (-1294967296)::oid <= '3000000000' AS le,
+                                   (-1294967296)::oid < '3000000000' AS lt_eq,
+                                   3::oid > '-1' AS neg"))
+        "an oid orders against a digit string unsigned, as against another oid")
+
+  (t/is (= [{:v true, :neg (Oid. -1)}]
+           (xt/q tu/*node* "SELECT '4294967295' = (-1)::oid v, '-1'::oid neg"))
+        "the oid's 32 bits, as oidin reads them")
+
+  (t/is (anomalous? [:incorrect nil #"invalid input syntax for type oid: \"abc\""]
+                    (xt/q tu/*node* "SELECT 1::oid = 'abc' v")))
+
+  (t/is (anomalous? [:incorrect nil #"value \"4294967296\" is out of range for type oid"]
+                    (xt/q tu/*node* "SELECT '4294967296'::oid v")))
+
+  (t/is (= []
+           (xt/q tu/*node* "SELECT _id FROM foo WHERE _id = '1'"))
+        "an int doesn't compare with a string")
+
+  (t/is (= [{:v false}]
+           (xt/q tu/*node* "SELECT 'foo'::regclass = 'foo' v"))
+        "a regclass doesn't resolve a string it's compared with"))
+
 (t/deftest test-col-description
   (t/testing "col_description returns NULL (stub - XTDB doesn't support comments yet)"
     (t/is (= [{}]
