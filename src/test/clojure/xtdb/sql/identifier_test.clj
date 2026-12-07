@@ -105,7 +105,7 @@
   "Sql.g4's `nonReservedKeyword` production, with its four sub-productions expanded."
   (into (sorted-set)
         (concat ["START" "END" "COMMITTED" "UNCOMMITTED" "TIMEZONE" "VERSION" "SYSTEM_TIME"
-                 "VALID_TIME" "SELECT" "INSERT" "UPDATE" "DELETE" "ERASE" "SETTING" "ROLE"
+                 "VALID_TIME" "SELECT" "INSERT" "UPDATE" "DELETE" "ERASE" "OPERATOR" "SETTING" "ROLE"
                  "USER" "PASSWORD" "VARBINARY" "BYTEA" "URI" "OID" "COPY" "FORMAT" "ATTACH"
                  "DETACH" "DATABASE" "LEVEL" "FILTER" "TABLE" "METADATA" "SYNC"
                  "DISCARD" "PLANS" "TEMP" "TEMPORARY" "SEQUENCES"

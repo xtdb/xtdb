@@ -656,6 +656,7 @@ dependencies {
     api(project(":xtdb-core"))
 
     api(libs.pgjdbc)
+    testImplementation(libs.pgjdbc.tests)
     testImplementation(libs.exposed.core)
     testImplementation(libs.exposed.jdbc)
     testImplementation(libs.exposed.java.time)

@@ -166,6 +166,7 @@ nonReservedKeyword
     | VERSION
     | SYSTEM_TIME | VALID_TIME
     | SELECT | INSERT | UPDATE | DELETE | ERASE
+    | OPERATOR
     | SETTING
     | ROLE
     | USER | PASSWORD
@@ -272,7 +273,7 @@ expr
     | expr 'IMMEDIATELY' 'LEADS' expr # PeriodImmediatelyLeadsPredicate
 
     | expr compOp expr # ComparisonPredicate
-    | expr compOp quantifier quantifiedComparisonPredicatePart3 # QuantifiedComparisonPredicate
+    | expr (compOp | qualifiedCompOp) quantifier quantifiedComparisonPredicatePart3 # QuantifiedComparisonPredicate
 
     | expr 'IS' NOT? booleanValue #IsBooleanValueExpr
     | expr 'IS' 'NOT'? 'NULL' # NullPredicate
@@ -305,7 +306,7 @@ commonValueExpr
     | commonValueExpr (SOLIDUS | ASTERISK | PERCENT) commonValueExpr #NumericFactorExpr
     | commonValueExpr (PLUS | MINUS) commonValueExpr #NumericTermExpr
     | op=(TILDE | TILDE_TILDE) commonValueExpr #NumericBitwiseNotExpr
-    | commonValueExpr op=(CONCAT | AMPERSAND | BITWISE_OR | BITWISE_XOR | BITWISE_SHIFT_LEFT | BITWISE_SHIFT_RIGHT) commonValueExpr #ConcatOrBitwiseExpr
+    | commonValueExpr (op=(CONCAT | AMPERSAND | BITWISE_OR | BITWISE_XOR | BITWISE_SHIFT_LEFT | BITWISE_SHIFT_RIGHT) | qualifiedOperator) commonValueExpr #ConcatOrBitwiseExpr
 
     | parameterSpecification # ParamExpr
     | columnReference # ColumnExpr
@@ -776,6 +777,16 @@ inPredicateValue
 
 postgresRegexOperator : '~' | '~*' | '!~' | '!~*' ;
 postgresLikeOperator : '~~' | '!~~' | '~~*' | '!~~*' ;
+
+qualifiedOperator : OPERATOR '(' schema=identifier '.' operatorSymbol ')' ;
+qualifiedCompOp : OPERATOR '(' schema=identifier '.' compOp ')' ;
+
+operatorSymbol
+    : compOp
+    | postgresRegexOperator
+    | postgresLikeOperator
+    | CONCAT
+    ;
 
 quantifier : 'ALL' | 'SOME' | 'ANY' ;
 

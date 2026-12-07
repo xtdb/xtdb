@@ -90,7 +90,7 @@ dependencies {
     implementation(libs.antlr.runtime)
 
     api(libs.hato)
-    testImplementation(libs.pgjdbc)
+    testImplementation(libs.pgjdbc.tests)
     testImplementation(libs.mockk)
     testImplementation(libs.kotest.props)
     testImplementation(libs.clojure.test.check)
