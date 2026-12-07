@@ -8,6 +8,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.arrow.IntVector
 import xtdb.operator.join.BuildSideMap.Companion.hashBits
 import xtdb.test.AllocatorResolver
+import kotlin.random.Random
 
 @ExtendWith(AllocatorResolver::class)
 class BuildSideMapTest {
@@ -276,5 +277,54 @@ class BuildSideMapTest {
                 assertEquals(1, map.findValue(unique, { 1 }, true))
             }
         }
+    }
+
+    private fun randomHashes(count: Int, seed: Long) = Random(seed).let { rnd -> List(count) { rnd.nextInt() } }
+
+    private fun IntVector.writeAll(hashes: List<Int>) = apply { hashes.forEach { writeInt(it) } }
+
+    @Test
+    fun testProbeFilterOnlyForMapsOfAtLeast4096Slots(al: BufferAllocator) {
+        IntVector.open(al, false).writeAll(randomHashes(1228, 0)).use { hashCol ->
+            BuildSideMap.from(al, hashCol, 0).use { map -> assertNull(map.probeFilter, "2048-slot map") }
+        }
+
+        IntVector.open(al, false).writeAll(randomHashes(1229, 0)).use { hashCol ->
+            BuildSideMap.from(al, hashCol, 0).use { map -> assertNotNull(map.probeFilter, "4096-slot map") }
+        }
+    }
+
+    private fun assertFiltered(al: BufferAllocator, hashShift: Int, present: List<Int>, absent: List<Int>) {
+        IntVector.open(al, false).writeAll(present).use { hashCol ->
+            BuildSideMap.from(al, hashCol, hashShift).use { map ->
+                val filter = requireNotNull(map.probeFilter)
+
+                present.forEachIndexed { idx, hash ->
+                    assertTrue(idx in map.candidates(hash), "hash $hash")
+                    assertEquals(idx, map.findValue(hash, { if (it == idx) 1 else -1 }, false), "hash $hash")
+                }
+
+                absent.forEach { hash ->
+                    assertTrue(map.candidates(hash).isEmpty(), "hash $hash")
+                    assertEquals(-1, map.findValue(hash, { 1 }, false), "hash $hash")
+                }
+
+                val passed = absent.count { filter.mayContain(it) }
+                assertTrue(passed < absent.size / 40, "$passed of ${absent.size} absent hashes passed the filter")
+            }
+        }
+    }
+
+    @Test
+    fun testProbeFilterKeepsEveryBuildHash(al: BufferAllocator) {
+        val hashes = randomHashes(20_000, 1)
+        val present = hashes.take(10_000)
+        assertFiltered(al, 0, present, hashes.drop(10_000) - present.toSet())
+    }
+
+    @Test
+    fun testProbeFilterOnPartitionedHashes(al: BufferAllocator) {
+        val hashes = partHashes(4, 5, 20_000)
+        assertFiltered(al, 4, hashes.take(10_000), hashes.drop(10_000))
     }
 }
