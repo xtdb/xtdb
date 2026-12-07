@@ -1,10 +1,10 @@
 package xtdb.arrow.agg
 
 import org.apache.arrow.memory.BufferAllocator
-import xtdb.Bytes
 import xtdb.arrow.*
 import xtdb.arrow.Vector.Companion.openVector
 import xtdb.arrow.VectorIndirection.Mask
+import java.util.Arrays
 
 class VarWidthMinMax(
     private val fromName: FieldName,
@@ -31,7 +31,7 @@ class VarWidthMinMax(
                     val newBytes = ByteArray(bb.remaining()).also { bb.duplicate().get(it) }
                     val current = winners[groupIdx]
 
-                    if (current == null || Bytes.COMPARATOR.compare(newBytes, current).let { if (isMin) it < 0 else it > 0 }) {
+                    if (current == null || Arrays.compareUnsigned(newBytes, current).let { if (isMin) it < 0 else it > 0 }) {
                         winners[groupIdx] = newBytes
                     }
                 }

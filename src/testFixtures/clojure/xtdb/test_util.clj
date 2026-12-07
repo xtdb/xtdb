@@ -21,6 +21,7 @@
             [xtdb.util :as util]
             [xtdb.vector.writer :as vw])
   (:import (clojure.lang ExceptionInfo)
+           (com.carrotsearch.hppc ByteArrayList)
            java.net.ServerSocket
            java.nio.ByteBuffer
            (java.nio.file Files Path)
@@ -31,7 +32,7 @@
            (org.apache.arrow.memory BufferAllocator RootAllocator)
            (org.apache.arrow.vector.types.pojo ArrowType$Struct Field Schema)
            (org.testcontainers.containers GenericContainer)
-           (xtdb Bytes PagesCursor TaggedValue)
+           (xtdb PagesCursor TaggedValue)
            (xtdb.api ICursor TransactionKey Xtdb)
            (xtdb.test.log RecordingLog$Factory)
            xtdb.api.query.IKeyFn
@@ -483,14 +484,14 @@
   "`util/->clj` plus the coercions a test needs to compare values it wrote against values it read back.
 
   `util/->clj` deliberately leaves binary as a `byte[]`, because that's what the public API returns —
-  but `byte[]` compares by identity, so a test can't use it directly. Binary is normalised to `Bytes`
+  but `byte[]` compares by identity, so a test can't use it directly. Binary is normalised to `ByteArrayList`
   (content equality) whichever representation it arrived in. `NaN` is likewise not `=` to itself, and a
   temporal read back may be a different class to the one written, so both are collapsed."
   [v]
   (walk/prewalk (fn [v]
                   (cond
-                    (bytes? v) (Bytes. v)
-                    (instance? ByteBuffer v) (Bytes. (.array ^ByteBuffer v))
+                    (bytes? v) (ByteArrayList/from ^bytes v)
+                    (instance? ByteBuffer v) (ByteArrayList/from (.array ^ByteBuffer v))
                     (and (number? v) (Double/isNaN (double v))) ::nan
 
                     ;; `walk` only descends Clojure collections, so a tagged value's contents — a

@@ -24,7 +24,6 @@
            [org.roaringbitmap.buffer MutableRoaringBitmap]
            xtdb.arrow.RelationReader
            (xtdb.bloom BloomUtils)
-           (xtdb Bytes)
            (xtdb.api ICursor)
            (xtdb.indexer DatabaseSnapshot Snapshot Snapshot$Source TableSnapshot)
            (xtdb.database PartitionStorage)
@@ -35,7 +34,7 @@
            (xtdb.segment BufferPoolSegment MergePlanner)
            xtdb.api.TableRef
            (xtdb.trie Bucketer)
-           (xtdb.util TemporalBounds TemporalDimension)))
+           (xtdb.util Iid TemporalBounds TemporalDimension)))
 
 (s/def ::db-name string?)
 (s/def ::table ::table/ref)
@@ -177,7 +176,7 @@
                       (extract-id-eqs-from-or eid-select))]
       (let [iids (mapv #(resolve-eid-to-iid % args-rel) eids)]
         (when (every? some? iids)
-          (doto (TreeSet. Bytes/COMPARATOR)
+          (doto (TreeSet. Iid/IID_COMPARATOR)
             (.addAll iids)))))))
 
 (defn filter-pushdown-bloom-page-idx-pred ^IntPredicate [^PageMetadata page-metadata, pushdown-blooms, ^String col-name]

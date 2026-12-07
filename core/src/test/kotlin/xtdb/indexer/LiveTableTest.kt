@@ -10,6 +10,7 @@ import xtdb.kw
 import xtdb.storage.MemoryStorage
 import xtdb.api.TableRef
 import xtdb.table.TableSlug
+import xtdb.test.withBytesByValue
 import xtdb.trie.MemoryHashTrie
 import xtdb.trie.Trie
 import java.nio.ByteBuffer
@@ -139,9 +140,8 @@ class LiveTableTest {
     // the relation/trie an already-open snapshot exposes must survive a subsequent finishBlock -
     // TableSnapshot.open takes its own direct slice rather than sharing the live table's mutable state.
     private fun TableSnapshot.snapData(): Pair<List<Map<*, *>>, List<UUID>> {
-        // _iid surfaces as a raw ByteArray (compares by reference); normalise so two reads of an
-        // unchanged relation are structurally equal.
-        val rows = relation.asMaps.map { row -> row.mapValues { (_, v) -> if (v is ByteArray) v.toList() else v } }
+        @Suppress("UNCHECKED_CAST")
+        val rows = relation.asMaps.withBytesByValue() as List<Map<*, *>>
 
         val trie = trie.compactLogs()
         val iidReader = trie.iidReader

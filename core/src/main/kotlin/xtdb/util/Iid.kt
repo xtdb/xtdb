@@ -5,7 +5,11 @@ import clojure.lang.Keyword
 import xtdb.asBytes
 import xtdb.api.error.Incorrect
 import java.security.MessageDigest
+import java.util.Arrays
 import java.util.UUID
+
+@JvmField
+val IID_COMPARATOR: Comparator<ByteArray> = Comparator { l, r -> Arrays.compareUnsigned(l, r) }
 
 private val messageDigest = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 

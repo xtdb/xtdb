@@ -6,12 +6,12 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import xtdb.Bytes
 import xtdb.arrow.IID_TYPE
 import xtdb.arrow.Relation
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorWriter
 import xtdb.trie.Bucketer
+import xtdb.util.IID_COMPARATOR
 import xtdb.arrow.VectorType.Companion.IID
 import java.nio.ByteBuffer
 import java.util.*
@@ -38,7 +38,7 @@ class MultiIidSelectorTest {
     }
 
     private fun createIidSet(vararg uuids: Uuid): SortedSet<ByteArray> {
-        return TreeSet(Bytes.COMPARATOR).apply {
+        return TreeSet(IID_COMPARATOR).apply {
             for (uuid in uuids) {
                 add(uuid.toByteArray())
             }

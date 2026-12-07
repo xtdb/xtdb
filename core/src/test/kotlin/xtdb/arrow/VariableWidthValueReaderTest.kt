@@ -10,7 +10,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.api.query.IKeyFn.KeyFn.SNAKE_CASE_STRING
 import xtdb.test.AllocatorResolver
-import java.nio.ByteBuffer
+import xtdb.test.withBytesByValue
 
 @ExtendWith(AllocatorResolver::class)
 class VariableWidthValueReaderTest {
@@ -33,13 +33,7 @@ class VariableWidthValueReaderTest {
 
     private fun outcome(read: () -> Any?): Any? =
         runCatching(read).fold(
-            {
-                when (it) {
-                    is ByteArray -> it.toList()
-                    is ByteBuffer -> ByteArray(it.remaining()).also { bytes -> it.duplicate().get(bytes) }.toList()
-                    else -> it
-                }
-            },
+            { it.withBytesByValue() },
             { it::class }
         )
 

@@ -12,11 +12,11 @@
   (:import (java.util ArrayList Iterator List Set SortedSet TreeSet)
            (org.apache.arrow.memory BufferAllocator)
            (org.roaringbitmap.buffer MutableRoaringBitmap)
-           (xtdb Bytes)
            (xtdb.api ICursor)
            (xtdb.arrow RelationReader VectorType)
            (xtdb.bloom BloomUtils)
-           (xtdb.operator.join BuildSide BuildKeyFacts ComparatorFactory ComparatorFactory$Theta DiskHashJoin EveryRowMarkJoin JoinType JoinType$Mark JoinType$Mark$Spec$Compare JoinType$Mark$Spec$Exists JoinType$Mark$Spec$KeyedIn MemoryHashJoin)))
+           (xtdb.operator.join BuildSide BuildKeyFacts ComparatorFactory ComparatorFactory$Theta DiskHashJoin EveryRowMarkJoin JoinType JoinType$Mark JoinType$Mark$Spec$Compare JoinType$Mark$Spec$Exists JoinType$Mark$Spec$KeyedIn MemoryHashJoin)
+           (xtdb.util Iid)))
 
 (defmethod lp/ra-expr :cross-join [_]
   (s/cat :op #{:⨯ :cross-join}
@@ -425,7 +425,7 @@
                                 pushdown-iids (->> probe-key-col-names
                                                    (mapv (fn [col-name]
                                                            (when (#{"_id" "_iid"} (name col-name))
-                                                             (TreeSet. Bytes/COMPARATOR)))))
+                                                             (TreeSet. Iid/IID_COMPARATOR)))))
                                 cmp-factory (->cmp-factory {:build-vec-types build-vec-types
                                                             :probe-vec-types probe-vec-types
                                                             :key-col-names probe-key-col-names

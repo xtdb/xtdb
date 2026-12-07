@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.api.query.IKeyFn.KeyFn.SNAKE_CASE_STRING
 import xtdb.test.AllocatorResolver
+import xtdb.test.withBytesByValue
 import xtdb.time.Interval
 import java.math.BigDecimal
 import java.nio.ByteBuffer
@@ -85,7 +86,7 @@ class FixedWidthValueReaderTest {
 
     private fun outcome(read: () -> Any?): Any? =
         runCatching(read).fold(
-            { if (it is ByteArray) it.toList() else it },
+            { it.withBytesByValue() },
             { it::class }
         )
 

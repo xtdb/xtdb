@@ -11,7 +11,7 @@
             [xtdb.serde.types :as st])
   (:import [clojure.lang Keyword MapEntry Symbol]
            io.netty.util.internal.PlatformDependent
-           (java.io File IOException Writer)
+           (java.io File IOException)
            java.lang.AutoCloseable
            (java.net MalformedURLException URI URL)
            java.nio.ByteBuffer
@@ -22,7 +22,7 @@
            (java.util.concurrent ExecutionException Executors ThreadFactory)
            (org.apache.arrow.memory BufferAllocator)
            (org.apache.arrow.vector.types.pojo Field Schema)
-           (xtdb Bytes TaggedValue)
+           (xtdb TaggedValue)
            (xtdb.arrow VectorType)
            (xtdb.log.proto TemporalMetadata TemporalMetadata$Builder)
            (xtdb.util Iid NormalForm XtdbVersion)))
@@ -61,12 +61,6 @@
 (defmethod pp/simple-dispatch TaggedValue [^TaggedValue tv]
   (print "#xt/tagged ")
   (pp/write-out [(.getTag tv) (->clj (.getValue tv))]))
-
-(defmethod print-method Bytes [^Bytes b, ^Writer w]
-  (print-method (.getBytes b) w))
-
-(defmethod print-dup Bytes [^Bytes b, ^Writer w]
-  (print-dup (.getBytes b) w))
 
 (defn close [c]
   (letfn [(close-all [closables]
