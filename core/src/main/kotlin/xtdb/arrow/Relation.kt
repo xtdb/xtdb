@@ -99,6 +99,9 @@ class Relation(
             }
         }
 
+        /** Writes rows `[startIdx, startIdx + len)` of [src] as a page; see [ArrowUnloader.writePage]. */
+        fun writePage(src: Relation, startIdx: Int, len: Int) = arrowUnloader.writePage(src, startIdx, len)
+
         fun end() = arrowUnloader.end()
 
         override fun close() = arrowUnloader.close()
