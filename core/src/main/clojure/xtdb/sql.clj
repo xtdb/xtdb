@@ -32,7 +32,7 @@
            (xtdb.query DmlCacheKey ParsedStatement$Dml SqlParser SqlPlanner)
            (xtdb.xtql QueryWithParams)
            xtdb.api.TableRef
-           xtdb.util.StringUtil))
+           (xtdb.util StringUtil Uris)))
 
 (defn- ->insertion-ordered-set [coll]
   (LinkedHashSet. ^Collection (vec coll)))
@@ -1037,7 +1037,7 @@
 
 (defn- parse-uri-literal [u-str env]
   (try
-    (URI. u-str)
+    (Uris/normalise (URI. u-str))
     (catch Exception e
       (add-err! env (->CannotParseURI u-str (.getMessage e))))))
 

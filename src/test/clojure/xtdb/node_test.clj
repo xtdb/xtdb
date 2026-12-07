@@ -20,7 +20,10 @@
             [xtdb.vector.writer :as vw])
   (:import [java.nio.file Path]
            [java.time ZoneId ZonedDateTime]
-           [xtdb.api ServerConfig Xtdb$Config Xtdb$Connection]
+           [java.util LinkedHashMap]
+           [xtdb.api ServerConfig Xtdb Xtdb$Config Xtdb$Connection]
+           [xtdb.arrow Relation UriVector Utf8Vector Vector]
+           [xtdb.tx TxOp$PutDocs TxOpts]
            xtdb.api.query.QueryOpts
            xtdb.types.RegClass))
 
@@ -1372,3 +1375,61 @@ VALUES(1, OBJECT (foo: OBJECT(bibble: true), bar: OBJECT(baz: 1001)))"]])
                :committed true,
                :user-metadata {:source "clojure-api", :tags ["api-test"], :request-id "req-12345"}}]
              (xt/q conn ["SELECT * FROM xt.txs ORDER BY _id"])))))
+
+(deftest uris-are-normalised-whichever-path-they-enter-by
+  (xt/execute-tx tu/*node* [[:put-docs :docs {:xt/id 1, :u (java.net.URI. "HTTP://Example.COM/a/../b")}]
+                            [:put-docs :docs {:xt/id 2, :u (java.net.URI. "http://example.com/b")}]
+                            [:sql "INSERT INTO docs (_id, u) VALUES (3, URI 'Http://EXAMPLE.com/b')"]
+                            [:sql "INSERT INTO docs (_id, u) VALUES (4, ?::uri)" ["HTTP://example.com/c/../b"]]])
+
+  (t/is (= [{:xt/id 1, :u #xt/uri "http://example.com/b"}
+            {:xt/id 2, :u #xt/uri "http://example.com/b"}
+            {:xt/id 3, :u #xt/uri "http://example.com/b"}
+            {:xt/id 4, :u #xt/uri "http://example.com/b"}]
+           (xt/q tu/*node* "SELECT _id, u FROM docs ORDER BY _id")))
+
+  (t/is (= [{:n 4, :u #xt/uri "http://example.com/b"}]
+           (xt/q tu/*node* "SELECT count(*) AS n, u FROM docs GROUP BY u"))
+        "one group")
+
+  (t/is (= [{:n 4}]
+           (xt/q tu/*node* ["SELECT count(*) AS n FROM docs WHERE u = ?" (java.net.URI. "HTTP://EXAMPLE.com/b")])))
+
+  (t/is (= [{:u [#xt/uri "http://example.com/b"], :s {:k #xt/uri "http://example.com/b"}}]
+           (xt/q tu/*node* ["SELECT [?] AS u, OBJECT(k: ?) AS s"
+                            (java.net.URI. "HTTP://Example.com/x/../b") (java.net.URI. "HTTP://Example.com/x/../b")]))
+        "in-process params, nested"))
+
+(deftest uri-ordering-agrees-with-order-by
+  (xt/execute-tx tu/*node* [[:put-docs :docs
+                             {:xt/id 1, :u (java.net.URI. "http://h/😀")}
+                             {:xt/id 2, :u (java.net.URI. "http://h/a")}
+                             {:xt/id 3, :u (java.net.URI. "http://h/！")}]])
+  (tu/flush-block! tu/*node*)
+
+  (t/is (= [{:xt/id 2} {:xt/id 3} {:xt/id 1}]
+           (xt/q tu/*node* "SELECT _id FROM docs ORDER BY u")))
+
+  (t/is (= [{:l 2, :r 1} {:l 2, :r 3} {:l 3, :r 1}]
+           (xt/q tu/*node* "SELECT a._id AS l, b._id AS r FROM docs a, docs b WHERE a.u < b.u ORDER BY l, r")))
+
+  (t/is (= [{:xt/id 3}]
+           (xt/q tu/*node* ["SELECT _id FROM docs WHERE u BETWEEN ? AND ?"
+                            (java.net.URI. "http://h/b") (java.net.URI. "http://h/￿")]))
+        "after a flush, so the scan's metadata is consulted"))
+
+(deftest uri-equality-agrees-with-joins-on-a-non-normal-spelling
+  (with-open [docs (Relation. tu/*allocator*
+                              (doto (LinkedHashMap.)
+                                (.put "_id" (Vector/fromList tu/*allocator* #xt/type :i64 [1 2]))
+                                (.put "u" (UriVector. ^Utf8Vector (Vector/fromList tu/*allocator* #xt/type :utf8
+                                                                                   ["HTTP://Example.com/b" "http://example.com/b"]))))
+                              2)
+              conn (.connect ^Xtdb tu/*node*)]
+    (.executeTx conn [(TxOp$PutDocs. "public" "docs" nil nil docs)] (TxOpts.)))
+
+  (t/is (= [{:l 1, :r 1} {:l 2, :r 2}]
+           (xt/q tu/*node* "SELECT a._id AS l, b._id AS r FROM docs a JOIN docs b ON a.u = b.u ORDER BY l, r")))
+
+  (t/is (= [{:l 1, :r 1, :eq true} {:l 1, :r 2, :eq false} {:l 2, :r 1, :eq false} {:l 2, :r 2, :eq true}]
+           (xt/q tu/*node* "SELECT a._id AS l, b._id AS r, a.u = b.u AS eq FROM docs a, docs b ORDER BY l, r"))))

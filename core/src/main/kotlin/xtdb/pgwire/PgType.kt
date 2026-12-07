@@ -20,6 +20,7 @@ import xtdb.arrow.VectorType.Companion.OID
 import xtdb.arrow.VectorType.Companion.REG_CLASS
 import xtdb.arrow.VectorType.Companion.REG_PROC
 import xtdb.arrow.VectorType.Companion.TSTZ_RANGE
+import xtdb.arrow.VectorType.Companion.URI as URI_TYPE
 import xtdb.arrow.VectorType.Companion.UTF8
 import xtdb.arrow.VectorType.Companion.UUID
 import xtdb.arrow.VectorType.Companion.VAR_BINARY
@@ -52,6 +53,7 @@ import xtdb.util.readTransit
 import xtdb.util.writeTransit
 import java.io.ByteArrayInputStream
 import java.math.BigDecimal
+import java.net.URI
 import java.nio.ByteBuffer
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -86,7 +88,7 @@ sealed class PgType(
 ) {
     /**
      * Postgres's spelling of this type, as `format_type(oid, NULL)` renders it.
-     * The types Postgres has no name for (keyword, transit, duration) keep their `typname`.
+     * The types Postgres has no name for (keyword, uri, transit, duration) keep their `typname`.
      */
     val formatName: String
         get() = when (this) {
@@ -112,7 +114,7 @@ sealed class PgType(
             Int8s -> "bigint[]"
             Texts -> "text[]"
             Uuid -> "uuid"
-            Keyword -> typname
+            Keyword, Uri -> typname
             PgOid -> "oid"
             RegClass -> "regclass"
             RegProc -> "regproc"
@@ -128,7 +130,7 @@ sealed class PgType(
     val dataType: String
         get() = when (this) {
             Int4s, Int8s, Texts -> "ARRAY"
-            Default, PgDuration, Keyword, Transit -> "USER-DEFINED"
+            Default, PgDuration, Keyword, Uri, Transit -> "USER-DEFINED"
             else -> formatName
         }
 
@@ -794,6 +796,24 @@ sealed class PgType(
         override fun writeText(env: PgSessionEnv, col: VectorReader, rdr: RowValueReader): ByteArray = writeBinary(env, col, rdr)
     }
 
+    data object Uri : PgType(
+        typname = "uri",
+        xtType = URI_TYPE,
+        oid = 11113,
+        typcategory = STRING,
+        typsend = "urisend",
+        typreceive = "urirecv",
+    ) {
+        override fun readBinary(data: ByteArray): URI = URI(readUtf8(data))
+
+        override fun readText(data: ByteArray): URI = URI(readUtf8(data))
+
+        override fun writeBinary(env: PgSessionEnv, col: VectorReader, rdr: RowValueReader): ByteArray =
+            rdr.readBytes().let { bb -> ByteArray(bb.remaining()).also { bb.get(it) } }
+
+        override fun writeText(env: PgSessionEnv, col: VectorReader, rdr: RowValueReader): ByteArray = writeBinary(env, col, rdr)
+    }
+
     data object PgOid : PgType(
         typname = "oid",
         xtType = OID,
@@ -938,7 +958,7 @@ sealed class PgType(
             Int8, Int4, Int2, Float4, Float8, Bool, Text, VarChar, Numeric,
             Timestamp, TimestampTz, Date, Time, PgInterval, PgDuration, TsTzRange,
             Bytes, Int4s, Int8s, Texts,
-            Uuid, Keyword, PgOid, RegClass, RegProc, Json, Jsonb, Transit,
+            Uuid, Keyword, Uri, PgOid, RegClass, RegProc, Json, Jsonb, Transit,
         )
 
         private val byOid: Map<Oid, PgType> = (values + Default).associateBy { it.oid }
@@ -1001,7 +1021,7 @@ sealed class PgType(
                 is TsTzRangeType -> TsTzRange
                 is TransitType -> Transit
                 is IntervalMDMType -> PgInterval
-                is UriType -> Default
+                is UriType -> Uri
                 is SetType -> Default
                 else -> error("unknown extension type: $type")
             }

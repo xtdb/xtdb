@@ -26,7 +26,7 @@
            xtdb.TaggedValue
            (xtdb.time Interval)
            (xtdb.types ClojureForm ZonedDateTimeRange)
-           xtdb.util.NormalForm))
+           (xtdb.util NormalForm Uris)))
 
 (defrecord TxKey [tx-id system-time]
   TransactionKey
@@ -75,12 +75,12 @@
   (ZonedDateTimeRange. (time/->zdt from) (time/->zdt to)))
 
 (defmethod print-dup URI [^URI uri, ^Writer w]
-  (.write w (str "#xt/uri " (pr-str (.toASCIIString uri)))))
+  (.write w (str "#xt/uri " (pr-str (str uri)))))
 
 (defmethod print-method URI [uri w]
   (print-dup uri w))
 
-(defn uri-reader [uri] (URI. uri))
+(defn uri-reader [uri] (Uris/normalise (Uris/parse uri)))
 
 (defn write-key-fn [^IKeyFn$KeyFn key-fn]
   (-> (.name key-fn)
