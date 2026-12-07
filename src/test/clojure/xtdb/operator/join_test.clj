@@ -1615,3 +1615,21 @@
         (t/is (= (MutableRoaringBitmap/bitmapOf (BloomUtils/bloomPositions col tu/*allocator* nil))
                  bloom)
               col-name)))))
+
+(t/deftest joining-id-to-a-non-id-typed-column-returns-rows-in-either-order-5999
+  (util/with-open [node (xtn/start-node)]
+    (xt/execute-tx node ["INSERT INTO docs RECORDS {_id: 7, name: 'seven'}"
+                         "INSERT INTO nums RECORDS {_id: 1, val: 7.0}"])
+
+    (doseq [q ["SELECT d.name FROM docs d JOIN nums n ON d._id = n.val"
+               "SELECT d.name FROM nums n JOIN docs d ON d._id = n.val"
+               "SELECT d.name FROM docs d JOIN nums n ON n.val = d._id"
+               "SELECT d.name FROM docs d, nums n WHERE d._id = n.val"
+               "SELECT d.name FROM docs d WHERE d._id IN (SELECT val FROM nums)"
+               "SELECT d.name FROM nums n LEFT JOIN docs d ON d._id = n.val"
+               "SELECT d.name FROM docs d LEFT JOIN nums n ON d._id = n.val"]]
+      (t/is (= [{:name "seven"}] (xt/q node q)) q))
+
+    (t/is (= [{:name "seven"}]
+             (xt/q node "SELECT d.name FROM docs d, nums n WHERE d._id = n.val AND n.val = 7.0"))
+          "a build side mixing a valid ID with a double still finds the row")))

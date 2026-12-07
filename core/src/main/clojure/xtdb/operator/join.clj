@@ -184,10 +184,16 @@
               ^SortedSet col-pushdown-iids (nth pushdown-iids col-idx)
               iid-col? (= "_iid" (name build-col-name))]
           (when col-pushdown-iids
-            (dotimes [build-idx (.getRowCount build-rel)]
-              (when-not (.isNull build-col build-idx)
-                (let [v (.getObject build-col build-idx)]
-                  (.add col-pushdown-iids (if iid-col? v (util/->iid v)))))))
+            (let [row-count (.getRowCount build-rel)]
+              (loop [build-idx 0]
+                (when (< build-idx row-count)
+                  (if (.isNull build-col build-idx)
+                    (recur (inc build-idx))
+                    (let [v (.getObject build-col build-idx)]
+                      (cond
+                        iid-col? (do (.add col-pushdown-iids v) (recur (inc build-idx)))
+                        (util/valid-iid? v) (do (.add col-pushdown-iids (util/->iid v)) (recur (inc build-idx)))
+                        :else (.clear col-pushdown-iids))))))))
           (.add pushdown-bloom (BloomUtils/bloomPositions build-col allocator nil)))))))
 
 (defn- ->child-cursors [build-plan-side build-cursor probe-cursors]
