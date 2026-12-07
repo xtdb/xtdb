@@ -203,4 +203,4 @@ freefair-javadoc = { id = "io.freefair.aggregate-javadoc-legacy", version.ref = 
 protobuf = { id = "com.google.protobuf", version.ref = "protobuf-plugin" }
 jreleaser = { id = "org.jreleaser", version = "1.26.0" }
 ben-manes-versions = { id = "com.github.ben-manes.versions", version = "0.54.0" }
-jmh = { id = "me.champeau.jmh", version = "0.7.3" }
+jmh = { id = "me.champeau.jmh", version = "0.7.4" }
