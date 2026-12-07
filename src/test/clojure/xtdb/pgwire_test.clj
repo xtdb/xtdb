@@ -2865,6 +2865,28 @@ ORDER BY 1,2;")
                  ["xt" "txs" "table" "xtdb"]]
                 (read)))))))
 
+(t/deftest test-describe-table-psql
+  (when (psql-available?)
+    (xt/execute-tx tu/*node* [[:put-docs :foo {:xt/id 1, :name "Ivan", :joined #xt/date "2020-01-01", :score 1.5, :tags [1 2]}]])
+
+    (let [{:keys [exit out err]} (sh/sh "psql" "-X" "-A" "-h" "localhost" "-p" (str *port*) "xtdb" "-c" "\\d foo")
+          [title header & rows] (str/split-lines out)]
+      (t/is (= 0 exit))
+      (t/is (= "" err))
+      (t/is (= "Table \"public.foo\"" title))
+      (t/is (= ["Column" "Type" "Nullable"] (-> (str/split header #"\|" -1) (mapv [0 1 3]))))
+      (t/is (= [["_id" "bigint" ""]
+                ["_system_from" "timestamp with time zone" ""]
+                ["_system_to" "timestamp with time zone" ""]
+                ["_valid_from" "timestamp with time zone" ""]
+                ["_valid_to" "timestamp with time zone" ""]
+                ["joined" "date" ""]
+                ["name" "text" ""]
+                ["score" "double precision" ""]
+                ["tags" "bigint[]" ""]]
+               (for [row rows]
+                 (-> (str/split row #"\|" -1) (mapv [0 1 3]))))))))
+
 (t/deftest select-snapshot-token
   (with-open [conn (jdbc-conn)]
     (t/is (= [{:ts (basis/->time-basis-str {"xtdb" [nil]})}] (jdbc/execute! conn ["SELECT SNAPSHOT_TOKEN ts"]))
