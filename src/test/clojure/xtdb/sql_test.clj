@@ -2981,9 +2981,18 @@ UNION ALL
     (t/is (= [{:i 1}]
              (xt/q tu/*node* "SELECT i FROM range(array_lower(string_to_array('public', ','), 1), array_upper(string_to_array('public', ','), 1) + 1) AS xs(i)"))))
 
-  (t/testing "default column name is generated when no column projection"
-    (t/is (= [{:xt/column-2 ["a" "b" "c"]}]
-             (xt/q tu/*node* "SELECT * FROM string_to_array('a,b,c', ',') AS t"))))
+  (t/testing "an alias without a column list names the column"
+    (t/is (= [{:parts ["a" "b" "c"]}]
+             (xt/q tu/*node* "SELECT * FROM string_to_array('a,b,c', ',') AS parts")))
+
+    (t/is (= [{:parts ["a" "b"]}]
+             (xt/q tu/*node* "SELECT parts.parts FROM string_to_array('a,b', ',') parts")))
+
+    (xt/execute-tx tu/*node* [[:put-docs :docs {:xt/id 1, :parts 1}]])
+
+    (t/is (thrown-with-msg? Exception #"Ambiguous column reference: parts"
+                            (xt/q tu/*node* "SELECT parts FROM docs, string_to_array('a', ',') AS parts"))
+          "an alias matching another source's column makes a bare reference to it ambiguous, as in PostgreSQL"))
 
   (t/testing "multiple function sources in FROM"
     (t/is (= [{:a ["x" "y"], :b ["1" "2"]}]

@@ -5,6 +5,16 @@ title: Table functions
 <details>
 <summary>Changelog (last updated v2.2.2)</summary>
 
+v2.2.2: a scalar function's column in `FROM` is named after its table alias
+
+: A [scalar function in `FROM`](#scalar-functions-in-from) aliased without a column list names its column after the alias, as in PostgreSQL: `SELECT * FROM STRING_TO_ARRAY('a,b,c', ',') AS parts` returns a column `parts`.
+
+  Previously that column took a generated name, `_column_N`, and couldn't be referenced by name.
+
+  Upgrade steps: a client reading the generated `_column_N` key reads the alias instead, or names the column with a column list, `AS parts(p)`.
+
+  An alias that matches another source's column makes a bare reference to that column ambiguous, and a `SELECT *` over both fails as a duplicate column projection: give the alias a column list, or rename it.
+
 v2.2.2: a series's column is named after its table alias
 
 : A [series-generating function](#series-generating-functions) aliased without a column list names its column after the alias, as in PostgreSQL: `SELECT * FROM GENERATE_SERIES(1, 3) AS s` returns a column `s`.
@@ -82,7 +92,8 @@ SELECT s FROM GENERATE_SERIES(1, 3) AS s
 
 ## Scalar functions in FROM
 
-Any scalar function call (v2.2+) may be used as a table source, in which case its result is wrapped as a single-row table whose default column name is the function name.
+Any scalar function call (v2.2+) may be used as a table source, in which case its result is wrapped as a single-row table.
+Its column takes its name from the column list, `AS t(x)`, or, without one, from the table alias, as in PostgreSQL; an unaliased call's column gets a generated name.
 
 - `WITH ORDINALITY` is supported.
 - Aggregate functions are rejected with a clear error.
