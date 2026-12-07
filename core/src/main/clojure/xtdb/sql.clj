@@ -1402,6 +1402,13 @@
                   (list op last-l last-r)
                   leading))))))
 
+(defn- pg-like-expr [^ParserRuleContext op-ctx expr pattern]
+  (condp = (.getType (.getStart op-ctx))
+    SqlLexer/TILDE_TILDE (list 'like expr pattern)
+    SqlLexer/PG_NOT_LIKE (list 'not (list 'like expr pattern))
+    SqlLexer/PG_ILIKE (list 'ilike expr pattern)
+    SqlLexer/PG_NOT_ILIKE (list 'not (list 'ilike expr pattern))))
+
 (defrecord ExprPlanVisitor [env scope]
   SqlVisitor
   (visitSearchCondition [this ctx] (list* 'and (mapv (partial accept-visitor this) (.expr ctx))))
@@ -1562,8 +1569,10 @@
           (-> (.commonValueExpr ctx 1) (.accept this))))
 
   (visitNumericBitwiseNotExpr [this ctx]
-    (list 'bit_not
-          (-> (.commonValueExpr ctx) (.accept this))))
+    (let [operand (-> (.commonValueExpr ctx) (.accept this))]
+      (if (= SqlLexer/TILDE_TILDE (.getType (.op ctx)))
+        (list 'bit_not (list 'bit_not operand))
+        (list 'bit_not operand))))
 
   (visitConcatOrBitwiseExpr [this ctx]
     (list (condp = (.getType (.op ctx))
@@ -1742,6 +1751,16 @@
       (if (#{"!~" "!~*"} pro)
         (list 'not expr)
         expr)))
+
+  (visitPostgresLikePredicate [this ctx]
+    (pg-like-expr (.postgresLikeOperator ctx)
+                  (-> (.expr ctx) (.accept this))
+                  (-> (.likePattern ctx) (.accept this))))
+
+  (visitPostgresLikePredicatePart2 [{:keys [pt1] :as this} ctx]
+    (pg-like-expr (.postgresLikeOperator ctx)
+                  pt1
+                  (-> (.likePattern ctx) (.accept (dissoc this :pt1)))))
 
   (visitUriSchemeFunction [this ctx]
     (let [url (-> (.expr ctx) (.accept this))]

@@ -250,6 +250,7 @@ expr
     | expr 'NOT'? ('LIKE' | 'ILIKE') likePattern=commonValueExpr ('ESCAPE' likeEscape=commonValueExpr)? # LikePredicate
     | expr 'NOT'? 'LIKE_REGEX' xqueryPattern=commonValueExpr ('FLAG' xqueryOptionFlag=commonValueExpr)? # LikeRegexPredicate
     | expr postgresRegexOperator xqueryPattern=commonValueExpr # PostgresRegexPredicate
+    | expr postgresLikeOperator likePattern=commonValueExpr # PostgresLikePredicate
 
     // period predicates
     | expr 'OVERLAPS' expr # PeriodOverlapsPredicate
@@ -303,7 +304,7 @@ commonValueExpr
     | '-' commonValueExpr #UnaryMinusExpr
     | commonValueExpr (SOLIDUS | ASTERISK | PERCENT) commonValueExpr #NumericFactorExpr
     | commonValueExpr (PLUS | MINUS) commonValueExpr #NumericTermExpr
-    | TILDE commonValueExpr #NumericBitwiseNotExpr
+    | op=(TILDE | TILDE_TILDE) commonValueExpr #NumericBitwiseNotExpr
     | commonValueExpr op=(CONCAT | AMPERSAND | BITWISE_OR | BITWISE_XOR | BITWISE_SHIFT_LEFT | BITWISE_SHIFT_RIGHT) commonValueExpr #ConcatOrBitwiseExpr
 
     | parameterSpecification # ParamExpr
@@ -755,6 +756,7 @@ predicatePart2
     | 'NOT'? ('LIKE' | 'ILIKE') likePattern=commonValueExpr ('ESCAPE' likeEscape=commonValueExpr)? # LikePredicatePart2
     | 'NOT'? 'LIKE_REGEX' xqueryPattern=commonValueExpr ('FLAG' xqueryOptionFlag=commonValueExpr)? # LikeRegexPredicatePart2
     | postgresRegexOperator xqueryPattern=commonValueExpr # PostgresRegexPredicatePart2
+    | postgresLikeOperator likePattern=commonValueExpr # PostgresLikePredicatePart2
     | 'IS' 'NOT'? 'NULL' # NullPredicatePart2
     | 'IS' 'NOT'? 'DISTINCT' 'FROM' expr # DistinctFromPredicatePart2
     | compOp quantifier quantifiedComparisonPredicatePart3 # QuantifiedComparisonPredicatePart2
@@ -773,6 +775,7 @@ inPredicateValue
     ;
 
 postgresRegexOperator : '~' | '~*' | '!~' | '!~*' ;
+postgresLikeOperator : '~~' | '!~~' | '~~*' | '!~~*' ;
 
 quantifier : 'ALL' | 'SOME' | 'ANY' ;
 

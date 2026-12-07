@@ -51,6 +51,7 @@ LBRACE : '{' ;
 RBRACE : '}' ;
 CONCAT : '||' ;
 TILDE : '~' ;
+TILDE_TILDE : '~~' ;
 AMPERSAND : '&' ;
 
 PLUS : '+' ;
@@ -82,6 +83,9 @@ PG_CAST : '::' ;
 PG_REGEX_I : '~*' ;
 PG_NOT_REGEX : '!~' ;
 PG_NOT_REGEX_I : '!~*' ;
+PG_NOT_LIKE : '!~~' ;
+PG_ILIKE : '~~*' ;
+PG_NOT_ILIKE : '!~~*' ;
 
 ALL: 'ALL' ;
 ALTER : 'ALTER' ;

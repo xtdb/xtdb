@@ -102,6 +102,40 @@
     "foo.a !~ foo.b" '(not (like-regex f/a f/b ""))
     "foo.a !~* foo.b" '(not (like-regex f/a f/b "i"))))
 
+(t/deftest test-postgres-like-expr
+  (t/are [sql expected] (= expected (plan-expr-with-foo sql))
+    "foo.a ~~ 'foo%'" '(like f/a "foo%")
+    "foo.a !~~ foo.b" '(not (like f/a f/b))
+    "foo.a ~~* 'foo%'" '(ilike f/a "foo%")
+    "foo.a !~~* foo.b" '(not (ilike f/a f/b))
+
+    "foo.a ~~~foo.b" '(like f/a (bit_not f/b))
+    "foo.a !~~~foo.b" '(not (like f/a (bit_not f/b))))
+
+  (t/are [tilde-sql keyword-sql] (= (plan-expr-with-foo keyword-sql) (plan-expr-with-foo tilde-sql))
+    "CASE foo.a WHEN ~~ 'x%' THEN 1 END" "CASE foo.a WHEN LIKE 'x%' THEN 1 END"
+    "CASE foo.a WHEN !~~ 'x%' THEN 1 END" "CASE foo.a WHEN NOT LIKE 'x%' THEN 1 END"
+    "CASE foo.a WHEN ~~* 'x%' THEN 1 END" "CASE foo.a WHEN ILIKE 'x%' THEN 1 END"
+    "CASE foo.a WHEN !~~* 'x%' THEN 1 END" "CASE foo.a WHEN NOT ILIKE 'x%' THEN 1 END"))
+
+(t/deftest test-tilde-tokens-dont-fuse
+  (t/are [sql expected] (= expected (plan-expr-with-foo sql))
+    "~~foo.a" '(bit_not (bit_not f/a))
+    "~~~foo.a" '(bit_not (bit_not (bit_not f/a)))
+
+    "foo.a ~ ~foo.b" '(like-regex f/a (bit_not f/b) "")
+    "foo.a ~ ~~foo.b" '(like-regex f/a (bit_not (bit_not f/b)) "")
+    "foo.a ~*~foo.b" '(like-regex f/a (bit_not f/b) "i")
+    "foo.a !~ ~foo.b" '(not (like-regex f/a (bit_not f/b) ""))
+    "foo.a !~*~foo.b" '(not (like-regex f/a (bit_not f/b) "i")))
+
+  (t/is (= (plan-expr-with-foo "foo.a != ~foo.b")
+           (plan-expr-with-foo "foo.a !=~foo.b"))))
+
+(t/deftest test-postgres-like-query
+  (t/is (= [{:like true, :not-ilike false, :not-ilike-other true, :not-not 5}]
+           (xt/q tu/*node* "SELECT 'abc' ~~ 'a%' AS \"like\", 'ABC' !~~* 'a%' AS not_ilike, 'xyz' !~~* 'a%' AS not_ilike_other, ~~5 AS not_not"))))
+
 (defn pg-regex-query [val op pattern]
   (let [query (format "SELECT ('%s' %s '%s') as match" val op pattern)
         [{:keys [match]}] (xt/q tu/*node* query)]
