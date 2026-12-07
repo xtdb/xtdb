@@ -2923,6 +2923,30 @@ UNION ALL
             {:xt/id 1, :x 3}]
            (-> (xt/q tu/*node* "SELECT _id, x FROM foo, generate_series(start, end) xs (x)")))))
 
+(t/deftest series-aliased-without-column-list-names-its-column-after-the-alias
+  (t/is (= [{:s 1} {:s 2} {:s 3}]
+           (xt/q tu/*node* "SELECT s FROM generate_series(1, 3) s")))
+
+  (t/is (= [{:s 1} {:s 2}]
+           (xt/q tu/*node* "SELECT * FROM pg_catalog.generate_series(1, 2) AS s")))
+
+  (t/is (= [{:s 1} {:s 2}]
+           (xt/q tu/*node* "SELECT s.s FROM range(1, 3) s")))
+
+  (t/is (= [{:x 1} {:x 2}]
+           (xt/q tu/*node* "SELECT * FROM generate_series(1, 2) s(x)"))
+        "a column list still names the column")
+
+  (t/is (= [{:s 1, :xt/column-2 1} {:s 2, :xt/column-2 2}]
+           (xt/q tu/*node* "SELECT * FROM generate_series(1, 2) WITH ORDINALITY AS s"))
+        "the ordinality column keeps its generated name")
+
+  (xt/execute-tx tu/*node* [[:put-docs :spans {:xt/id 1, :lo 1, :hi 2}]])
+
+  (t/is (thrown-with-msg? Exception #"Ambiguous column reference: lo"
+                          (xt/q tu/*node* "SELECT lo FROM spans, generate_series(spans.lo, spans.hi) AS lo"))
+        "an alias matching another source's column makes a bare reference to it ambiguous, as in PostgreSQL"))
+
 (t/deftest test-function-as-from-source
   (t/testing "scalar function as FROM-clause table source produces single row"
     (t/is (= [{:val ["a" "b" "c"]}]
