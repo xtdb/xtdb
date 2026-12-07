@@ -1400,6 +1400,24 @@ VALUES(1, OBJECT (foo: OBJECT(bibble: true), bar: OBJECT(baz: 1001)))"]])
                             (java.net.URI. "HTTP://Example.com/x/../b") (java.net.URI. "HTTP://Example.com/x/../b")]))
         "in-process params, nested"))
 
+(deftest uri-ordering-agrees-with-order-by
+  (xt/execute-tx tu/*node* [[:put-docs :docs
+                             {:xt/id 1, :u (java.net.URI. "http://h/😀")}
+                             {:xt/id 2, :u (java.net.URI. "http://h/a")}
+                             {:xt/id 3, :u (java.net.URI. "http://h/！")}]])
+  (tu/flush-block! tu/*node*)
+
+  (t/is (= [{:xt/id 2} {:xt/id 3} {:xt/id 1}]
+           (xt/q tu/*node* "SELECT _id FROM docs ORDER BY u")))
+
+  (t/is (= [{:l 2, :r 1} {:l 2, :r 3} {:l 3, :r 1}]
+           (xt/q tu/*node* "SELECT a._id AS l, b._id AS r FROM docs a, docs b WHERE a.u < b.u ORDER BY l, r")))
+
+  (t/is (= [{:xt/id 3}]
+           (xt/q tu/*node* ["SELECT _id FROM docs WHERE u BETWEEN ? AND ?"
+                            (java.net.URI. "http://h/b") (java.net.URI. "http://h/￿")]))
+        "after a flush, so the scan's metadata is consulted"))
+
 (deftest uri-equality-agrees-with-joins-on-a-non-normal-spelling
   (with-open [docs (Relation. tu/*allocator*
                               (doto (LinkedHashMap.)

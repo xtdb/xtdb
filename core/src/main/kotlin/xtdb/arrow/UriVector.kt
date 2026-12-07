@@ -43,8 +43,6 @@ class UriVector(override val inner: Utf8Vector) : ExtensionVector() {
         strs.forEach { if (it == null) writeNull() else writeObject(parse(it)) }
     }
 
-    override fun writeValue0(v: ValueReader) = writeObject(v.readObject())
-
     override fun openSlice(al: BufferAllocator) = UriVector(inner.openSlice(al))
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other is UriVector) equiBytes(this, other) else null

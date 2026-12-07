@@ -12,6 +12,7 @@
            (com.github.benmanes.caffeine.cache Cache Caffeine)
            (java.lang NumberFormatException)
            (java.math RoundingMode)
+           (java.net URI)
            (java.nio ByteBuffer)
            (java.nio.charset StandardCharsets)
            (java.time Duration Instant InstantSource LocalDate LocalDateTime LocalTime OffsetDateTime ZoneId ZoneOffset ZonedDateTime)
@@ -386,7 +387,7 @@
 (def ^:private col-type->rw-fn
   '{:bool Boolean, :i8 Byte, :i16 Short, :i32 Int, :i64 Long, :f32 Float, :f64 Double,
     :timestamp-tz Long, :timestamp-local Long, :duration Long
-    :utf8 Bytes, :varbinary Bytes, :keyword Bytes, :uuid Bytes
+    :utf8 Bytes, :varbinary Bytes, :keyword Bytes, :uuid Bytes, :uri Bytes
 
     :list Object, :set Object, :struct Object :transit Object})
 
@@ -398,7 +399,7 @@
 
 (doseq [k [:bool :i8 :i16 :i32 :i64 :f32 :f64
            :timestamp-tz :timestamp-local :duration
-           :utf8 :varbinary :uuid :keyword :transit]
+           :utf8 :varbinary :uuid :keyword :uri :transit]
         :let [rw-fn (col-type->rw-fn k)]]
   (defmethod read-value-code k [_ & args] `(~(symbol (str ".read" rw-fn)) ~@args))
   (defmethod write-value-code k [_ & args] `(~(symbol (str ".write" rw-fn)) ~@args)))
@@ -864,7 +865,7 @@
   {:return-type #xt/type :bool
    :->call-code #(do `(== ~@%))})
 
-(doseq [col-type #{:varbinary :utf8 :uuid}]
+(doseq [col-type #{:varbinary :utf8 :uuid :uri}]
   (defmethod codegen-call [:=== col-type col-type] [_]
     {:return-type #xt/type :bool
      :->call-code #(do `(.equals ~@%))}))
@@ -1947,6 +1948,7 @@
         "f64" (.readDouble vb)
         "bool" (.readBoolean vb)
         "utf8" (buf->str (.readBytes vb))
+        "uri" (URI/create (buf->str (.readBytes vb)))
         (resolve-value (.readObject vb))))
 
     (instance? ValueReader v)

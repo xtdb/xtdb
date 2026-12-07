@@ -60,6 +60,27 @@
                                   {:x (URI. "http://h/a"), :y (URI. "http://h/A")}
                                   {:x (URI. "http://h:080/"), :y (URI. "http://h:80/")}]))))
 
+(t/deftest test-uri-is-never-equal-to-a-string
+  (t/is (= [false] (et/project '(== x y) [{:x (URI. "http://a"), :y "http://a"}])))
+  (t/is (= [false] (et/project '(== y x) [{:x (URI. "http://a"), :y "http://a"}]))))
+
+(t/deftest test-cast-struct-to-text-prints-its-uris
+  (t/is (= "{\"u\" #xt/uri \"http://a/b\"}"
+           (et/project1 '(cast {:u #xt/uri "http://a/b"} #xt/type :utf8) {}))))
+
+(t/deftest test-uri-ordering-compares-utf8-bytes
+  (let [rows [{:x (URI. "http://a"), :y (URI. "http://b")}
+              {:x (URI. "http://b"), :y (URI. "http://a")}
+              {:x (URI. "HTTP://A"), :y (URI. "http://a")}
+              ;; UTF-16 code units order these the other way round
+              {:x (URI. "http://h/！"), :y (URI. "http://h/😀")}]]
+    (t/is (= [true false false true] (et/project '(< x y) rows)))
+    (t/is (= [true false true true] (et/project '(<= x y) rows)))
+    (t/is (= [false true false false] (et/project '(> x y) rows)))
+    (t/is (= [false true true false] (et/project '(>= x y) rows)))
+    (t/is (= [#xt/uri "http://b" #xt/uri "http://b" #xt/uri "http://a" #xt/uri "http://h/😀"]
+             (et/project '(greatest x y) rows)))))
+
 (t/deftest test-cast-rejects-malformed-uri
   (t/is (anomalous? [:incorrect :xtdb/malformed-uri]
                     (et/project1 '(cast "http://a b" #xt/type :uri) {}))))
