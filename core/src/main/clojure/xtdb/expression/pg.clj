@@ -64,9 +64,10 @@
   {:return-type #xt/type :i32
    :->call-code first})
 
-(defmethod expr/codegen-cast [:int :regclass] [_]
-  {:return-type #xt/type :regclass
-   :->call-code first})
+(doseq [oid-type [:int :oid]]
+  (defmethod expr/codegen-cast [oid-type :regclass] [_]
+    {:return-type #xt/type :regclass
+     :->call-code first}))
 
 (defn find-proc [proc-name]
   (or (some (comp :oid info/procs) (symbol-names proc-name))
@@ -88,9 +89,10 @@
   {:return-type #xt/type :i32
    :->call-code first})
 
-(defmethod expr/codegen-cast [:int :regproc] [_]
-  {:return-type #xt/type :regproc
-   :->call-code first})
+(doseq [oid-type [:int :oid]]
+  (defmethod expr/codegen-cast [oid-type :regproc] [_]
+    {:return-type #xt/type :regproc
+     :->call-code first}))
 
 ;;; oid casts
 
@@ -157,10 +159,11 @@
 
 ;;; pg_indexam_has_property
 
-(defmethod expr/codegen-call [:pg_indexam_has_property :int :utf8] [_]
-  {:return-type #xt/type :null
-   :->call-code (fn [[_am-code _property-code]]
-                  nil)})
+(doseq [oid-type [:int :oid]]
+  (defmethod expr/codegen-call [:pg_indexam_has_property oid-type :utf8] [_]
+    {:return-type #xt/type :null
+     :->call-code (fn [[_am-code _property-code]]
+                    nil)}))
 
 ;; one search path and no temp schemas: every type is visible, and no schema is another session's temp schema.
 (doseq [oid-type [:int :oid]]

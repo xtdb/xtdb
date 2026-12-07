@@ -2,6 +2,21 @@
 title: XTDB Data Types
 ---
 
+<details>
+<summary>Changelog (last updated v2.2.2)</summary>
+
+v2.2.2: `pg_catalog`'s OID columns are `OID`
+
+: The OID columns of the `pg_catalog` tables — `pg_class.oid`, `pg_class.relnamespace`, `pg_attribute.attrelid`, `pg_attribute.atttypid`, `pg_type.oid` and the rest — have type [`OID`](#other-scalar-types), as in PostgreSQL.
+
+  Previously they were `INT4`.
+  Comparing one with an `oid[]` array (`c.oid = ANY ($1::oid[])`) matched no rows, and clients that type their introspection queries by PostgreSQL's catalog read the wrong type.
+
+  Upgrade: over pgwire these columns report type `oid` (26) rather than `int4` (23).
+  From Clojure, `xt/q` returns them as `xtdb.types.Oid` rather than integers: `(.-oid o)` gives the integer, or cast in SQL with `::int`.
+
+</details>
+
 The following types are available within XTDB:
 
 ## Numeric Types
@@ -225,6 +240,12 @@ When casting to/from intervals from other types, the following rules apply:
     `$mytag$…​$mytag$`
 
     Any value may be cast to `TEXT` (v2.2+) — composite types (lists, sets, structs) render as their canonical textual representation.
+
+`OID`
+: a PostgreSQL object identifier, an unsigned 32-bit integer.
+  The OID columns of the `pg_catalog` tables have this type.
+  An `OID` casts to and from `INT`, and equals the `INT` with the same 32 bits.
+  Over pgwire, a result column mixing `OID`s with integers, such as `coalesce(t.typelem, 0)`, has type `oid`, as in PostgreSQL.
 
 `URI`
 : e.g. `URI 'https://xtdb.com'`

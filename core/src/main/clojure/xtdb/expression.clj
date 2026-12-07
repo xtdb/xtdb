@@ -421,6 +421,7 @@
 
 (defmethod write-value-code :time-local [_ & args] `(.writeLong ~@args))
 
+(defmethod read-value-code :oid [_ & args] `(.readInt ~@args))
 (defmethod write-value-code :oid [_ & args] `(.writeInt ~@args))
 
 (doseq [[k tag] {:interval Interval :decimal BigDecimal}]

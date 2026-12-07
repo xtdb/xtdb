@@ -3,6 +3,7 @@
             [xtdb.test-util :as tu])
   (:import (java.nio ByteBuffer)
            (java.time LocalDate)
+           (xtdb.api.error Incorrect)
            (xtdb.pgwire PgType PgType$Oids PgType$PgOid)
            (xtdb.types Oid)))
 
@@ -68,3 +69,13 @@
                         (let [bb (ByteBuffer/allocate 36)]
                           (doseq [i [1 0 26 2 1 4 16386 4 -1]] (.putInt bb (int i)))
                           (.array bb))))))
+
+(t/deftest test-pg-oid-reads-an-integer-leg-over-the-oid-input-range
+  (with-open [rdr (tu/open-vec #xt/type #{:oid :i64} [(Oid. -1) 0 -1 4294967295 4294967296])]
+    (let [pg-type (PgType/fromVectorType (.getType rdr))
+          w (.textWriter pg-type rdr)
+          vr (.valueReader rdr)
+          write #(String. ^bytes (.write w {} (.next vr)))]
+      (t/is (= PgType$PgOid/INSTANCE pg-type))
+      (t/is (= ["4294967295" "0" "4294967295" "4294967295"] (vec (repeatedly 4 write))))
+      (t/is (thrown-with-msg? Incorrect #"OID out of range: 4294967296" (write))))))

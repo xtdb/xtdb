@@ -875,7 +875,7 @@ VALUES(1, OBJECT (foo: OBJECT(bibble: true), bar: OBJECT(baz: 1001)))"]])
   ;; bar exists - hence the seed tx ahead of the rows that carry the oid as data
   (xt/execute-tx tu/*node* [[:put-docs :bar {:xt/id 0, :col 0}]])
 
-  (let [oid (-> (xt/q tu/*node* "SELECT oid FROM pg_catalog.pg_class WHERE relname = 'bar'")
+  (let [oid (-> (xt/q tu/*node* "SELECT oid::int AS oid FROM pg_catalog.pg_class WHERE relname = 'bar'")
                 first :oid)]
     (xt/execute-tx tu/*node* [[:put-docs :bar {:xt/id 1, :col oid}]
                               [:put-docs :bar {:xt/id 2, :col 1111}]])

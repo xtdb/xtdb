@@ -35,7 +35,8 @@
            (xtdb.api DataSource$ConnectionBuilder PasswordHash Xtdb$Connection)
            xtdb.api.error.Fault
            xtdb.api.log.SourceMessage$FlushBlock
-           xtdb.pgwire.Server))
+           xtdb.pgwire.Server
+           xtdb.types.Oid))
 
 (set! *warn-on-reflection* false) ; gagh! lazy. don't do this.
 (set! *unchecked-math* false)
@@ -389,6 +390,14 @@
             (testing "json parses to expected clj value (as string for temporal types)"
               (let [clj-value (.getObject rs 1)]
                 (is (= clj clj-value) "parsed value should = :clj")))))))))
+
+(deftest json-representation-of-an-oid-test
+  (with-open [conn (jdbc-conn)]
+    (jdbc/execute! conn ["SET FALLBACK_OUTPUT_FORMAT = 'json'"])
+    (t/is (= [{:s {"oid" 23, "reg" 23}}]
+             (jdbc/execute! conn ["SELECT {oid: t.oid, reg: t.oid::regclass} s FROM pg_type t WHERE t.typname = 'int4'"]
+                            {:builder-fn result-set/as-unqualified-maps}))
+          "an oid nested in a struct goes out as its number")))
 
 (defn check-server-resources-freed [server]
   (testing "accept socket"
@@ -2202,7 +2211,7 @@
 (deftest test-transit-param
   (with-open [node (xtn/start-node)]
     (t/testing "pgwire metadata query"
-      (t/is (= [{:oid 16384, :typname "transit"}]
+      (t/is (= [{:oid (Oid. 16384), :typname "transit"}]
                (xt/q node ["
 SELECT t.oid, t.typname
 FROM pg_catalog.pg_type t
@@ -2270,7 +2279,7 @@ ORDER BY t.oid DESC LIMIT 1"
     (with-open [conn (jdbc-conn)]
       (jdbc/execute! conn ["BEGIN READ WRITE"])
       (try
-        (t/is (= [{:oid 20, :typname "int8"}]
+        (t/is (= [{:oid (Oid. 20), :typname "int8"}]
                  (q conn [sql "int8"]))
               (str "pgjdbc " pgjdbc-version "'s type-by-name lookup"))
         (finally
@@ -2486,7 +2495,7 @@ ORDER BY t.oid DESC LIMIT 1"
                                                              FROM pg_catalog.pg_type s
                                                              WHERE s.typrelid <> 0 AND s.oid = t.typelem))")
               rs (.executeQuery stmt)]
-    (t/is (= [{"arr" "_int4"}]
+    (t/is (= [{"arr" "_oid"}]
              (result-metadata stmt)
              (result-metadata rs)))
 

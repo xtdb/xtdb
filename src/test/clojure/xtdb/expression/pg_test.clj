@@ -11,7 +11,7 @@
   "The oid pg_class reports for a table. Resolved rather than hardcoded: it is allocated when the
    catalog first sees the table, so a literal would pin the order the tests happened to create them in."
   [relname]
-  (-> (xt/q tu/*node* (format "SELECT oid FROM pg_catalog.pg_class WHERE relname = '%s'" relname))
+  (-> (xt/q tu/*node* (format "SELECT oid::int AS oid FROM pg_catalog.pg_class WHERE relname = '%s'" relname))
       first :oid))
 
 (t/deftest test-oid
@@ -76,6 +76,36 @@
                                    (-1)::oid <> -1 AS neg_bigint_ne,
                                    (-1)::oid = CAST(-1 AS INTEGER) AS int_eq,
                                    (-1)::oid = 4294967295 AS bigint_eq"))))
+
+(t/deftest test-catalog-oid-columns-are-oids
+  (xt/submit-tx tu/*node* [[:sql "INSERT INTO foo (_id) VALUES (1)"]])
+
+  (let [oid (->table-oid "foo")]
+    (t/is (= [{:oid (Oid. oid), :relam (Oid. 2)}]
+             (xt/q tu/*node* "SELECT oid, relam FROM pg_catalog.pg_class WHERE relname = 'foo'")))
+
+    (t/is (= [{:nspname "public"}]
+             (xt/q tu/*node* "SELECT n.nspname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'foo'"))
+          "oid joins oid")
+
+    (t/is (= [{:oid (Oid. oid)}]
+             (xt/q tu/*node* (format "SELECT c.oid FROM pg_catalog.pg_class c WHERE c.oid = ANY (ARRAY[%d]::oid[])" oid)))
+          "= ANY an oid array (#6597)")
+
+    (t/is (= [{:v (RegClass. oid), :name "foo"}]
+             (xt/q tu/*node* "SELECT c.oid::pg_catalog.regclass v, c.oid::pg_catalog.regclass::pg_catalog.text name
+                              FROM pg_catalog.pg_class c WHERE c.relname = 'foo'"))
+          "psql's \\d spells a table's name this way"))
+
+  (t/is (= [{:v (RegProc. 1989914641), :name "array_in"}]
+           (xt/q tu/*node* "SELECT p.oid::regproc v, p.oid::regproc::text name FROM pg_catalog.pg_proc p WHERE p.proname = 'array_in'")))
+
+  (t/is (= [{:v (Oid. 1)}]
+           (xt/q tu/*node* "SELECT (ARRAY[1]::oid[])[1] v"))
+        "an element of an oid array (#6597)")
+
+  (t/is (= [{}]
+           (xt/q tu/*node* "SELECT pg_indexam_has_property(relam, 'can_order') v FROM pg_catalog.pg_class WHERE relname = 'foo'"))))
 
 (t/deftest test-col-description
   (t/testing "col_description returns NULL (stub - XTDB doesn't support comments yet)"

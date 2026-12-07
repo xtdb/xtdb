@@ -9,7 +9,8 @@
             [xtdb.test-util :as tu]
             [xtdb.time :as time])
   (:import xtdb.api.Xtdb
-           xtdb.arrow.Relation))
+           xtdb.arrow.Relation
+           xtdb.types.Oid))
 
 (t/use-fixtures :each tu/with-mock-clock tu/with-allocator tu/with-node)
 
@@ -142,7 +143,7 @@
                    :attgenerated "",
                    :attnotnull false,
                    :attlen attlen,
-                   :atttypid atttypeid,
+                   :atttypid (Oid. atttypeid),
                    :attnum attnum,
                    :attname attname,
                    :attisdropped false}))
@@ -157,7 +158,7 @@
 (deftest an-oid-columns-attlen-is-4
   (xt/execute-tx tu/*node* [[:sql "INSERT INTO docs (_id, o) VALUES (1, 16386::oid)"]])
 
-  (t/is (= [{:atttypid 26, :attlen 4}]
+  (t/is (= [{:atttypid (Oid. 26), :attlen 4}]
            (xt/q tu/*node* "SELECT atttypid, attlen FROM pg_attribute WHERE attname = 'o'"))))
 
 (deftest test-pg-tables
@@ -185,10 +186,10 @@
 
   (let [{beanie "beanie", baseball "baseball", txs "txs"} (->table-oids)]
     (t/is (= #{{:relkind "r",
-              :relnamespace 1106696632,
+              :relnamespace (Oid. 1106696632),
               :oid baseball,
               :relname "baseball",
-              :relam 2,
+              :relam (Oid. 2),
               :relchecks 0,
               :relhasindex true,
               :relhasrules false,
@@ -196,16 +197,16 @@
               :relrowsecurity false,
               :relforcerowsecurity false,
               :relispartition false,
-              :reltablespace 0,
-              :reloftype 0,
+              :reltablespace (Oid. 0),
+              :reloftype (Oid. 0),
               :relpersistence "p",
               :relreplident "d",
-              :reltoastrelid 0}
+              :reltoastrelid (Oid. 0)}
              {:relkind "r",
-              :relnamespace 683075021,
+              :relnamespace (Oid. 683075021),
               :oid txs,
               :relname "txs",
-              :relam 2,
+              :relam (Oid. 2),
               :relchecks 0,
               :relhasindex true,
               :relhasrules false,
@@ -213,16 +214,16 @@
               :relrowsecurity false,
               :relforcerowsecurity false,
               :relispartition false,
-              :reltablespace 0,
-              :reloftype 0,
+              :reltablespace (Oid. 0),
+              :reloftype (Oid. 0),
               :relpersistence "p",
               :relreplident "d",
-              :reltoastrelid 0}
+              :reltoastrelid (Oid. 0)}
              {:relkind "r",
-              :relnamespace 1106696632,
+              :relnamespace (Oid. 1106696632),
               :oid beanie,
               :relname "beanie",
-              :relam 2,
+              :relam (Oid. 2),
               :relchecks 0,
               :relhasindex true,
               :relhasrules false,
@@ -230,11 +231,11 @@
               :relrowsecurity false,
               :relforcerowsecurity false,
               :relispartition false,
-              :reltablespace 0,
-              :reloftype 0,
+              :reltablespace (Oid. 0),
+              :reloftype (Oid. 0),
               :relpersistence "p",
               :relreplident "d",
-              :reltoastrelid 0}}
+              :reltoastrelid (Oid. 0)}}
            (set (xt/q tu/*node*
                       "SELECT reltablespace, reloftype, relhastriggers, relchecks, relpersistence, relhasrules, relispartition, relname, relforcerowsecurity, oid, relnamespace, relreplident, relhasindex, reltoastrelid, relkind, relam, relrowsecurity
                        FROM pg_catalog.pg_class
@@ -258,13 +259,13 @@
                                        [11112 "duration"]
                                        [11113 "uri"]]]
                     {:typtypmod -1,
-                     :oid oid,
+                     :oid (Oid. oid),
                      :typtype "b",
-                     :typowner 1376455703,
+                     :typowner (Oid. 1376455703),
                      :typnotnull false,
                      :typname typname,
-                     :typnamespace 2125819141,
-                     :typbasetype 0}))
+                     :typnamespace (Oid. 2125819141),
+                     :typbasetype (Oid. 0)}))
              (set (->> results
                     (map #(select-keys % [:oid :typname :typnamespace :typowner :typtype :typbasetype :typnotnull :typtypmod]))))))
 
@@ -272,7 +273,7 @@
              (->> results (map :typcategory) set)))
 
     (t/testing "typarray roundtrips through typelem"
-      (let [array-elem-types (filter (comp not zero? :typarray) results)
+      (let [array-elem-types (remove (comp #{(Oid. 0)} :typarray) results)
             types-by-oid (-> (group-by :oid results)
                            (update-vals first))]
         (t/is (seq array-elem-types))
@@ -305,7 +306,7 @@
   (t/is (= [{:column-name "_id"}]
            (xt/q tu/*node* "SELECT column_name FROM information_schema.columns ORDER BY column_name LIMIT 1")))
 
-  (t/is (= [{:attname "_id", :attrelid (apply min (vals (->table-oids)))}]
+  (t/is (= [{:attname "_id", :attrelid (Oid. (apply min (map #(.-oid ^Oid %) (vals (->table-oids)))))}]
            (xt/q tu/*node* "SELECT attname, attrelid FROM pg_attribute ORDER BY attname, attrelid LIMIT 1")))
 
   (t/is (= [{:table-name "baseball",
@@ -359,18 +360,18 @@
         "cols that don't exist don't error/projected as nulls/absents"))
 
 (deftest test-pg-namespace
-  (t/is (= #{{:nspowner 1376455703,
-              :oid 1980112537,
+  (t/is (= #{{:nspowner (Oid. 1376455703),
+              :oid (Oid. 1980112537),
               :nspname "information_schema"}
-             {:nspowner 1376455703,
-              :oid 2125819141,
+             {:nspowner (Oid. 1376455703),
+              :oid (Oid. 2125819141),
               :nspname "pg_catalog"}
-             {:nspowner 1376455703,
-              :oid 1106696632,
+             {:nspowner (Oid. 1376455703),
+              :oid (Oid. 1106696632),
               :nspname "public"}
-             {:oid 683075021,
+             {:oid (Oid. 683075021),
               :nspname "xt",
-              :nspowner 1376455703}}
+              :nspowner (Oid. 1376455703)}}
            (set (xt/q tu/*node*
                       "SELECT oid, nspname, nspowner, nspacl
                        FROM pg_catalog.pg_namespace")))))
@@ -419,10 +420,11 @@
                 (fn [typ]
                   (-> typ
                       (select-keys [:oid :typname :typoutput :typreceive :typsend :typinput])
+                      (update :oid #(Oid. %))
                       (assoc :xt/column-9 []
-                             :xt/column-7 (:typelem typ)
+                             :xt/column-7 (Oid. (:typelem typ))
                              ;; nasty hack to get this exception to work
-                             :xt/column-8 (if (= "tstz-range" (:typname typ)) 1184 0))))
+                             :xt/column-8 (if (= "tstz-range" (:typname typ)) (Oid. 1184) 0))))
                 (i-s/pg-type)))
         results (set
                  (xt/q tu/*node* "

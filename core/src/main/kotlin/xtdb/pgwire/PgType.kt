@@ -877,11 +877,19 @@ sealed class PgType(
         typreceive = "oidrecv",
         typarray = 1028,
     ) {
+        // an integer leg is read over oid's input range, as `oidin` reads digits: a negative keeps its 32 bits
+        private fun RowValueReader.readOid(): Int {
+            val v = readAsLong()
+            if (v < Int.MIN_VALUE || v > 0xFFFF_FFFFL)
+                throw Incorrect("OID out of range: $v", "xtdb.pgwire/oid-out-of-range", mapOf("value" to v))
+            return v.toInt()
+        }
+
         override fun writeBinary(env: PgSessionEnv, col: VectorReader, rdr: RowValueReader): ByteArray =
-            ByteBuffer.allocate(typlen).putInt(rdr.readInt()).array()
+            ByteBuffer.allocate(typlen).putInt(rdr.readOid()).array()
 
         override fun writeText(env: PgSessionEnv, col: VectorReader, rdr: RowValueReader): ByteArray =
-            utf8(Integer.toUnsignedString(rdr.readInt()))
+            utf8(Integer.toUnsignedString(rdr.readOid()))
     }
 
     data object RegClass : PgType(
@@ -1105,6 +1113,7 @@ sealed class PgType(
             pgTypes.isEmpty() -> Null
             pgTypes.size == 1 -> pgTypes.first()
             pgTypes.all { it in INTS } -> Int8
+            pgTypes.all { it == PgOid || it in INTS } -> PgOid
             pgTypes.all { it in FLOATS } -> Float8
             pgTypes.all { it in INT_ARRAYS } -> Int8s
             else -> Default

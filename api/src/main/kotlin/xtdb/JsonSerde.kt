@@ -31,6 +31,9 @@ import java.time.temporal.Temporal
 import java.util.*
 import xtdb.api.TableRef
 import xtdb.time.Interval
+import xtdb.types.Oid
+import xtdb.types.RegClass
+import xtdb.types.RegProc
 import xtdb.util.requiringResolve
 
 private val PR_STR by lazy { requiringResolve("clojure.core/pr-str") }
@@ -73,6 +76,9 @@ object AnySerde : KSerializer<Any> {
         is Duration -> JsonPrimitive(toString())
         is Interval -> JsonPrimitive(toString())
         is TableRef -> toJsonLdElement()
+        is Oid -> JsonPrimitive(Integer.toUnsignedLong(oid))
+        is RegClass -> JsonPrimitive(Integer.toUnsignedLong(oid))
+        is RegProc -> JsonPrimitive(Integer.toUnsignedLong(oid))
         is Throwable -> toSimpleJsonElement()
         else -> throw Incorrect("unknown type: ${this.javaClass.name}")
     }
