@@ -72,10 +72,10 @@ internal class LocalStorage(
 
     override suspend fun getRecordBatch(key: Path, idx: Int): ArrowRecordBatch {
         recordBatchRequests?.increment()
-        val path = rootPath.resolve(key).orThrowIfMissing(key)
+        val path = rootPath.resolve(key)
 
         val footer = arrowFooterCache.get(key) { _, _ ->
-            completedFuture(path.openReadableChannel().use { it.readArrowFooter() })
+            completedFuture(path.orThrowIfMissing(key).openReadableChannel().use { it.readArrowFooter() })
         }.asDeferred().await()
 
         val arrowBlock = footer.recordBatches.getOrNull(idx)

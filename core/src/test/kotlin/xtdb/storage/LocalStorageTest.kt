@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import xtdb.api.storage.Storage
@@ -16,6 +17,7 @@ import xtdb.arrow.VectorType.Companion.I32
 import xtdb.arrow.VectorType.Companion.ofType
 import xtdb.cache.MemoryCache
 import xtdb.util.asPath
+import kotlinx.coroutines.runBlocking
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Files.createTempDirectory
@@ -53,6 +55,13 @@ class LocalStorageTest : PartitionedStorageTest() {
         localBufferPool.close()
         memoryCache.close()
         allocator.close()
+    }
+
+    @Test
+    fun `record-batch reads of a missing object fail as missing`() {
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { localBufferPool.getRecordBatch("missing-object".asPath, 0) }
+        }
     }
 
     @Test
