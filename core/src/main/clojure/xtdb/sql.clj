@@ -27,7 +27,7 @@
            (org.apache.arrow.vector.types.pojo Field)
            (org.apache.commons.codec.binary Hex)
            (xtdb.tx TxOp$PatchDocs TxOp$PutDocs)
-           (xtdb.antlr Sql$CommonValueExpr0Context Sql$DirectlyExecutableStatementContext Sql$DynamicParameterContext Sql$FunctionCallContext Sql$XtqlQueryContext Sql$GroupByClauseContext Sql$HavingClauseContext Sql$JoinSpecificationContext Sql$JoinTypeContext Sql$ObjectNameAndValueContext Sql$OrderByClauseContext Sql$QualifiedOperatorContext Sql$QualifiedRenameColumnContext Sql$QuerySpecificationContext Sql$QueryTailContext Sql$RenameColumnContext Sql$RowValueListContext Sql$SearchedWhenClauseContext Sql$SelectClauseContext Sql$SetClauseContext Sql$SimpleWhenClauseContext Sql$SortSpecificationContext Sql$SortSpecificationListContext Sql$WhenOperandContext Sql$WhereClauseContext Sql$WithTimeZoneContext Sql$WrappedExprContext SqlLexer SqlVisitor)
+           (xtdb.antlr Sql$CommonValueExpr0Context Sql$DirectlyExecutableStatementContext Sql$DynamicParameterContext Sql$FunctionCallContext Sql$XtqlQueryContext Sql$GroupByClauseContext Sql$HavingClauseContext Sql$JoinSpecificationContext Sql$JoinTypeContext Sql$ObjectNameAndValueContext Sql$OrderByClauseContext Sql$QualifiedOperatorContext Sql$QualifiedRenameColumnContext Sql$QuerySpecificationContext Sql$QueryTailContext Sql$RenameColumnContext Sql$RowValueListContext Sql$SearchedWhenClauseContext Sql$SelectClauseContext Sql$SetClauseContext Sql$SimpleWhenClauseContext Sql$SortSpecificationContext Sql$SortSpecificationListContext Sql$AggregateFilterClauseContext Sql$WhenOperandContext Sql$WhereClauseContext Sql$WithTimeZoneContext Sql$WrappedExprContext SqlLexer SqlVisitor)
            (xtdb.arrow RelationReader VectorReader)
            (xtdb.query DmlCacheKey ParsedStatement$Dml SqlParser SqlPlanner)
            (xtdb.xtql QueryWithParams)
@@ -1430,6 +1430,42 @@
       (.postgresLikeOperator op-ctx) (pg-like-expr (.postgresLikeOperator op-ctx) lhs rhs)
       (.CONCAT op-ctx) (list 'concat lhs rhs))))
 
+(defn- plan-array-agg!
+  [{{:keys [!id-count]} :env, :keys [^Map !aggs scope], :as expr-visitor}
+   ^ParserRuleContext expr-ctx ^Sql$SortSpecificationListContext sort-spec-list-ctx ^Sql$AggregateFilterClauseContext filter-ctx
+   {:keys [skip-nulls?]}]
+  (let [agg-sym (-> (->col-sym (str "_array_agg_out" (swap! !id-count inc)))
+                    (vary-meta assoc :agg-out-sym? true))
+        agg-visitor (assoc expr-visitor :!aggs nil, :scope (assoc scope :!implied-gicrs nil))
+        ->agg-input (fn [expr prefix]
+                      (if (:column? (meta expr))
+                        [expr nil]
+                        (let [in-sym (-> (->col-sym (str prefix (swap! !id-count inc)))
+                                         (vary-meta assoc :agg-in-sym? true))]
+                          [in-sym (->ProjectedCol {in-sym expr} in-sym)])))
+        expr (.accept expr-ctx agg-visitor)
+        filter-opts (when filter-ctx
+                      {:filter (-> (.expr filter-ctx) (.accept agg-visitor))})
+        [in-sym in-projection] (->agg-input expr "_array_agg_in")
+        filter-opts (cond-> filter-opts
+                      skip-nulls? (assoc :filter (cond->> (list 'not (list 'nil? in-sym))
+                                                   filter-opts (list 'and (:filter filter-opts)))))
+        sort-inputs (->> (some-> sort-spec-list-ctx (.sortSpecification))
+                         (mapv (fn [^Sql$SortSpecificationContext sort-spec-ctx]
+                                 (let [[sort-sym sort-projection] (->agg-input (-> (.expr sort-spec-ctx) (.accept agg-visitor))
+                                                                               "_array_agg_sort")]
+                                   {:order-spec [sort-sym (->sort-opts sort-spec-ctx)]
+                                    :in-projection sort-projection}))))
+        agg-opts (cond-> {}
+                   filter-opts (merge filter-opts)
+                   (seq sort-inputs) (assoc :order-specs (mapv :order-spec sort-inputs)))]
+    (.put !aggs agg-sym
+          {:agg-expr (apply list (cond-> ['array-agg in-sym]
+                                   (seq agg-opts) (conj agg-opts)))
+           :in-projections (into [] (keep identity) (cons in-projection (map :in-projection sort-inputs)))})
+
+    agg-sym))
+
 (defrecord ExprPlanVisitor [env scope]
   SqlVisitor
   (visitSearchCondition [this ctx] (list* 'and (mapv (partial accept-visitor this) (.expr ctx))))
@@ -2107,10 +2143,10 @@
           data-type (-> (.dataType ctx) (.accept (->CastArgsVisitor env)))]
       (handle-cast-expr ve data-type)))
 
-  (visitAggregateFunctionExpr [{:keys [!aggs !agg-subqs] :as this} ctx]
+  (visitAggregateFunctionExpr [{:keys [!aggs !agg-subqs !subqs] :as this} ctx]
     (if-not !aggs
       (add-err! env (->AggregatesDisallowed))
-      (-> (.aggregateFunction ctx) (.accept (assoc this :!subqs !agg-subqs)))))
+      (-> (.aggregateFunction ctx) (.accept (assoc this :!subqs !agg-subqs, :!post-agg-subqs !subqs)))))
 
   (visitCountStarFunction [{{:keys [!id-count]} :env, :keys [^Map !aggs], :as this} ctx]
     (let [agg-sym (-> (->col-sym (str "_row_count_" (swap! !id-count inc)))
@@ -2120,34 +2156,14 @@
                                                    filter-opts (conj filter-opts)))})
       agg-sym))
 
-  (visitArrayAggFunction [{{:keys [!id-count]} :env, :keys [^Map !aggs], :as this} ctx]
-    (let [agg-sym (-> (->col-sym (str "_array_agg_out" (swap! !id-count inc)))
-                      (vary-meta assoc :agg-out-sym? true))
-          agg-visitor (assoc this :!aggs nil, :scope (assoc scope :!implied-gicrs nil))
-          ->agg-input (fn [expr prefix]
-                        (if (:column? (meta expr))
-                          [expr nil]
-                          (let [in-sym (-> (->col-sym (str prefix (swap! !id-count inc)))
-                                           (vary-meta assoc :agg-in-sym? true))]
-                            [in-sym (->ProjectedCol {in-sym expr} in-sym)])))
-          expr (-> (.expr ctx) (.accept agg-visitor))
-          filter-opts (plan-agg-filter this scope ctx)
-          [in-sym in-projection] (->agg-input expr "_array_agg_in")
-          sort-inputs (->> (some-> (.sortSpecificationList ctx) (.sortSpecification))
-                           (mapv (fn [^Sql$SortSpecificationContext sort-spec-ctx]
-                                   (let [[sort-sym sort-projection] (->agg-input (-> (.expr sort-spec-ctx) (.accept agg-visitor))
-                                                                                 "_array_agg_sort")]
-                                     {:order-spec [sort-sym (->sort-opts sort-spec-ctx)]
-                                      :in-projection sort-projection}))))
-          agg-opts (cond-> {}
-                     filter-opts (merge filter-opts)
-                     (seq sort-inputs) (assoc :order-specs (mapv :order-spec sort-inputs)))]
-      (.put !aggs agg-sym
-            {:agg-expr (apply list (cond-> ['array-agg in-sym]
-                                     (seq agg-opts) (conj agg-opts)))
-             :in-projections (into [] (keep identity) (cons in-projection (map :in-projection sort-inputs)))})
+  (visitArrayAggFunction [this ctx]
+    (plan-array-agg! this (.expr ctx) (.sortSpecificationList ctx) (.aggregateFilterClause ctx) {}))
 
-      agg-sym))
+  (visitStringAggFunction [{:keys [!post-agg-subqs] :as this} ctx]
+    (let [agg-sym (plan-array-agg! this (.value ctx) (.sortSpecificationList ctx) (.aggregateFilterClause ctx)
+                                   {:skip-nulls? true})
+          delimiter (-> (.delimiter ctx) (.accept (assoc this :!subqs !post-agg-subqs)))]
+      (list 'array_to_string agg-sym (list 'coalesce delimiter ""))))
 
   (visitSetFunction [{{:keys [!id-count]} :env, :keys [^Map !aggs], :as this} ctx]
     (let [set-fn (symbol (str/lower-case (cond-> (.getText (.setFunctionType ctx))

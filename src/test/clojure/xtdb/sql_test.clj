@@ -1879,6 +1879,56 @@
                             ORDER BY k"))
         "in a correlated subquery"))
 
+(t/deftest string-agg-joins-the-non-null-values-of-a-group
+  (xt/execute-tx tu/*node* [[:sql "INSERT INTO docs RECORDS
+                                 {_id: 1, k: 'a', v: 'x', o: 2},
+                                 {_id: 2, k: 'a', v: 'y', o: 1},
+                                 {_id: 3, k: 'a', v: NULL, o: 3},
+                                 {_id: 4, k: 'b', v: NULL, o: 4},
+                                 {_id: 5, k: 'c', v: 'p', o: 5}"]])
+
+  (t/is (= #{{:k "a", :s "y, x"} {:k "b"} {:k "c", :s "p"}}
+           (set (xt/q tu/*node* "SELECT k, STRING_AGG(v, ', ' ORDER BY o) AS s FROM docs GROUP BY k")))
+        "NULL values are skipped, and a group of only NULLs gives NULL")
+
+  (t/is (= [{:s "x/y"}]
+           (xt/q tu/*node* "SELECT string_agg(v, '/' ORDER BY o DESC) FILTER (WHERE k = 'a') AS s FROM docs")))
+
+  (t/is (= [{}]
+           (xt/q tu/*node* "SELECT STRING_AGG(v, ',') AS s FROM docs WHERE k = 'z'"))
+        "no rows gives NULL")
+
+  (t/is (= [{}]
+           (xt/q tu/*node* "SELECT STRING_AGG(v, ',') FILTER (WHERE NULL) AS s FROM docs")))
+
+  (t/is (= [{:s "yx"}]
+           (xt/q tu/*node* "SELECT STRING_AGG(v, NULL ORDER BY o) AS s FROM docs WHERE k = 'a'"))
+        "a NULL delimiter joins with nothing between")
+
+  (t/is (= #{{:k "a", :s "yax"} {:k "c", :s "p"}}
+           (set (xt/q tu/*node* "SELECT k, STRING_AGG(v, k ORDER BY o) AS s FROM docs WHERE k <> 'b' GROUP BY k")))
+        "a grouping column as the delimiter")
+
+  (t/is (thrown-with-msg? Exception #"Missing grouping columns"
+                          (xt/q tu/*node* "SELECT k, STRING_AGG(v, v) AS s FROM docs GROUP BY k"))
+        "an ungrouped column as the delimiter")
+
+  (t/is (= [{:s "p;x;y"}]
+           (xt/q tu/*node* ["SELECT STRING_AGG(v, ? ORDER BY v) AS s FROM docs" ";"])))
+
+  (t/is (= [{:k "a", :s "y-x"} {:k "b"} {:k "c", :s "p"} {:k "d"}]
+           (xt/q tu/*node* "SELECT k, (SELECT STRING_AGG(d2.v, '-' ORDER BY d2.o) FROM docs d2 WHERE d2.k = d1.k) AS s
+                            FROM (VALUES ('a'), ('b'), ('c'), ('d')) d1 (k)
+                            ORDER BY k"))
+        "in a correlated subquery, where 'd' matches no rows")
+
+  (t/is (= [{:s "y;x"}]
+           (xt/q tu/*node* "SELECT STRING_AGG(v, (SELECT ';') ORDER BY o) AS s FROM docs WHERE k = 'a'")))
+
+  (t/is (= #{{:k "a", :s "ya+x"} {:k "c", :s "p"}}
+           (set (xt/q tu/*node* "SELECT k, STRING_AGG(v, (SELECT MIN(d.k) FROM docs d WHERE d.v IS NULL) || '+' ORDER BY o) AS s
+                                 FROM docs WHERE k <> 'b' GROUP BY k")))))
+
 (t/deftest test-order-by-3065
   (xt/submit-tx tu/*node* [[:put-docs :docs {:xt/id 1 :x 3}]
                            [:put-docs :docs {:xt/id 2 :x 2}]
