@@ -12,8 +12,6 @@ sealed class IntegerVector : NumericVector() {
 
     abstract override fun openSlice(al: BufferAllocator): IntegerVector
 
-    abstract override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask): Mask
-
     abstract override fun asLongsTo(out: LongVector, al: BufferAllocator, sel: IntArray?, mask: Mask?)
 
     final override fun asDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) = hashDoublesTo(out, al, sel, mask)

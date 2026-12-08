@@ -49,9 +49,6 @@ class LongVector private constructor(
         }
     }
 
-    override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask) = cmpLongs(op, rhs, sel, mask) { dataBuffer.getLong(it) }
-    override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getLong(it).toDouble() }
-
     fun increment(idx: Int, v: Long) {
         setLong(idx, if (isNull(idx)) v else getLong(idx) + v)
     }

@@ -71,9 +71,6 @@ class DateDayVector private constructor(
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         hashViaDoubles(out, al, hasher, sel, mask)
 
-    override fun compare(op: CmpOp, rhs: LocalDate, sel: IntArray?, mask: Mask) =
-        cmpLongs(op, rhs.toEpochDay(), sel, mask) { dataBuffer.getInt(it).toLong() }
-
     override fun equiRows(other: Vector, zone: ZoneId) = compareDateTimeRows(this, other, zone)?.asEqui()
     override fun compareRows(other: Vector, zone: ZoneId) = compareDateTimeRows(this, other, zone)
 }

@@ -6,8 +6,9 @@
             [xtdb.vector.reader :as vr])
   (:import (java.time LocalDate)
            (xtdb.api.error Fault)
-           (xtdb.arrow CmpOp RelationReader Vector VectorIndirection$Mask VectorReader)
-           (xtdb.operator SelectionSpec$Factory)))
+           (xtdb.arrow CmpOp RelationReader ScalarCompareKt Vector VectorIndirection$Mask VectorReader)
+           (xtdb.operator SelectionSpec$Factory)
+           (xtdb.types Oid)))
 
 (t/use-fixtures :each tu/with-allocator)
 
@@ -34,15 +35,16 @@
 (defn- compare-scalar ^VectorIndirection$Mask [^Vector v op scalar ^ints sel ^VectorIndirection$Mask m]
   (let [^CmpOp op (cmp-ops op)]
     (cond
-      (instance? LocalDate scalar) (.compare v op ^LocalDate scalar sel m)
-      (instance? Double scalar) (.compare v op (double scalar) sel m)
-      :else (.compare v op (long scalar) sel m))))
+      (instance? LocalDate scalar) (ScalarCompareKt/compare v tu/*allocator* op ^LocalDate scalar sel m)
+      (instance? Double scalar) (ScalarCompareKt/compare v tu/*allocator* op (double scalar) sel m)
+      (bytes? scalar) (ScalarCompareKt/compare v op ^bytes scalar sel m)
+      :else (ScalarCompareKt/compare v tu/*allocator* op (long scalar) sel m))))
 
 (defn- vector-select [^Vector v ^ints sel row-count op scalar negated?]
   (let [all (VectorIndirection$Mask/all row-count)
         [n cmp-rows] (mask-rows (compare-scalar v op scalar sel all))]
     (if negated?
-      (let [[_ not-null-rows] (mask-rows (.notNull v sel all))]
+      (let [[_ not-null-rows] (mask-rows (ScalarCompareKt/notNull v sel all))]
         [n (vec (remove (set cmp-rows) not-null-rows))])
       [n cmp-rows])))
 
@@ -107,7 +109,28 @@
       (t/is (nil? (compare-scalar (.vectorFor base "d") '< 5 nil all)))
       (t/is (nil? (compare-scalar (.vectorFor base "i64") '< (LocalDate/ofEpochDay 1) nil all)))
       (t/is (nil? (compare-scalar (.vectorFor base "dec") '< 5 nil all)))
-      (t/is (nil? (compare-scalar (.vectorFor base "dec") '< 2.5 nil all))))))
+      (t/is (nil? (compare-scalar (.vectorFor base "dec") '< 2.5 nil all)))
+      (t/is (nil? (compare-scalar (.vectorFor base "d") '< 5.0 nil all)) "a double scalar doesn't match a date column")
+      (t/is (nil? (compare-scalar (.vectorFor base "f64") '< (LocalDate/ofEpochDay 1) nil all)))
+      (t/is (nil? (compare-scalar (.vectorFor base "i64") '== (byte-array 1) nil all))))))
+
+(t/deftest oid-columns-are-not-compared-as-signed-longs
+  (with-open [^RelationReader rel (open-rel [['o (types/->type :oid) [(Oid. -1) (Oid. 5)]]])]
+    (let [all (VectorIndirection$Mask/all (.getRowCount rel))]
+      (t/is (nil? (compare-scalar (.vectorFor rel "o") '< 5 nil all)))
+      (t/is (nil? (compare-scalar (.vectorFor rel "o") '< 5.0 nil all))))))
+
+(t/deftest a-mask-shorter-than-the-vector-answers-over-its-own-rows
+  (with-open [^RelationReader base (open-rel col-specs)]
+    (doseq [[col _ _] col-specs
+            :let [scalar (if (= col 'd) (LocalDate/ofEpochDay 18262) 5)
+                  v (.vectorFor base (name col))]
+            [label ^ints sel] [["vector" nil] ["selection" (int-array (reverse (range (.getValueCount v))))]]
+            :let [short-mask (VectorIndirection$Mask/all 4)
+                  full (compare-scalar v '>= scalar sel (VectorIndirection$Mask/all (.getValueCount v)))]]
+      (t/is (= [4 (vec (filter #(< % 4) (.toSelection full)))]
+               (mask-rows (compare-scalar v '>= scalar sel short-mask)))
+            (str col " " label)))))
 
 (t/deftest comparisons-refuse-a-mask-longer-than-the-vector
   (with-open [^RelationReader base (open-rel col-specs)]
@@ -117,7 +140,7 @@
               [label ^Vector v ^VectorIndirection$Mask m sel] [["vector" (.vectorFor base (name col)) (VectorIndirection$Mask/all (inc n)) nil]
                                                                 ["selection" (.vectorFor base (name col)) (VectorIndirection$Mask/all 3) (int-array [0 1])]]]
         (t/is (thrown? Fault (compare-scalar v '>= scalar sel m)) (str col " compare, " label))
-        (t/is (thrown? Fault (.notNull v sel m)) (str col " notNull, " label))))))
+        (t/is (thrown? Fault (ScalarCompareKt/notNull v sel m)) (str col " notNull, " label))))))
 
 (t/deftest byte-comparisons-refuse-a-mask-longer-than-the-vector
   (with-open [^RelationReader base (open-rel [['s (types/->type :utf8) ["a" "" "bc" "" "d" "e" "f"]]
@@ -127,5 +150,5 @@
       (doseq [col ["s" "b"]
               [label ^Vector v ^VectorIndirection$Mask m ^ints sel] [["vector" (.vectorFor base col) (VectorIndirection$Mask/all (inc n)) nil]
                                                                      ["selection" (.vectorFor base col) (VectorIndirection$Mask/all 3) (int-array [0 1])]]]
-        (t/is (thrown? Fault (.compare v CmpOp/EQ empty-bytes sel m)) (str col " eq, " label))
-        (t/is (thrown? Fault (.notNull v sel m)) (str col " notNull, " label))))))
+        (t/is (thrown? Fault (ScalarCompareKt/compare v CmpOp/EQ empty-bytes sel m)) (str col " eq, " label))
+        (t/is (thrown? Fault (ScalarCompareKt/notNull v sel m)) (str col " notNull, " label))))))

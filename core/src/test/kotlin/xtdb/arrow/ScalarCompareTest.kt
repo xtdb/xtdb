@@ -214,4 +214,69 @@ class ScalarCompareTest {
             cases.forEach { (_, vec) -> vec.close() }
         }
     }
+
+    private val ops: Map<CmpOp, (Int) -> Boolean> = mapOf(
+        CmpOp.LT to { it < 0 }, CmpOp.LTE to { it <= 0 }, CmpOp.GT to { it > 0 },
+        CmpOp.GTE to { it >= 0 }, CmpOp.EQ to { it == 0 }, CmpOp.NEQ to { it != 0 },
+    )
+
+    private fun <T> expectedRows(values: List<T?>, mask: Mask, op: CmpOp, cmp: (T) -> Int?) =
+        values.indices.filter { idx -> mask.isSet(idx) && values[idx]?.let { v -> cmp(v)?.let(ops.getValue(op)) } == true }
+
+    @Test
+    fun `each op over staged longs keeps the masked rows that are non-null and compare true`(al: BufferAllocator) {
+        val values = listOf(1L, null, 5L, -3L, 5L, Long.MIN_VALUE, Long.MAX_VALUE, 5L)
+        val mask = rowMask(values.size) { it != 4 }
+
+        (Vector.fromList(al, maybe(I64), values) as LongVector).use { vec ->
+            for (op in CmpOp.entries) {
+                assertEquals(expectedRows(values, mask, op) { it.compareTo(5L) }, vec.cmpLongs(op, 5L, mask).toSelection().toList(), "$op")
+            }
+        }
+    }
+
+    @Test
+    fun `each op over staged doubles keeps the masked rows that are non-null and compare true, NaN comparing false`(al: BufferAllocator) {
+        val values = listOf(0.0, null, -0.0, Double.NaN, 2.5, -1.5, Double.POSITIVE_INFINITY, 0.0)
+        val mask = rowMask(values.size) { it != 7 }
+
+        (Vector.fromList(al, maybe(F64), values) as DoubleVector).use { vec ->
+            for (rhs in listOf(0.0, -0.0, Double.NaN)) {
+                for (op in CmpOp.entries) {
+                    val expected = expectedRows(values, mask, op) { v ->
+                        when {
+                            v.isNaN() || rhs.isNaN() -> if (op == CmpOp.NEQ) 1 else null
+                            v < rhs -> -1
+                            v > rhs -> 1
+                            else -> 0
+                        }
+                    }
+                    assertEquals(expected, vec.cmpDoubles(op, rhs, mask).toSelection().toList(), "$op $rhs")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `comparing through a selection answers over the selection's positions`(al: BufferAllocator) {
+        val values = listOf(10, null, -7, 3, 3, 0)
+        val sel = intArrayOf(5, 3, 1, 0, 3, 2, 4)
+        val mask = rowMask(sel.size) { it != 4 }
+        val selected = sel.map { values[it] }
+
+        open(al, maybe(I32), values).use { vec ->
+            for (op in CmpOp.entries) {
+                assertEquals(
+                    expectedRows(selected, mask, op) { it.compareTo(3) },
+                    compare(vec, al, op, 3L, sel, mask)?.toSelection()?.toList(), "$op long"
+                )
+                assertEquals(
+                    expectedRows(selected, mask, op) { it.toDouble().compareTo(2.5) },
+                    compare(vec, al, op, 2.5, sel, mask)?.toSelection()?.toList(), "$op double"
+                )
+            }
+
+            assertEquals(listOf(0, 1, 3, 5, 6), notNull(vec, sel, mask)?.toSelection()?.toList())
+        }
+    }
 }

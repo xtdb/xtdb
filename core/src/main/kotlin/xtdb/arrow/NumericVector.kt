@@ -11,10 +11,6 @@ sealed class NumericVector : FixedWidthVector() {
     abstract fun getAsFloat(idx: Int): Float
     abstract override fun getAsDouble(idx: Int): Double
 
-    override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask): Mask? = compare(op, rhs.toDouble(), sel, mask)
-
-    abstract override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask): Mask?
-
     override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
         when (outVec) {
             is FloatVector -> sumFloats(outVec, groupMapping, sel, mask) { getAsFloat(it) }

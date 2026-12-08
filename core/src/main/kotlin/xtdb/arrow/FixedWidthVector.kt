@@ -64,8 +64,6 @@ sealed class FixedWidthVector : MonoVector() {
 
     final override fun valueReader(): RowValueReader = FixedWidthRows(this)
 
-    override fun notNull(sel: IntArray?, mask: Mask): Mask = notNullBits(validityBuffer, valueCount, sel, mask)
-
     /**
      * Appends to [out] one slot per entry of [sel], or else per row, in order, holding the integer a scalar comparison reads for that row:
      * the value of an integer vector, the epoch day of a date.
