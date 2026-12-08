@@ -3,6 +3,7 @@ package xtdb.arrow
 import org.apache.arrow.memory.ArrowBuf
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.util.ArrowBufPointer
+import org.apache.arrow.memory.util.ByteFunctionHelpers
 import org.apache.arrow.memory.util.hash.ArrowBufHasher
 import org.apache.arrow.vector.util.DecimalUtility
 import xtdb.api.error.Unsupported
@@ -103,6 +104,9 @@ internal class ExtensibleBuffer private constructor(
         for (i in bytes.indices) if (buf.getByte(start.toLong() + i) != bytes[i]) return false
         return true
     }
+
+    fun bytesEqual(start: Int, len: Int, other: ExtensibleBuffer, otherStart: Int, otherLen: Int): Boolean =
+        ByteFunctionHelpers.equal(buf, start.toLong(), (start + len).toLong(), other.buf, otherStart.toLong(), (otherStart + otherLen).toLong()) == 1
 
     fun setBytes(startByte: Long, bytes: ByteArray) {
         buf.setBytes(startByte, bytes)

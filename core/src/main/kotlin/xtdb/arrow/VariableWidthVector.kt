@@ -77,6 +77,15 @@ sealed class VariableWidthVector : MonoVector() {
             dataBuffer.getPointer(start, offsetBuffer.getInt(idx + 1) - start, reuse)
         }
 
+    internal fun bytesEqual(idx: Int, other: VariableWidthVector, otherIdx: Int): Boolean {
+        val start = offsetBuffer.getInt(idx)
+        val otherStart = other.offsetBuffer.getInt(otherIdx)
+        return dataBuffer.bytesEqual(
+            start, offsetBuffer.getInt(idx + 1) - start,
+            other.dataBuffer, otherStart, other.offsetBuffer.getInt(otherIdx + 1) - otherStart
+        )
+    }
+
     protected fun getByteArray(idx: Int): ByteArray {
         val buf = getBytes(idx)
         return ByteArray(buf.remaining()).also { buf.duplicate().get(it) }

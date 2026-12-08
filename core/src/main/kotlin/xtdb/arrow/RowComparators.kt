@@ -153,6 +153,9 @@ internal fun compareBytes(l: Vector, r: Vector): IntBinaryOperator {
 }
 
 internal fun equiBytes(l: Vector, r: Vector): IntBinaryOperator {
+    if (l is VariableWidthVector && r is VariableWidthVector)
+        return IntBinaryOperator { lIdx, rIdx -> b3(l.bytesEqual(lIdx, r, rIdx)) }
+
     val lPtr = ArrowBufPointer()
     val rPtr = ArrowBufPointer()
     return IntBinaryOperator { lIdx, rIdx -> b3(l.getPointer(lIdx, lPtr) == r.getPointer(rIdx, rPtr)) }

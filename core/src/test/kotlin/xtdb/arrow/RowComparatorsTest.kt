@@ -113,6 +113,17 @@ class RowComparatorsTest {
     }
 
     @Test
+    fun `variable-width values of differing lengths, prefixes and emptiness are equal only when byte for byte equal`(al: BufferAllocator) {
+        assertEquals(
+            listOf(listOf(1, -1, -1, 0), listOf(-1, 1, -1, 0), listOf(-1, -1, 1, 0), listOf(0, 0, 0, 0)),
+            equi(al, listOf("", "a", "ab", null), listOf("", "a", "ab", null))
+        )
+        assertEquals(listOf(listOf(1, -1), listOf(-1, 1)), equi(al, listOf("a", ""), listOf("a", byteArrayOf())))
+        assertEquals(listOf(listOf(1, -1, -1)), equi(al, listOf("é"), listOf(byteArrayOf(-61, -87), byteArrayOf(-61), "e")))
+        assertEquals(listOf(listOf(1, -1)), equi(al, listOf("ab"), listOf("ab", "ac")))
+    }
+
+    @Test
     fun `nulls order first or last`(al: BufferAllocator) {
         assertEquals(listOf(listOf(0, -1), listOf(1, 0)), order(al, listOf(null, 1L), listOf(null, 1L), nullsFirst = true))
         assertEquals(listOf(listOf(0, 1), listOf(-1, 0)), order(al, listOf(null, 1L), listOf(null, 1L), nullsFirst = false))
