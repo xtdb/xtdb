@@ -89,13 +89,68 @@ internal fun VariableWidthVector.variableWidthHashes(out: IntVector, sel: IntArr
     else out.writeHashes(validity, sel, mask, ::hashAt)
 }
 
-internal inline fun FixedWidthVector.doubleHashes(
-    out: IntVector, sel: IntArray?, mask: Mask?, hasher: Hasher, doubleAt: (idx: Int) -> Double
-) {
+internal inline fun FixedWidthVector.doublesTo(out: DoubleVector, sel: IntArray?, mask: Mask?, doubleAt: (idx: Int) -> Double) {
     val validity = validityBuffer
-    if (sel == null) out.writeHashes(validity, valueCount, mask) { hasher.hash(doubleAt(it)) }
-    else out.writeHashes(validity, sel, mask) { hasher.hash(doubleAt(it)) }
+
+    if (sel == null) {
+        val valueCount = valueCount
+        out.writeDoubles(valueCount) { data, outValidity, start ->
+            for (w in 0 until ((valueCount + 63) ushr 6)) {
+                val base = w shl 6
+                val n = minOf(64, valueCount - base)
+                val rows = -1L ushr (64 - n)
+                val liveWord = (mask?.word(w) ?: -1L) and (validity?.wordAt(w) ?: -1L) and rows
+
+                outValidity.setWord(start + base, liveWord, n)
+
+                if (liveWord == rows) {
+                    for (idx in base until base + n)
+                        data[start + idx] = doubleAt(idx)
+                } else {
+                    for (b in 0 until n) {
+                        val idx = base + b
+                        data[start + idx] = if (liveWord and (1L shl b) != 0L) doubleAt(idx) else 0.0
+                    }
+                }
+            }
+        }
+    } else {
+        out.writeDoubles(sel.size) { data, outValidity, start ->
+            for (slot in sel.indices) {
+                val idx = sel[slot]
+                val live = (mask == null || mask.isSet(slot)) && (validity == null || validity.getBoolean(idx))
+                outValidity.setBit(start + slot, if (live) 1 else 0)
+                data[start + slot] = if (live) doubleAt(idx) else 0.0
+            }
+        }
+    }
 }
+
+internal fun FixedWidthVector.copyRowsTo(data: ExtensibleBuffer, outValidity: BitBuffer, start: Int, mask: Mask?) {
+    val validity = validityBuffer
+    val valueCount = valueCount
+    val width = byteWidth.toLong()
+
+    data.setBytes(start * width, dataBuffer, 0, valueCount * width)
+
+    for (w in 0 until ((valueCount + 63) ushr 6)) {
+        val base = w shl 6
+        val n = minOf(64, valueCount - base)
+        val rows = -1L ushr (64 - n)
+        outValidity.setWord(start + base, (mask?.word(w) ?: -1L) and (validity?.wordAt(w) ?: -1L) and rows, n)
+    }
+}
+
+internal fun DoubleVector.doubleHashes(out: IntVector, mask: Mask?, hasher: Hasher) {
+    val data = dataBuffer
+    out.writeHashes(validityBuffer, valueCount, mask) { hasher.hash(data.getDouble(it)) }
+}
+
+internal fun FixedWidthVector.hashViaDoubles(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
+    DoubleVector(al, true).use { doubles ->
+        hashDoublesTo(doubles, al, sel, mask)
+        doubles.doubleHashes(out, mask, hasher)
+    }
 
 internal inline fun VectorReader.elementHashes(
     out: IntVector, al: BufferAllocator, hasher: Hasher, valueCount: Int,

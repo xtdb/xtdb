@@ -62,6 +62,22 @@ internal class BitBuffer private constructor(
 
     fun setBit(bitIdx: Int, bit: Int) = BitVectorHelper.setValidityBit(buf, bitIdx, bit)
 
+    fun setWord(startBit: Int, word: Long, bitCount: Int) {
+        if (bitCount == 64 && startBit and 63 == 0) return buf.setLong((startBit ushr 3).toLong(), word)
+
+        var i = 0
+        while (i < bitCount) {
+            val bitIdx = startBit + i
+            val byteIdx = (bitIdx ushr 3).toLong()
+            val shift = bitIdx and 7
+            val take = minOf(8 - shift, bitCount - i)
+            val byteMask = ((1 shl take) - 1) shl shift
+            val bits = ((word ushr i).toInt() shl shift) and byteMask
+            buf.setByte(byteIdx, (buf.getByte(byteIdx).toInt() and byteMask.inv()) or bits)
+            i += take
+        }
+    }
+
     // Bits past the range in a byte the range enters at its bit 0 are cleared, rather than kept.
     fun setOnes(startBit: Int, len: Int) {
         var bitsRemaining = len

@@ -156,6 +156,58 @@ class BitBufferTest {
         }
     }
 
+    private fun setWordOver(
+        al: BufferAllocator, background: List<Boolean>, startBit: Int, word: Long, bitCount: Int
+    ): Pair<List<Boolean>, List<Boolean>> =
+        BitBuffer(al).use { buf ->
+            buf.setBooleans(0, background)
+            buf.setWord(startBit, word, bitCount)
+
+            val expected = background.mapIndexed { i, bit ->
+                if (i in startBit until startBit + bitCount) (word ushr (i - startBit)) and 1L == 1L else bit
+            }
+
+            buf.booleans(background.size) to expected
+        }
+
+    private val word = 0x0F0F00FFF0F0FF00L
+
+    @Test
+    fun `an aligned full word overwrites exactly its 64 bits`(al: BufferAllocator) {
+        for (bg in listOf(true, false)) {
+            val (actual, expected) = setWordOver(al, List(192) { bg }, 64, word, 64)
+            actual shouldBe expected
+        }
+    }
+
+    @Test
+    fun `an unaligned word straddling a 64-bit boundary keeps the bits around it`(al: BufferAllocator) {
+        for (bg in listOf(true, false)) {
+            val (actual, expected) = setWordOver(al, List(192) { bg }, 37, word, 64)
+            actual shouldBe expected
+        }
+    }
+
+    @Test
+    fun `a partial word writes only its low bitCount bits`(al: BufferAllocator) {
+        for (bg in listOf(true, false)) {
+            for (w in listOf(word, -1L, 0L)) {
+                val (actual, expected) = setWordOver(al, List(32) { bg }, 3, w, 10)
+                actual shouldBe expected
+            }
+        }
+    }
+
+    @Test
+    fun testSetWordProps(al: BufferAllocator) = runTest {
+        checkAll(
+            Arb.list(Arb.boolean(), 192..192), Arb.int(0..128), Arb.int(0..64), Arb.long()
+        ) { background, startBit, bitCount, word ->
+            val (actual, expected) = setWordOver(al, background, startBit, word, bitCount)
+            actual shouldBe expected
+        }
+    }
+
     @Test
     fun `a buffer whose load fails keeps the buffer it held`(al: BufferAllocator) {
         val refMgr = mockk<ReferenceManager>(relaxed = true)

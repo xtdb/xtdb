@@ -8,7 +8,8 @@ import xtdb.api.query.IKeyFn.KeyFn.KEBAB_CASE_KEYWORD
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
 import xtdb.api.error.Unsupported
-import xtdb.hash.doubleHashes
+import xtdb.hash.doublesTo
+import xtdb.hash.hashViaDoubles
 import xtdb.util.Hasher
 import java.math.BigDecimal
 
@@ -90,8 +91,11 @@ class DecimalVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         DecimalVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al), decimalType)
 
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.doublesTo(out, sel, mask) { getDecimal(it).toDouble() }
+
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
-        this.doubleHashes(out, sel, mask, hasher) { getDecimal(it).toDouble() }
+        hashViaDoubles(out, al, hasher, sel, mask)
 
     override fun getAsBigDecimal(idx: Int): BigDecimal = getDecimal(idx)
 }

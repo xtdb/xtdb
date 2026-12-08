@@ -45,6 +45,16 @@ sealed class FixedWidthVector : MonoVector() {
 
     override fun notNull(sel: IntArray?, mask: Mask): Mask = notNullBits(validityBuffer, valueCount, sel, mask)
 
+    /**
+     * Appends to [out] one slot per entry of [sel], or else per row, in order, holding the double that [hashTo] hashes for that row.
+     * A null row is a null slot, and so is a slot [mask] leaves out - whose row isn't read through the vector's getters.
+     * A null slot's value is unspecified.
+     * [out] is made nullable, whether or not any slot is null.
+     *
+     * @throws UnsupportedOperationException on the vectors that hash their raw bytes rather than a double.
+     */
+    abstract fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?)
+
     final override fun countInto(outVec: LongVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
         val validity = validityBuffer
         for (i in 0 until mask.rowCount) {

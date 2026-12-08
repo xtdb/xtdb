@@ -54,6 +54,8 @@ class IntervalYearMonthVector private constructor(
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         this.rawBytesHashes(out, sel, mask, hasher)
 
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("hashDoublesTo")
+
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = compareIntervals(this, other)
 }
@@ -113,6 +115,8 @@ class IntervalDayTimeVector private constructor(
 
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         this.rawBytesHashes(out, sel, mask, hasher)
+
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("hashDoublesTo")
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = compareIntervals(this, other)
@@ -182,6 +186,8 @@ class IntervalMonthDayNanoVector private constructor(
 
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         this.rawBytesHashes(out, sel, mask, hasher)
+
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("hashDoublesTo")
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = compareIntervals(this, other)
