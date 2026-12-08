@@ -476,6 +476,14 @@ class OpenTx
         internal fun writeIid(iid: ByteArray) = iidVec.writeBytes(iid)
         internal fun writeIids(iids: VectorReader, startIdx: Int, count: Int) = iidVec.appendRange(iids, startIdx, count)
 
+        private fun appendIids(iids: VectorReader) {
+            repeat(iids.valueCount) { idx ->
+                if (iids.isNull(idx))
+                    throw Incorrect("Invalid ID type: null", "xtdb/invalid-id", mapOf("type" to null, "eid" to null))
+            }
+            iidVec.append(iids)
+        }
+
         /** Writes the row's entity id. */
         fun writeId(id: Any) = iidVec.writeBytes(id.asIid)
 
@@ -560,7 +568,7 @@ class OpenTx
             val iidRdr = rel.vectorForOrNull("_iid")
 
             if (iidRdr != null) {
-                iidVec.append(iidRdr)
+                appendIids(iidRdr)
             } else {
                 val idRdr = rel["_id"]
 
@@ -619,7 +627,7 @@ class OpenTx
             val rowCount = rel.rowCount
             if (rowCount == 0) return
 
-            iidVec.append(rel.vectorFor("_iid"))
+            appendIids(rel.vectorFor("_iid"))
 
             writeValidTimes(
                 rel.vectorForOrNull("_valid_from"), rel.vectorForOrNull("_valid_to"), 0, rowCount,
@@ -663,7 +671,7 @@ class OpenTx
             val rowCount = iids.valueCount
             if (rowCount == 0) return
 
-            iidVec.append(iids)
+            appendIids(iids)
             repeat(rowCount) { writeValidTimeMicros(MIN_LONG, MAX_LONG) }
             endErases(rowCount)
         }

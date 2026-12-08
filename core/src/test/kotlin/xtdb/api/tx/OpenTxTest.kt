@@ -8,9 +8,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import xtdb.NodeBase
 import xtdb.NodeBase.Companion.openBase
 import xtdb.TestPartition
+import xtdb.api.error.Incorrect
 import xtdb.api.TransactionKey
 import xtdb.arrow.RelationReader
 import xtdb.arrow.Vector
@@ -21,6 +23,8 @@ import xtdb.storage.MemoryStorage
 import xtdb.time.InstantUtil.asMicros
 import xtdb.time.microsAsInstant
 import xtdb.util.asIid
+import clojure.lang.IExceptionInfo
+import clojure.lang.Keyword
 import java.time.Instant
 import java.util.UUID
 
@@ -107,6 +111,43 @@ class OpenTxTest {
         } finally {
             putCols.values.forEach { it.close() }
             deleteCols.values.forEach { it.close() }
+        }
+    }
+
+    @Test
+    fun `batch puts, deletes and erases reject a null iid, leaving the next batch intact`() {
+        val iids = listOf("one".asIid, null)
+        val errorCode = Keyword.intern("xtdb.error", "code")
+
+        withOpenTx("my_db") { tx ->
+            val table = tx.table(tableName = "docs")
+
+            fun assertInvalidId(f: () -> Unit) {
+                val thrown: IExceptionInfo = assertThrows<Incorrect> { f() }
+                assertEquals(Keyword.intern("xtdb", "invalid-id"), thrown.data.valAt(errorCode))
+            }
+
+            Vector.fromList(allocator, maybe(IID), iids).use { iidVec ->
+                Vector.fromList(allocator, List(2) { mapOf("v" to it.toLong()) }).use { docVec ->
+                    assertInvalidId {
+                        table.writePuts(RelationReader.from(linkedMapOf("_iid" to iidVec, "doc" to docVec)))
+                    }
+                }
+
+                assertInvalidId { table.writeDeletes(RelationReader.from(linkedMapOf("_iid" to iidVec))) }
+                assertInvalidId { table.writeErases(iidVec) }
+            }
+
+            Vector.fromList(allocator, IID, listOf("two".asIid)).use { validVec ->
+                table.writeDeletes(RelationReader.from(linkedMapOf("_iid" to validVec)))
+            }
+
+            val rel = table.tx.relation
+            assertEquals(1, rel.rowCount)
+            assertEquals(
+                "two".asIid.toList(),
+                rel["_iid"].getBytes(0).let { bb -> ByteArray(bb.remaining()).also { bb.duplicate().get(it) } }.toList()
+            )
         }
     }
 }
