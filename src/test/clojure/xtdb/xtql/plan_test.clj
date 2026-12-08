@@ -243,6 +243,23 @@
                    '(-> (from :docs [first-name])
                         (order-by {:val first-name :dir :asc :nulls :last})))))))
 
+(deftest test-order-by-unbound-var-is-incorrect-6634
+  (xt/submit-tx tu/*node* [[:put-docs :docs {:xt/id 1, :a 1}]])
+
+  (t/is (anomalous? [:incorrect :xtql/invalid-expression
+                     #"Not all variables in expression are in scope"]
+                    (xt/q tu/*node* '(-> (from :docs [a]) (order-by b)))))
+
+  (t/is (anomalous? [:incorrect :xtql/invalid-expression
+                     #"Not all variables in expression are in scope"]
+                    (xt/q tu/*node* '(-> (rel [{:a 1}] [a]) (order-by b))))
+        "rel source")
+
+  (t/is (anomalous? [:incorrect :xtql/invalid-expression
+                     #"Not all variables in expression are in scope"]
+                    (xt/q tu/*node* '(-> (from :docs [a]) (order-by a {:val b :dir :desc}))))
+        "one bound, one unbound"))
+
 (deftest test-order-by-multiple-cols
   (let [_tx (xt/submit-tx tu/*node*
                           [[:put-docs :docs {:xt/id 2, :n 2}]

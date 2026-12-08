@@ -809,6 +809,8 @@
   OrderBy
   (plan-query-tail [{:keys [order-specs]} {:keys [ra-plan provided-vars]}]
     ;;TODO Change order specs to use keywords
+    (doseq [{:keys [expr]} order-specs]
+      (required-vars-available? expr provided-vars))
     (let [planned-specs (mapv plan-order-spec order-specs)]
       {:ra-plan [:sort {:order-specs (mapv :order-spec planned-specs)}
                  ra-plan]
