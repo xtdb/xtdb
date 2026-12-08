@@ -448,7 +448,8 @@
 (defn- plan-rel [table-opts out-bindings]
   (when (some :literal? out-bindings)
     (throw (UnsupportedOperationException. "TODO what should literals in out specs do outside of scan")))
-  {:ra-plan (wrap-out-binding-projection {:ra-plan [:table table-opts]} out-bindings)
+  {:ra-plan (wrap-out-binding-projection {:ra-plan [:table (assoc table-opts :output-cols (vec (distinct (map :l out-bindings))))]}
+                                         out-bindings)
    :provided-vars (set (map :r out-bindings))})
 
 (extend-protocol PlanQuery

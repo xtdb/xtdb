@@ -53,8 +53,9 @@
     output-cols (-> (->> (merge (zipmap output-cols (repeat #xt/type :null))))
                     (select-keys output-cols))))
 
-(defn- emit-rows-table [rows table-opts {:keys [param-types schema] :as opts}]
+(defn- emit-rows-table [rows {:keys [output-cols] :as table-opts} {:keys [param-types schema] :as opts}]
   (let [type-sets (HashMap.)
+        output-col? (if output-cols (set output-cols) (constantly true))
         out-rows (->> rows
                       (mapv (fn [[row-tag row-arg]]
                               (case row-tag
@@ -80,6 +81,7 @@
                                                           (.writeRow out-rel (.getObject param-rdr 0))))})
 
                                 :map (let [out-row (->> row-arg
+                                                        (filter (comp output-col? symbol key))
                                                         (into {}
                                                               (map (fn [[k v]]
                                                                      (let [k (symbol k)
@@ -201,7 +203,8 @@
                                 (.writeNull out-col))))
 
                           (.put slices k (.openSlice col allocator))))
-                      (vr/keyed-rel-reader slices el-count))))}))
+                      (-> (vr/keyed-rel-reader slices el-count)
+                          (vr/with-absent-cols allocator (into #{} (map str) (keys vec-types)))))))}))
 
 (defmethod lp/emit-expr :table [{:keys [opts]} emit-opts]
   (let [{:keys [rows column param]} opts
