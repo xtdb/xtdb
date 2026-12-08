@@ -3,9 +3,9 @@ title: SQL Queries
 ---
 
 <details>
-<summary>Changelog (last updated v2.3.0)</summary>
+<summary>Changelog (last updated v2.2.2)</summary>
 
-v2.3.0: outer joins no longer match NULL join keys
+v2.2.2: outer joins no longer match NULL join keys
 
 : An [outer join](#from-clause-joins)'s `ON a.k = b.k` matches no row where either key is NULL, as an inner join's already didn't.
 

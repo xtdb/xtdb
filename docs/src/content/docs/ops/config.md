@@ -3,9 +3,9 @@ title: Configuration
 ---
 
 <details>
-<summary>Changelog (last updated v2.3.0)</summary>
+<summary>Changelog (last updated v2.2.2)</summary>
 
-v2.3.0: the compactor writes a more compact, recency-branched historical format
+v2.2.2: the compactor writes a more compact, recency-branched historical format
 
 : The compactor writes two changes to historical files:
 

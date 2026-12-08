@@ -3,9 +3,9 @@ title: XTQL Queries
 ---
 
 <details>
-<summary>Changelog (last updated v2.3.0)</summary>
+<summary>Changelog (last updated v2.2.2)</summary>
 
-v2.3.0: `left-join` no longer unifies a nil-bound variable
+v2.2.2: `left-join` no longer unifies a nil-bound variable
 
 : A [`left-join`](#joins---join-left-join) no longer matches on a logic variable bound to nil on both sides, as `join` already didn't.
 
