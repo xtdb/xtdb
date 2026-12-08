@@ -76,3 +76,40 @@ internal inline fun FixedWidthVector.cmpDoubles(
 
 internal fun notNullBits(validity: BitBuffer?, valueCount: Int, sel: IntArray?, mask: Mask): Mask =
     evalWords(validity, valueCount, sel, mask) { true }
+
+internal inline fun FixedWidthVector.longsTo(out: LongVector, sel: IntArray?, mask: Mask?, longAt: (idx: Int) -> Long) {
+    val validity = validityBuffer
+
+    if (sel == null) {
+        val valueCount = valueCount
+        out.writeLongs(valueCount) { data, outValidity, start ->
+            for (w in 0 until ((valueCount + 63) ushr 6)) {
+                val base = w shl 6
+                val n = minOf(64, valueCount - base)
+                val rows = -1L ushr (64 - n)
+                val liveWord = mask.wordOrAll(w) and (validity?.wordAt(w) ?: -1L) and rows
+
+                outValidity.setWord(start + base, liveWord, n)
+
+                if (liveWord == rows) {
+                    for (idx in base until base + n)
+                        data[start + idx] = longAt(idx)
+                } else {
+                    for (b in 0 until n) {
+                        val idx = base + b
+                        data[start + idx] = if (liveWord and (1L shl b) != 0L) longAt(idx) else 0L
+                    }
+                }
+            }
+        }
+    } else {
+        out.writeLongs(sel.size) { data, outValidity, start ->
+            for (slot in sel.indices) {
+                val idx = sel[slot]
+                val live = (mask == null || mask.isSet(slot)) && (validity == null || validity.getBoolean(idx))
+                outValidity.setBit(start + slot, if (live) 1 else 0)
+                data[start + slot] = if (live) longAt(idx) else 0L
+            }
+        }
+    }
+}

@@ -7,6 +7,7 @@ import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
 import xtdb.arrow.metadata.DoubleMinMax
+import xtdb.hash.copyRowsTo
 import xtdb.hash.doublesTo
 import xtdb.hash.hashViaDoubles
 import xtdb.util.Hasher
@@ -22,6 +23,14 @@ class LongVector private constructor(
 
     override val arrowType: ArrowType = MinorType.BIGINT.type
     override val byteWidth = Long.SIZE_BYTES
+
+    internal inline fun writeLongs(n: Int, write: (data: ExtensibleBuffer, validity: BitBuffer, start: Int) -> Unit) {
+        nullable = true
+        val start = valueCount
+        ensureCapacity(start + n)
+        write(dataBuffer, checkNotNull(validityBuffer), start)
+        valueCount = start + n
+    }
 
     override fun getLong(idx: Int) = getLong0(idx)
     override fun writeLong(v: Long) = writeLong0(v)
@@ -66,6 +75,10 @@ class LongVector private constructor(
 
     override fun openSlice(al: BufferAllocator) =
         LongVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
+
+    override fun asLongsTo(out: LongVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        if (sel == null) out.writeLongs(valueCount) { data, validity, start -> copyRowsTo(data, validity, start, mask) }
+        else this.longsTo(out, sel, mask) { dataBuffer.getLong(it) }
 
     override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
         this.doublesTo(out, sel, mask) { dataBuffer.getLong(it).toDouble() }

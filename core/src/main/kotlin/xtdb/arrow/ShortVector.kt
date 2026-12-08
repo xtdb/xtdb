@@ -44,6 +44,9 @@ class ShortVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         ShortVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
+    override fun asLongsTo(out: LongVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.longsTo(out, sel, mask) { dataBuffer.getShort(it).toLong() }
+
     override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
         this.doublesTo(out, sel, mask) { dataBuffer.getShort(it).toDouble() }
 

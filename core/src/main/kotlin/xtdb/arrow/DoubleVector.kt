@@ -107,6 +107,8 @@ class DoubleVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         DoubleVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
+    override fun asDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) = hashDoublesTo(out, al, sel, mask)
+
     override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
         if (sel == null) out.writeDoubles(valueCount) { data, validity, start -> copyRowsTo(data, validity, start, mask) }
         else this.doublesTo(out, sel, mask) { dataBuffer.getDouble(it) }

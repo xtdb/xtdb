@@ -67,6 +67,24 @@ sealed class FixedWidthVector : MonoVector() {
     override fun notNull(sel: IntArray?, mask: Mask): Mask = notNullBits(validityBuffer, valueCount, sel, mask)
 
     /**
+     * Appends to [out] one slot per entry of [sel], or else per row, in order, holding the integer a scalar comparison reads for that row:
+     * the value of an integer vector, the epoch day of a date.
+     * A null row is a null slot, and so is a slot [mask] leaves out - whose row isn't read through the vector's getters.
+     * A null slot's value is unspecified.
+     * [out] is made nullable, whether or not any slot is null.
+     *
+     * @throws UnsupportedOperationException on the vectors without an integer reading.
+     */
+    open fun asLongsTo(out: LongVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("asLongsTo")
+
+    /**
+     * As [asLongsTo], holding the double a scalar comparison reads for the row: the value of an integer or floating-point vector, widened.
+     *
+     * @throws UnsupportedOperationException on the vectors without a double reading.
+     */
+    open fun asDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("asDoublesTo")
+
+    /**
      * Appends to [out] one slot per entry of [sel], or else per row, in order, holding the double that [hashTo] hashes for that row.
      * A null row is a null slot, and so is a slot [mask] leaves out - whose row isn't read through the vector's getters.
      * A null slot's value is unspecified.

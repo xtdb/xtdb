@@ -102,6 +102,9 @@ class IntVector private constructor(
             }
         }
 
+    override fun asLongsTo(out: LongVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.longsTo(out, sel, mask) { dataBuffer.getInt(it).toLong() }
+
     override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
         this.doublesTo(out, sel, mask) { dataBuffer.getInt(it).toDouble() }
 

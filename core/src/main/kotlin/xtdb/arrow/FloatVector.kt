@@ -60,6 +60,8 @@ class FloatVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         FloatVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
+    override fun asDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) = hashDoublesTo(out, al, sel, mask)
+
     override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
         this.doublesTo(out, sel, mask) { dataBuffer.getFloat(it).toDouble() }
 
