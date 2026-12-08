@@ -167,6 +167,22 @@ title: String functions
   QUOTE_IDENT('from')       -- '"from"'  (reserved word)
   ```
 
+`ARRAY_TO_STRING(array, delimiter)` (v2.2.2+)
+: joins the elements of `array` into a string, separated by `delimiter`.
+
+  - Each element is converted as it casts to text, so a boolean joins as `true`, where PostgreSQL gives `t`.
+  - `NULL` elements are skipped.
+  - If `array` or `delimiter` is `NULL`, returns `NULL`.
+  - PostgreSQL's third argument, the text a `NULL` element is replaced by, isn't supported.
+
+  ```sql
+  ARRAY_TO_STRING(ARRAY['a', NULL, 'c'], ', ')
+  -- 'a, c'
+
+  ARRAY_TO_STRING(ARRAY[1, 2, 3], '-')
+  -- '1-2-3'
+  ```
+
 `STRING_TO_ARRAY(str, delimiter)` (v2.2+)
 : splits `str` on `delimiter`, returning an array of strings.
 
