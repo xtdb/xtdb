@@ -161,6 +161,36 @@
                             [{:first-name "Ivan"} {:first-name "Petr"}]]))
         "rel arg as paramater in unify"))
 
+(deftest test-rel-binding-no-row-supplies-reads-null-6529
+  (t/is (= [{:a 1} {:a 2}]
+           (xt/q tu/*node* '(rel [{:a 1} {:a 2}] [a b])))
+        "literal docs")
+
+  (t/is (= [{:a 1} {:a 2}]
+           (xt/q tu/*node* ['#(rel % [a b]) [{:a 1} {:a 2}]]))
+        "param docs")
+
+  (t/is (= [{:a 2, :b-count 0}]
+           (xt/q tu/*node* '(-> (rel [{:a 1} {:a 1}] [a b])
+                                (aggregate {:a (sum a)} {:b-count (count b)}))))
+        "literal docs, aggregated")
+
+  (t/is (= [{:a 2, :b-count 0}]
+           (xt/q tu/*node* ['#(-> (rel % [a b])
+                                  (aggregate {:a (sum a)} {:b-count (count b)}))
+                            [{:a 1} {:a 1}]]))
+        "param docs, aggregated")
+
+  (t/is (= [{:a 1, :b-nil? true}]
+           (xt/q tu/*node* '(-> (rel [{:a 1}] [a b])
+                                (with {:b-nil? (nil? b)})
+                                (return a b-nil?))))
+        "downstream expression sees NULL")
+
+  (t/is (= [] (xt/q tu/*node* '(rel [] [a]))) "empty literal rel")
+
+  (t/is (= [] (xt/q tu/*node* ['#(rel % [a]) []])) "empty param rel"))
+
 (deftest test-order-by
   (let [_tx (xt/submit-tx tu/*node* ivan+petr)]
     (t/is (= [{:first-name "Ivan"} {:first-name "Petr"}]

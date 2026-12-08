@@ -55,6 +55,19 @@
                              :with-types? true})))
         "restricts to provided col-names")
 
+  (t/is (= {:res [{:a 12} {:a 100}]
+            :types '{a #xt/type :i64, z #xt/type :null}}
+           (-> (tu/query-ra '[:table {:output-cols [a z], :rows [{:a 12, :b "foo"} {:a 100, :b "bar"}]}]
+                            {:with-types? true})))
+        "rows: drops undeclared cols, declared-but-absent cols read as null")
+
+  (t/is (= {:res [{:a 12}]
+            :types '{a #xt/type :i64, z #xt/type :null}}
+           (-> (tu/query-ra '[:table {:output-cols [a z], :param ?table}]
+                            {:args {:table [{:a 12, :b "foo"}]}
+                             :with-types? true})))
+        "param: declared-but-absent cols read as null")
+
   (t/is (= [{} {} {}]
            (tu/query-ra [:table {:rows [{} {} {}]}]
                         {}))
