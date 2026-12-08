@@ -7,6 +7,7 @@ import org.apache.arrow.vector.types.TimeUnit.*
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.metadata.DoubleMinMax
 import xtdb.hash.rawBytesHashes
 import xtdb.time.MICRO_HZ
 import xtdb.time.MILLI_HZ
@@ -73,6 +74,8 @@ class Time32Vector private constructor(
 
     override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("hashDoublesTo")
 
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { getMetaDouble(it) }
+
     override fun equiRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)?.asEqui()
     override fun compareRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)
 }
@@ -117,6 +120,8 @@ class Time64Vector private constructor(
         this.rawBytesHashes(out, sel, mask, hasher)
 
     override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("hashDoublesTo")
+
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { getMetaDouble(it) }
 
     override fun equiRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)?.asEqui()
     override fun compareRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)

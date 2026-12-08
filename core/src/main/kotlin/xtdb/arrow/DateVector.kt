@@ -8,6 +8,7 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.error.Incorrect
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.metadata.DoubleMinMax
 import xtdb.hash.doublesTo
 import xtdb.hash.hashViaDoubles
 import xtdb.util.Hasher
@@ -62,6 +63,8 @@ class DateDayVector private constructor(
     override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
         this.doublesTo(out, sel, mask) { getMetaDouble(it) }
 
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { getMetaDouble(it) }
+
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         hashViaDoubles(out, al, hasher, sel, mask)
 
@@ -106,6 +109,8 @@ class DateMilliVector internal constructor(
 
     override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
         this.doublesTo(out, sel, mask) { getMetaDouble(it) }
+
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { getMetaDouble(it) }
 
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         hashViaDoubles(out, al, hasher, sel, mask)

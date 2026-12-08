@@ -12,6 +12,8 @@ import org.apache.arrow.memory.ArrowBuf
 import org.apache.arrow.memory.BoundsChecking
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
+import org.apache.arrow.vector.types.TimeUnit
+import org.apache.arrow.vector.types.pojo.ArrowType
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -21,11 +23,26 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.arrow.Vector.Companion.openVector
+import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.VectorType.Companion.DATE_DAY
+import xtdb.arrow.VectorType.Companion.F32
+import xtdb.arrow.VectorType.Companion.F64
 import xtdb.arrow.VectorType.Companion.I32
+import xtdb.arrow.VectorType.Companion.I64
+import xtdb.arrow.VectorType.Companion.IID
+import xtdb.arrow.VectorType.Companion.INTERVAL_MDN
+import xtdb.arrow.VectorType.Companion.INTERVAL_YEAR
+import xtdb.arrow.VectorType.Companion.TIME_NANO
+import xtdb.arrow.VectorType.Companion.maybe
+import xtdb.arrow.VectorType.Scalar
+import xtdb.arrow.metadata.DoubleMinMax
 import xtdb.test.AllocatorResolver
+import xtdb.time.Interval
 import xtdb.arrow.VectorType.Companion.ofType
 import kotlin.collections.map
 import java.nio.ByteBuffer
+import java.time.LocalDate
+import java.time.LocalTime
 import kotlin.random.Random
 import kotlin.use
 
@@ -293,4 +310,84 @@ class FixedWidthVectorTest {
         }
     }
 
+    private fun FixedWidthVector.metaMinMax(mask: Mask = Mask.all(valueCount)) =
+        DoubleMinMax().also { metaMinMax(mask, it) }.let { it.min to it.max }
+
+    private fun rows(rowCount: Int, vararg rows: Int) =
+        Mask.Builder(rowCount).also { b -> rows.forEach(b::add) }.build()
+
+    @Test
+    fun `metaMinMax folds each vector's min-max double, skipping null rows`(al: BufferAllocator) {
+        val times = listOf(LocalTime.of(10, 15), null, LocalTime.of(0, 0, 1))
+
+        Vector.fromList(al, maybe(Scalar(ArrowType.Time(TimeUnit.MILLISECOND, 32))), times).use { time32 ->
+            assertEquals(1.0 to 36900.0, (time32 as FixedWidthVector).metaMinMax())
+        }
+
+        Vector.fromList(al, maybe(TIME_NANO), times).use { time64 ->
+            assertEquals(1.0 to 36900.0, (time64 as FixedWidthVector).metaMinMax())
+        }
+
+        Vector.fromList(al, maybe(DATE_DAY), listOf(null, LocalDate.ofEpochDay(2), LocalDate.ofEpochDay(-1))).use { dates ->
+            assertEquals(-86400.0 to 172800.0, (dates as FixedWidthVector).metaMinMax())
+        }
+
+        Vector.fromList(al, maybe(I64), listOf(null, 5L, null, -3L, null)).use { longs ->
+            assertEquals(-3.0 to 5.0, (longs as FixedWidthVector).metaMinMax())
+        }
+
+        Vector.fromList(al, maybe(F32), listOf(1.5f, null, -2.5f)).use { floats ->
+            assertEquals(-2.5 to 1.5, (floats as FixedWidthVector).metaMinMax())
+        }
+    }
+
+    @Test
+    fun `metaMinMax folds only the rows the mask sets`(al: BufferAllocator) {
+        Vector.fromList(al, I64, (0L until 130L).toList()).use { longs ->
+            longs as FixedWidthVector
+
+            assertEquals(0.0 to 129.0, longs.metaMinMax())
+            assertEquals(1.0 to 128.0, longs.metaMinMax(rows(130, *(1..128).toList().toIntArray())))
+            assertEquals(3.0 to 70.0, longs.metaMinMax(rows(130, 3, 64, 70)))
+            assertEquals(Double.POSITIVE_INFINITY to Double.NEGATIVE_INFINITY, longs.metaMinMax(rows(130)))
+        }
+    }
+
+    @Test
+    fun `metaMinMax leaves out the rows past a mask shorter than the vector`(al: BufferAllocator) {
+        Vector.fromList(al, I64, (0L until 130L).toList()).use { longs ->
+            longs as FixedWidthVector
+
+            assertEquals(0.0 to 9.0, longs.metaMinMax(Mask.all(10)))
+            assertEquals(0.0 to 69.0, longs.metaMinMax(Mask.all(70)))
+        }
+    }
+
+    @Test
+    fun `metaMinMax skips NaN, and keeps whichever signed zero comes first`(al: BufferAllocator) {
+        Vector.fromList(al, F64, listOf(Double.NaN, 1.0, Double.NaN)).use { doubles ->
+            assertEquals(1.0 to 1.0, (doubles as FixedWidthVector).metaMinMax())
+        }
+
+        Vector.fromList(al, F64, listOf(0.0, -0.0)).use { doubles ->
+            assertEquals(0.0 to 0.0, (doubles as FixedWidthVector).metaMinMax())
+        }
+
+        Vector.fromList(al, F64, listOf(-0.0, 0.0)).use { doubles ->
+            assertEquals(-0.0 to -0.0, (doubles as FixedWidthVector).metaMinMax())
+        }
+    }
+
+    @Test
+    fun `fixed-size binary and interval vectors have no min-max`(al: BufferAllocator) {
+        listOf(
+            Vector.fromList(al, maybe(IID), listOf(ByteBuffer.wrap(ByteArray(16)))),
+            Vector.fromList(al, maybe(INTERVAL_YEAR), listOf(Interval(14, 0, 0))),
+            Vector.fromList(al, maybe(INTERVAL_MDN), listOf(Interval(1, 2, 3))),
+        ).forEach { vec ->
+            vec.use {
+                assertThrows<UnsupportedOperationException> { (vec as FixedWidthVector).metaMinMax() }
+            }
+        }
+    }
 }

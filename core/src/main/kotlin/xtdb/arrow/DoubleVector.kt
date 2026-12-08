@@ -5,6 +5,7 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
+import xtdb.arrow.metadata.DoubleMinMax
 import xtdb.hash.copyRowsTo
 import xtdb.hash.doublesTo
 import xtdb.hash.hashViaDoubles
@@ -109,6 +110,8 @@ class DoubleVector private constructor(
     override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
         if (sel == null) out.writeDoubles(valueCount) { data, validity, start -> copyRowsTo(data, validity, start, mask) }
         else this.doublesTo(out, sel, mask) { dataBuffer.getDouble(it) }
+
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { dataBuffer.getDouble(it) }
 
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         hashViaDoubles(out, al, hasher, sel, mask)
