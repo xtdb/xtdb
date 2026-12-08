@@ -3,7 +3,15 @@ title: Aggregate functions
 ---
 
 <details>
-<summary>Changelog (last updated v2.2.1)</summary>
+<summary>Changelog (last updated v2.2.2)</summary>
+
+v2.2.2: `STRING_AGG` is a reserved word
+
+: [`STRING_AGG`](#string-aggregate-functions) joins a group's values into a string, and its name is reserved to parse it.
+
+  Previously `string_agg` was an ordinary identifier.
+
+  Upgrade step: a table, column or alias named `string_agg` has to be quoted - `"string_agg"`.
 
 v2.2.1: percentiles spill to disk, and reject an out-of-range fraction
 
@@ -71,6 +79,24 @@ Note: In keeping with Postgres, we rename `ALL` and `ANY` to `BOOL_AND` and `BOO
 
 - `ARRAY_AGG(xs)` (return an array of all of the input values)
 - `ARRAY_AGG(xs ORDER BY ys [ASC|DESC] [NULLS FIRST|LAST], ...)` (v2.2+) (as above, with the values in the given order)
+
+## String aggregate functions
+
+`STRING_AGG(xs, delimiter [ORDER BY ys [ASC|DESC] [NULLS FIRST|LAST], ...])` (v2.2.2+)
+: joins the non-null input values into a string, separated by `delimiter`.
+
+  - Each value is converted as it casts to text.
+  - If there are no non-null values, returns `NULL`.
+  - A `NULL` delimiter joins the values with nothing between them.
+  - `delimiter` is evaluated once per group, outside the aggregate: a column there has to be a grouping column, as it would elsewhere in the `SELECT` list.
+  - `DISTINCT` isn't supported.
+  - `STRING_AGG` is a reserved word, so a column of that name has to be quoted.
+
+  ```sql
+  SELECT dept, STRING_AGG(name, ', ' ORDER BY name) AS names
+  FROM employees
+  GROUP BY dept
+  ```
 
 ## Ordered-set aggregate functions
 

@@ -16,7 +16,7 @@
            (java.nio ByteBuffer)
            (java.nio.charset StandardCharsets)
            (java.time Duration Instant InstantSource LocalDate LocalDateTime LocalTime OffsetDateTime ZoneId ZoneOffset ZonedDateTime)
-           (java.util Arrays Date List Map UUID)
+           (java.util Arrays Date List Map StringJoiner UUID)
            (java.util.regex Pattern)
            (org.apache.arrow.vector PeriodDuration)
            (org.apache.arrow.vector.types.pojo ArrowType$Decimal)
@@ -1739,6 +1739,33 @@
     (strings->list-reader (into-array String []))
     (let [parts (into-array String (mapv str (.toCharArray s)))]
       (strings->list-reader parts))))
+
+(defmethod codegen-call [:array_to_string :list :utf8] [{[^VectorType$Listy list-type] :arg-types}]
+  (let [el-casts (->> (for [el-type (.getLegs (.getElType list-type))
+                            :when (not= #xt/type :null el-type)]
+                        (MapEntry/create el-type (codegen-cast {:source-type el-type, :target-type #xt/type :utf8})))
+                      (into {}))
+        list-sym (gensym 'list)
+        joiner-sym (gensym 'joiner)
+        n-sym (gensym 'n)]
+    {:return-type #xt/type :utf8
+     :children (vals el-casts)
+     :->call-code (fn [[list-code delim-code]]
+                    `(let [~(-> list-sym (with-tag ListValueReader)) ~list-code
+                           ~joiner-sym (StringJoiner. (resolve-string ~delim-code))]
+                       (dotimes [~n-sym (.size ~list-sym)]
+                         ~(continue-read (fn [el-type el-code]
+                                           (if (= #xt/type :null el-type)
+                                             nil
+                                             (let [{:keys [return-type continue-call ->call-code]} (get el-casts el-type)
+                                                   add-code (fn [_ utf8-code]
+                                                              `(.add ~joiner-sym (resolve-string ~utf8-code)))]
+                                               (if continue-call
+                                                 (continue-call add-code [el-code])
+                                                 (add-code return-type (->call-code [el-code]))))))
+                                         (.getElType list-type)
+                                         `(.nth ~list-sym ~n-sym)))
+                       (resolve-utf8-buf (.toString ~joiner-sym))))}))
 
 (defmethod codegen-call [:string_to_array :utf8 :utf8] [_]
   {:return-type #xt/type [:list :utf8]

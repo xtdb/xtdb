@@ -1892,6 +1892,27 @@ SELECT DATE_BIN(INTERVAL 'P1D', TIMESTAMP '2020-01-01T00:00:00Z'),
     (t/is (= [{}] (xt/q tu/*node* "SELECT string_to_array(NULL, ',') AS x")))
     (t/is (= [{}] (xt/q tu/*node* "SELECT string_to_array(NULL, NULL) AS x")))))
 
+(t/deftest test-array-to-string
+  (t/are [arr delim expected]
+    (= [{:x expected}] (xt/q tu/*node* (str "SELECT array_to_string(" arr ", " delim ") AS x")))
+
+    "ARRAY['a', 'b', 'c']" "', '" "a, b, c"
+    "ARRAY['a']" "','" "a"
+    "ARRAY[]" "','" ""
+    "ARRAY['a', NULL, 'c']" "','" "a,c"
+    "ARRAY[NULL, NULL]" "','" ""
+    "ARRAY['', 'a', '']" "','" ",a,"
+    "ARRAY['a', 'b']" "''" "ab"
+    "ARRAY[1, 2, 3]" "'-'" "1-2-3"
+    "ARRAY[1, 'a', NULL]" "','" "1,a"
+    "ARRAY[true, false]" "','" "true,false")
+
+  (t/is (= [{:x "b,a"}]
+           (xt/q tu/*node* "SELECT pg_catalog.array_to_string(xs, ',') AS x FROM (VALUES (ARRAY['b', 'a'])) t (xs)")))
+
+  (t/is (= [{}] (xt/q tu/*node* "SELECT array_to_string(NULL, ',') AS x")))
+  (t/is (= [{}] (xt/q tu/*node* "SELECT array_to_string(ARRAY['a'], NULL) AS x"))))
+
 (t/deftest test-array-upper
   (t/is (= [{:x 2}]
            (xt/q tu/*node* "SELECT array_upper(ARRAY ['a', 'b'], 1) AS x"))

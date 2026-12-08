@@ -801,6 +801,7 @@ searchCondition : expr? (',' expr?)* ;
 aggregateFunction
     : 'COUNT' '(' ASTERISK ')' aggregateFilterClause? # CountStarFunction
     | 'ARRAY_AGG' '(' expr ('ORDER' 'BY' sortSpecificationList)? ')' aggregateFilterClause? # ArrayAggFunction
+    | 'STRING_AGG' '(' value=expr ',' delimiter=expr ('ORDER' 'BY' sortSpecificationList)? ')' aggregateFilterClause? # StringAggFunction
     | setFunctionType '(' setQuantifier? expr ')' aggregateFilterClause? # SetFunction
     | orderedSetFunctionType '(' percentileFraction ')' 'WITHIN' 'GROUP' '(' 'ORDER' 'BY' sortSpecification ')' aggregateFilterClause? # OrderedSetFunction
     ;
