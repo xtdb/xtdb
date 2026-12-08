@@ -105,14 +105,14 @@
   "Sql.g4's `nonReservedKeyword` production, with its four sub-productions expanded."
   (into (sorted-set)
         (concat ["START" "END" "COMMITTED" "UNCOMMITTED" "TIMEZONE" "VERSION" "SYSTEM_TIME"
-                 "VALID_TIME" "SELECT" "INSERT" "UPDATE" "DELETE" "ERASE" "OPERATOR" "SETTING" "ROLE"
+                 "VALID_TIME" "SELECT" "INSERT" "UPDATE" "DELETE" "ERASE" "OPERATOR" "COLLATE" "SETTING" "ROLE"
                  "USER" "PASSWORD" "VARBINARY" "BYTEA" "URI" "OID" "COPY" "FORMAT" "ATTACH"
                  "DETACH" "DATABASE" "LEVEL" "FILTER" "TABLE" "METADATA" "SYNC"
                  "DISCARD" "PLANS" "TEMP" "TEMPORARY" "SEQUENCES"
                  "AT" "BETWEEN" "BY" "CURRENT" "FIRST" "LAST" "NEXT" "OF" "POSITION"
                  "BIGINT" "BOOLEAN" "CHAR" "DATE" "DEC" "DECIMAL" "DOUBLE" "DURATION" "FLOAT" "INT"
                  "INTEGER" "INTERVAL" "KEYWORD" "NUMERIC" "OBJECT" "PERIOD" "PRECISION" "REAL" "RECORD"
-                 "REGCLASS" "REGPROC" "ROW" "SMALLINT" "TEXT" "TIME" "TIMESTAMP" "TIMESTAMPTZ"
+                 "REGCLASS" "REGNAMESPACE" "REGPROC" "REGTYPE" "ROW" "SMALLINT" "TEXT" "TIME" "TIMESTAMP" "TIMESTAMPTZ"
                  "TSTZRANGE" "UUID" "VARCHAR" "BOOL" "BPCHAR" "NAME"]
                 ["AVG" "MAX" "MIN" "SUM" "COUNT" "EVERY" "BOOL_AND" "BOOL_OR"
                  "STDDEV_POP" "STDDEV_SAMP" "VAR_SAMP" "VAR_POP"]

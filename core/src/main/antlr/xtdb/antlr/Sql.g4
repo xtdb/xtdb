@@ -167,6 +167,7 @@ nonReservedKeyword
     | SYSTEM_TIME | VALID_TIME
     | SELECT | INSERT | UPDATE | DELETE | ERASE
     | OPERATOR
+    | COLLATE
     | SETTING
     | ROLE
     | USER | PASSWORD
@@ -187,7 +188,7 @@ nonReservedKeyword
     | INT2 | INT4 | INT8 | FLOAT4 | FLOAT8 | BOOL | BPCHAR | NAME
     | BIGINT | BOOLEAN | CHAR | DATE | DEC | DECIMAL | DOUBLE | DURATION | FLOAT | INT | INTEGER
     | INTERVAL | KEYWORD | NUMERIC | OBJECT | PERIOD | PRECISION | REAL | RECORD | REGCLASS
-    | REGPROC | ROW | SMALLINT | TEXT | TIME | TIMESTAMP | TIMESTAMPTZ | TSTZRANGE | UUID | VARCHAR
+    | REGNAMESPACE | REGPROC | REGTYPE | ROW | SMALLINT | TEXT | TIME | TIMESTAMP | TIMESTAMPTZ | TSTZRANGE | UUID | VARCHAR
     ;
 
 columnName : identifier ;
@@ -218,12 +219,15 @@ dataType
     | 'ROW' '(' fieldDefinition (',' fieldDefinition)* ')' # RowType
     | 'OID' #OidType
     | 'REGCLASS' #RegClassType
+    | 'REGNAMESPACE' #RegNamespaceType
     | 'REGPROC' #RegProcType
+    | 'REGTYPE' #RegTypeType
     | 'KEYWORD' #KeywordType
     | 'UUID' #UuidType
     | 'VARBINARY' #VarbinaryType
     | 'BYTEA' #VarbinaryType
     | 'URI' # UriType
+    | schema=identifier '.' dataType # SchemaQualifiedType
     | dataType 'ARRAY' ('[' maximumCardinality ']')? # ArrayType
     | dataType '[' maximumCardinality? ']' # ArrayType
     ;
@@ -303,6 +307,7 @@ commonValueExpr
     | obj=commonValueExpr op=(JSON_ARROW | JSON_ARROW_TEXT | JSON_PATH | JSON_PATH_TEXT) arg=commonValueExpr #JsonAccessExpr
     | '+' commonValueExpr #UnaryPlusExpr
     | '-' commonValueExpr #UnaryMinusExpr
+    | commonValueExpr COLLATE collationName #CollateExpr
     | commonValueExpr (SOLIDUS | ASTERISK | PERCENT) commonValueExpr #NumericFactorExpr
     | commonValueExpr (PLUS | MINUS) commonValueExpr #NumericTermExpr
     | op=(TILDE | TILDE_TILDE) commonValueExpr #NumericBitwiseNotExpr
@@ -777,6 +782,8 @@ inPredicateValue
 
 postgresRegexOperator : '~' | '~*' | '!~' | '!~*' ;
 postgresLikeOperator : '~~' | '!~~' | '~~*' | '!~~*' ;
+
+collationName : (schema=identifier '.')? (name=identifier | 'DEFAULT') ;
 
 qualifiedOperator : OPERATOR '(' schema=identifier '.' operatorSymbol ')' ;
 qualifiedCompOp : OPERATOR '(' schema=identifier '.' compOp ')' ;

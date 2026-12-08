@@ -1,5 +1,6 @@
 (ns xtdb.information-schema-test
   (:require [clojure.set :as set]
+            [clojure.string :as str]
             [clojure.test :as t :refer [deftest]]
             [next.jdbc :as jdbc]
             [xtdb.api :as xt]
@@ -9,7 +10,8 @@
             [xtdb.test-util :as tu]
             [xtdb.time :as time])
   (:import xtdb.api.Xtdb
-           xtdb.arrow.Relation))
+           xtdb.arrow.Relation
+           xtdb.types.Oid))
 
 (t/use-fixtures :each tu/with-mock-clock tu/with-allocator tu/with-node)
 
@@ -142,7 +144,7 @@
                    :attgenerated "",
                    :attnotnull false,
                    :attlen attlen,
-                   :atttypid atttypeid,
+                   :atttypid (Oid. atttypeid),
                    :attnum attnum,
                    :attname attname,
                    :attisdropped false}))
@@ -153,6 +155,12 @@
                        FROM pg_catalog.pg_attribute
                        WHERE attname IN ('_id', '_valid_from', '_valid_to', '_system_from', '_system_to',
                                          'col1', 'col2', 'error', 'system_time', 'committed')"))))))
+
+(deftest an-oid-columns-attlen-is-4
+  (xt/execute-tx tu/*node* [[:sql "INSERT INTO docs (_id, o) VALUES (1, 16386::oid)"]])
+
+  (t/is (= [{:atttypid (Oid. 26), :attlen 4}]
+           (xt/q tu/*node* "SELECT atttypid, attlen FROM pg_attribute WHERE attname = 'o'"))))
 
 (deftest test-pg-tables
   (xt/submit-tx tu/*node* test-data)
@@ -179,10 +187,10 @@
 
   (let [{beanie "beanie", baseball "baseball", txs "txs"} (->table-oids)]
     (t/is (= #{{:relkind "r",
-              :relnamespace 1106696632,
+              :relnamespace (Oid. 1106696632),
               :oid baseball,
               :relname "baseball",
-              :relam 2,
+              :relam (Oid. 2),
               :relchecks 0,
               :relhasindex true,
               :relhasrules false,
@@ -190,16 +198,16 @@
               :relrowsecurity false,
               :relforcerowsecurity false,
               :relispartition false,
-              :reltablespace 0,
-              :reloftype 0,
+              :reltablespace (Oid. 0),
+              :reloftype (Oid. 0),
               :relpersistence "p",
               :relreplident "d",
-              :reltoastrelid 0}
+              :reltoastrelid (Oid. 0)}
              {:relkind "r",
-              :relnamespace 683075021,
+              :relnamespace (Oid. 683075021),
               :oid txs,
               :relname "txs",
-              :relam 2,
+              :relam (Oid. 2),
               :relchecks 0,
               :relhasindex true,
               :relhasrules false,
@@ -207,16 +215,16 @@
               :relrowsecurity false,
               :relforcerowsecurity false,
               :relispartition false,
-              :reltablespace 0,
-              :reloftype 0,
+              :reltablespace (Oid. 0),
+              :reloftype (Oid. 0),
               :relpersistence "p",
               :relreplident "d",
-              :reltoastrelid 0}
+              :reltoastrelid (Oid. 0)}
              {:relkind "r",
-              :relnamespace 1106696632,
+              :relnamespace (Oid. 1106696632),
               :oid beanie,
               :relname "beanie",
-              :relam 2,
+              :relam (Oid. 2),
               :relchecks 0,
               :relhasindex true,
               :relhasrules false,
@@ -224,11 +232,11 @@
               :relrowsecurity false,
               :relforcerowsecurity false,
               :relispartition false,
-              :reltablespace 0,
-              :reloftype 0,
+              :reltablespace (Oid. 0),
+              :reloftype (Oid. 0),
               :relpersistence "p",
               :relreplident "d",
-              :reltoastrelid 0}}
+              :reltoastrelid (Oid. 0)}}
            (set (xt/q tu/*node*
                       "SELECT reltablespace, reloftype, relhastriggers, relchecks, relpersistence, relhasrules, relispartition, relname, relforcerowsecurity, oid, relnamespace, relreplident, relhasindex, reltoastrelid, relkind, relam, relrowsecurity
                        FROM pg_catalog.pg_class
@@ -245,20 +253,20 @@
                                        [700 "float4"] [701 "float8"] [1700 "numeric"]
                                        [1082 "date"] [1083 "time"] [1114 "timestamp"] [1184 "timestamptz"] [3910 "tstz-range"] [1186 "interval"]
                                        [26 "oid"] [2205 "regclass"] [24 "regproc"]
-                                       [1007 "_int4"] [1016 "_int8"]
+                                       [1007 "_int4"] [1016 "_int8"] [1028 "_oid"]
                                        [17 "bytea"]
                                        [1009 "_text"]
                                        [11111 "keyword"]
                                        [11112 "duration"]
                                        [11113 "uri"]]]
                     {:typtypmod -1,
-                     :oid oid,
+                     :oid (Oid. oid),
                      :typtype "b",
-                     :typowner 1376455703,
+                     :typowner (Oid. 1376455703),
                      :typnotnull false,
                      :typname typname,
-                     :typnamespace 2125819141,
-                     :typbasetype 0}))
+                     :typnamespace (Oid. 2125819141),
+                     :typbasetype (Oid. 0)}))
              (set (->> results
                     (map #(select-keys % [:oid :typname :typnamespace :typowner :typtype :typbasetype :typnotnull :typtypmod]))))))
 
@@ -266,7 +274,7 @@
              (->> results (map :typcategory) set)))
 
     (t/testing "typarray roundtrips through typelem"
-      (let [array-elem-types (filter (comp not zero? :typarray) results)
+      (let [array-elem-types (remove (comp #{(Oid. 0)} :typarray) results)
             types-by-oid (-> (group-by :oid results)
                            (update-vals first))]
         (t/is (seq array-elem-types))
@@ -299,7 +307,7 @@
   (t/is (= [{:column-name "_id"}]
            (xt/q tu/*node* "SELECT column_name FROM information_schema.columns ORDER BY column_name LIMIT 1")))
 
-  (t/is (= [{:attname "_id", :attrelid (apply min (vals (->table-oids)))}]
+  (t/is (= [{:attname "_id", :attrelid (Oid. (apply min (map #(.-oid ^Oid %) (vals (->table-oids)))))}]
            (xt/q tu/*node* "SELECT attname, attrelid FROM pg_attribute ORDER BY attname, attrelid LIMIT 1")))
 
   (t/is (= [{:table-name "baseball",
@@ -353,18 +361,18 @@
         "cols that don't exist don't error/projected as nulls/absents"))
 
 (deftest test-pg-namespace
-  (t/is (= #{{:nspowner 1376455703,
-              :oid 1980112537,
+  (t/is (= #{{:nspowner (Oid. 1376455703),
+              :oid (Oid. 1980112537),
               :nspname "information_schema"}
-             {:nspowner 1376455703,
-              :oid 2125819141,
+             {:nspowner (Oid. 1376455703),
+              :oid (Oid. 2125819141),
               :nspname "pg_catalog"}
-             {:nspowner 1376455703,
-              :oid 1106696632,
+             {:nspowner (Oid. 1376455703),
+              :oid (Oid. 1106696632),
               :nspname "public"}
-             {:oid 683075021,
+             {:oid (Oid. 683075021),
               :nspname "xt",
-              :nspowner 1376455703}}
+              :nspowner (Oid. 1376455703)}}
            (set (xt/q tu/*node*
                       "SELECT oid, nspname, nspowner, nspacl
                        FROM pg_catalog.pg_namespace")))))
@@ -413,10 +421,11 @@
                 (fn [typ]
                   (-> typ
                       (select-keys [:oid :typname :typoutput :typreceive :typsend :typinput])
+                      (update :oid #(Oid. %))
                       (assoc :xt/column-9 []
-                             :xt/column-7 (:typelem typ)
+                             :xt/column-7 (Oid. (:typelem typ))
                              ;; nasty hack to get this exception to work
-                             :xt/column-8 (if (= "tstz-range" (:typname typ)) 1184 0))))
+                             :xt/column-8 (if (= "tstz-range" (:typname typ)) (Oid. 1184) 0))))
                 (i-s/pg-type)))
         results (set
                  (xt/q tu/*node* "
@@ -685,3 +694,79 @@
                                           WHERE classid = (SELECT oid FROM pg_class WHERE relname = 'pg_class')
                                             AND objid = cls.oid AND deptype IN ('e', 'x'))"))
         "the EF Core scaffolder's extension-member exclusion plans"))
+
+(deftest psql-describes-no-policies-statistics-publications-or-inheritance
+  (xt/execute-tx tu/*node* [[:put-docs :foo {:xt/id 1}]])
+
+  (let [foo-oid (-> (xt/q tu/*node* "SELECT oid::int AS oid FROM pg_class WHERE relname = 'foo'") first :oid)
+        q (fn [sql] (xt/q tu/*node* (str/replace sql "%s" (str foo-oid))))]
+
+    (t/is (= [] (q "SELECT pol.polname, pol.polpermissive,
+                      CASE WHEN pol.polroles = '{0}' THEN NULL ELSE pg_catalog.array_to_string(array(select rolname from pg_catalog.pg_roles where oid = any (pol.polroles) order by 1),',') END,
+                      pg_catalog.pg_get_expr(pol.polqual, pol.polrelid),
+                      pg_catalog.pg_get_expr(pol.polwithcheck, pol.polrelid),
+                      CASE pol.polcmd
+                        WHEN 'r' THEN 'SELECT'
+                        WHEN 'a' THEN 'INSERT'
+                        WHEN 'w' THEN 'UPDATE'
+                        WHEN 'd' THEN 'DELETE'
+                        END AS cmd
+                    FROM pg_catalog.pg_policy pol
+                    WHERE pol.polrelid = '%s' ORDER BY 1"))
+          "row-security policies")
+
+    (t/is (= [] (q "SELECT oid, stxrelid::pg_catalog.regclass, stxnamespace::pg_catalog.regnamespace::pg_catalog.text AS nsp, stxname,
+                    pg_catalog.pg_get_statisticsobjdef_columns(oid) AS columns,
+                      'd' = any(stxkind) AS ndist_enabled,
+                      'f' = any(stxkind) AS deps_enabled,
+                      'm' = any(stxkind) AS mcv_enabled,
+                    stxstattarget
+                    FROM pg_catalog.pg_statistic_ext
+                    WHERE stxrelid = '%s'
+                    ORDER BY nsp, stxname"))
+          "extended statistics objects")
+
+    (t/is (= [] (q "SELECT pubname, NULL, NULL
+                    FROM pg_catalog.pg_publication p
+                         JOIN pg_catalog.pg_publication_namespace pn ON p.oid = pn.pnpubid
+                         JOIN pg_catalog.pg_class pc ON pc.relnamespace = pn.pnnspid
+                    WHERE pc.oid ='%s' and pg_catalog.pg_relation_is_publishable('%s')
+                    UNION
+                    SELECT pubname, NULL, NULL
+                    FROM pg_catalog.pg_publication p
+                    WHERE p.puballtables AND pg_catalog.pg_relation_is_publishable('%s')
+                    ORDER BY 1"))
+          "publications of the table's schema, and of all tables")
+
+    (t/is (= [] (q "SELECT pubname, pr.prqual, pr.prattrs
+                    FROM pg_catalog.pg_publication p
+                         JOIN pg_catalog.pg_publication_rel pr ON p.oid = pr.prpubid
+                         JOIN pg_catalog.pg_class c ON c.oid = pr.prrelid
+                    WHERE pr.prrelid = '%s'"))
+          "publications of the table itself")
+
+    (t/is (= [] (q "SELECT pubname
+                         , pg_get_expr(pr.prqual, c.oid)
+                         , (CASE WHEN pr.prattrs IS NOT NULL THEN
+                             (SELECT string_agg(attname, ', ')
+                               FROM pg_catalog.generate_series(0, pg_catalog.array_upper(pr.prattrs::pg_catalog.int2[], 1)) s,
+                                    pg_catalog.pg_attribute
+                              WHERE attrelid = pr.prrelid AND attnum = prattrs[s])
+                            ELSE NULL END) FROM pg_catalog.pg_publication p
+                         JOIN pg_catalog.pg_publication_rel pr ON p.oid = pr.prpubid
+                         JOIN pg_catalog.pg_class c ON c.oid = pr.prrelid
+                    WHERE pr.prrelid = '%s'"))
+          "publications of the table itself, with their row filters and column lists")
+
+    (t/is (= [] (q "SELECT c.oid::pg_catalog.regclass
+                    FROM pg_catalog.pg_class c, pg_catalog.pg_inherits i
+                    WHERE c.oid = i.inhparent AND i.inhrelid = '%s'
+                      AND c.relkind != 'p' AND c.relkind != 'I'
+                    ORDER BY inhseqno"))
+          "parent tables")
+
+    (t/is (= [] (q "SELECT c.oid::pg_catalog.regclass, c.relkind, inhdetachpending, pg_catalog.pg_get_expr(c.relpartbound, c.oid)
+                    FROM pg_catalog.pg_class c, pg_catalog.pg_inherits i
+                    WHERE c.oid = i.inhrelid AND i.inhparent = '%s'
+                    ORDER BY pg_catalog.pg_get_expr(c.relpartbound, c.oid) = 'DEFAULT', c.oid::pg_catalog.regclass::pg_catalog.text"))
+          "child tables")))

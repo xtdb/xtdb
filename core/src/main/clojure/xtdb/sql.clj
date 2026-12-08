@@ -1079,6 +1079,10 @@
   PlanError
   (error-string [_] (format "Unsupported array element type: %s" element-type)))
 
+(defrecord UnsupportedTypeSchema [schema]
+  PlanError
+  (error-string [_] (format "Types are only available in the pg_catalog schema, not '%s'" schema)))
+
 (defrecord CastArgsVisitor [env]
   SqlVisitor
   (visitArrayType [this ctx]
@@ -1087,6 +1091,12 @@
       (if cast-type
         {:cast-type (types/->type [:list cast-type]), :cast-opts cast-opts}
         (add-err! env (->UnsupportedArrayElementType (.getText el-ctx))))))
+
+  (visitSchemaQualifiedType [this ctx]
+    (let [schema (identifier-sym (.schema ctx))]
+      (if (= 'pg_catalog schema)
+        (.accept (.dataType ctx) this)
+        (add-err! env (->UnsupportedTypeSchema schema)))))
 
   (visitBooleanType [_ _] {:cast-type #xt/type :bool})
   (visitIntegerType [_ ctx]
@@ -1157,6 +1167,8 @@
   (visitOidType [_ _] {:cast-type #xt/type :oid})
   (visitRegClassType [_ _] {:cast-type #xt/type :regclass, :cast-opts {}})
   (visitRegProcType [_ _] {:cast-type #xt/type :regproc, :cast-opts {}})
+  (visitRegTypeType [_ _] {:->cast-fn (fn [ve] (list 'regtypeout ve))})
+  (visitRegNamespaceType [_ _] {:->cast-fn (fn [ve] (list 'regnamespaceout ve))})
 
   (visitCharacterStringType [_ _] {:cast-type #xt/type :utf8})
 
@@ -1294,6 +1306,8 @@
 (def-sql-fns [col_description pg_indexam_has_property] 2 2)
 (def-sql-fns [format_type] 2 2)
 (def-sql-fns [pg_type_is_visible pg_is_other_temp_schema] 1 1)
+(def-sql-fns [pg_get_constraintdef] 1 2)
+(def-sql-fns [pg_get_statisticsobjdef_columns pg_partition_ancestors pg_relation_is_publishable] 1 1)
 
 (defn- json-field-access [obj-expr field-expr]
   (cond
@@ -2142,6 +2156,19 @@
     (let [ve (-> (.commonValueExpr ctx) (.accept this))
           data-type (-> (.dataType ctx) (.accept (->CastArgsVisitor env)))]
       (handle-cast-expr ve data-type)))
+
+  (visitCollateExpr [this ctx]
+    (let [collation (.collationName ctx)
+          schema (some-> (.schema collation) identifier-sym)
+          collation-name (if-let [id (.name collation)]
+                           (str/lower-case (str (identifier-sym id)))
+                           "default")]
+      (when-not (and (contains? #{nil 'pg_catalog} schema)
+                     (contains? #{"default" "c" "posix"} collation-name))
+        (throw (err/unsupported ::unsupported-collation
+                                (format "Unsupported collation '%s' - XTDB compares strings bytewise, as the C collation does"
+                                        (.getText collation)))))
+      (-> (.commonValueExpr ctx) (.accept this))))
 
   (visitAggregateFunctionExpr [{:keys [!aggs !agg-subqs !subqs] :as this} ctx]
     (if-not !aggs

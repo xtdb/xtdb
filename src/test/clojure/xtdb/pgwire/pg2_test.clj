@@ -319,3 +319,10 @@
 
 ;; - pgwire
 ;; - dml execute
+
+(deftest oids-read-back-in-binary-and-text
+  (doseq [binary? [false true]]
+    (with-open [conn (pg-conn {:binary-encode? binary?, :binary-decode? binary?})]
+      (t/is (= [{:o 16386, :os [1 16386], :with_null [nil 26]}]
+               (pg/execute conn "SELECT 16386::oid o, ARRAY[1, 16386]::oid[] os, ARRAY[NULL::oid, 26::oid] with_null"))
+            (if binary? "binary" "text")))))

@@ -26,6 +26,8 @@
            (xtdb.query IQuerySource IQuerySource$QueryCatalog IQuerySource$QueryDatabase)
            xtdb.api.TableRef
            xtdb.table.TableEntry
+           xtdb.arrow.extensions.OidType
+           xtdb.types.Oid
            xtdb.trie.TrieCatalog$State))
 
 (defn name->oid [s]
@@ -38,6 +40,19 @@
    their name. `::regclass` resolves through here too, so both populations agree across the join."
   [oid table]
   (int (or oid (name->oid (table/ref->schema+table table)))))
+
+(defn- ints->oids
+  "The row builders emit oids as ints; an `oid` column's vector takes `Oid`s."
+  [table-schema]
+  (let [oid-cols (into [] (keep (fn [[col ^VectorType vec-type]]
+                                  (when (= OidType/INSTANCE (.getArrowType vec-type))
+                                    (keyword (str col)))))
+                       table-schema)]
+    (fn [row]
+      (reduce (fn [row col]
+                (cond-> row
+                  (some? (get row col)) (update col #(Oid. (int %)))))
+              row oid-cols))))
 
 (defn- map->vec-types [m]
   (update-vals m types/->type))
@@ -95,70 +110,78 @@
     ;; unpopulated columns (declared `[:? …]`) always read as null - tools probe the full catalog
     ;; surface, and modelling it lets column-not-found be a hard error like on user tables.
     (-> '{pg_catalog/pg_tables {schemaname :utf8, tablename :utf8, tableowner :utf8, tablespace :null}
-          pg_catalog/pg_type {oid :i32, typname :utf8, typnamespace :i32, typowner :i32
-                              typcategory :utf8, typtype :utf8, typbasetype :i32, typnotnull :bool, typtypmod :i32
+          pg_catalog/pg_type {oid :oid, typname :utf8, typnamespace :oid, typowner :oid
+                              typcategory :utf8, typtype :utf8, typbasetype :oid, typnotnull :bool, typtypmod :i32
                               typsend :utf8, typreceive :utf8, typinput :utf8, typoutput :utf8
-                              typrelid :i32, typelem :i32, typarray :i32
+                              typrelid :oid, typelem :oid, typarray :oid
                               typlen [:? :i32], typbyval [:? :bool], typalign [:? :utf8], typstorage [:? :utf8]
-                              typcollation [:? :i32], typdefault [:? :utf8], typndims [:? :i32], typdelim [:? :utf8]
+                              typcollation [:? :oid], typdefault [:? :utf8], typndims [:? :i32], typdelim [:? :utf8]
                               typispreferred [:? :bool], typisdefined [:? :bool]}
-          pg_catalog/pg_class {oid :i32, relname :utf8, relnamespace :i32, relowner :i32, relkind :utf8, relam :i32, relchecks :i32
+          pg_catalog/pg_class {oid :oid, relname :utf8, relnamespace :oid, relowner :oid, relkind :utf8, relam :oid, relchecks :i32
                                relhasindex :bool, relhasrules :bool, relhastriggers :bool, relrowsecurity :bool
-                               relforcerowsecurity :bool, relispartition :bool, reltablespace :i32, reloftype :i32
-                               relpersistence :utf8, relreplident :utf8, reltoastrelid :i32
-                               reltype [:? :i32], reltuples [:? :f64], relpages [:? :i32], relallvisible [:? :i32]
+                               relforcerowsecurity :bool, relispartition :bool, reltablespace :oid, reloftype :oid
+                               relpersistence :utf8, relreplident :utf8, reltoastrelid :oid
+                               reltype [:? :oid], reltuples [:? :f64], relpages [:? :i32], relallvisible [:? :i32]
                                relnatts [:? :i32], relhassubclass [:? :bool], relpartbound [:? :utf8], reloptions [:? :list :utf8]}
-          pg_catalog/pg_description {objoid :i32, classoid :i32, objsubid :i16, description :utf8}
+          pg_catalog/pg_description {objoid :oid, classoid :oid, objsubid :i16, description :utf8}
           pg_catalog/pg_views {schemaname :utf8, viewname :utf8, viewowner :utf8}
           pg_catalog/pg_matviews {schemaname :utf8, matviewname :utf8, matviewowner :utf8}
-          pg_catalog/pg_attribute {attrelid :i32, attname :utf8, atttypid :i32
+          pg_catalog/pg_attribute {attrelid :oid, attname :utf8, atttypid :oid
                                    attlen :i32, attnum :i32
                                    attisdropped :bool, attnotnull :bool
                                    atttypmod :i32, attidentity :utf8, attgenerated :utf8, attcompression :utf8
-                                   attstorage [:? :utf8], attalign [:? :utf8], atthasdef [:? :bool], attcollation [:? :i32]
+                                   attstorage [:? :utf8], attalign [:? :utf8], atthasdef [:? :bool], attcollation [:? :oid]
                                    attislocal [:? :bool], attinhcount [:? :i32], atthasmissing [:? :bool], attndims [:? :i32]}
-          pg_catalog/pg_namespace {oid :i32, nspname :utf8, nspowner :i32, nspacl :null}
-          pg_catalog/pg_proc {oid :i32, proname :utf8, pronamespace :i32}
-          pg_catalog/pg_database {oid :i32, datname :utf8, datallowconn :bool, datistemplate :bool, datcollate :utf8}
+          pg_catalog/pg_namespace {oid :oid, nspname :utf8, nspowner :oid, nspacl :null}
+          pg_catalog/pg_proc {oid :oid, proname :utf8, pronamespace :oid}
+          pg_catalog/pg_database {oid :oid, datname :utf8, datallowconn :bool, datistemplate :bool, datcollate :utf8}
 
-          pg_catalog/pg_stat_user_tables {relid :i32
+          pg_catalog/pg_stat_user_tables {relid :oid
                                           schemaname :utf8
                                           relname :utf8
                                           n_live_tup :i64}
 
           pg_catalog/pg_settings {name :utf8, setting :utf8}
 
-          pg_catalog/pg_range {rngtypid :i32, rngsubtype :i32, rngmultitypid :i32
-                               rngcollation :i32, rngsubopc :i32, rngcanonical :utf8, rngsubdiff :utf8}
-          pg_catalog/pg_am {oid :i32, amname :utf8, amhandler :utf8, amtype :utf8}
+          pg_catalog/pg_range {rngtypid :oid, rngsubtype :oid, rngmultitypid :oid
+                               rngcollation :oid, rngsubopc :oid, rngcanonical :utf8, rngsubdiff :utf8}
+          pg_catalog/pg_am {oid :oid, amname :utf8, amhandler :utf8, amtype :utf8}
 
           pg_catalog/pg_user {usename :utf8, usesuper :bool, passwd [:? :utf8]}
 
-          pg_catalog/pg_roles {oid :i32, rolname :utf8, rolsuper :bool, rolcanlogin :bool}
-          pg_catalog/pg_auth_members {roleid :i32, member :i32, grantor [:? :i32], admin_option :bool}
+          pg_catalog/pg_roles {oid :oid, rolname :utf8, rolsuper :bool, rolcanlogin :bool}
+          pg_catalog/pg_auth_members {roleid :oid, member :oid, grantor [:? :oid], admin_option :bool}
 
-          pg_catalog/pg_depend {classid :i32, objid :i32, objsubid :i32, refclassid :i32, refobjid :i32, refobjsubid :i32, deptype :utf8}
+          pg_catalog/pg_depend {classid :oid, objid :oid, objsubid :i32, refclassid :oid, refobjid :oid, refobjsubid :i32, deptype :utf8}
 
           ;; empty tables - tools probe these during schema sync; we don't model their contents yet
-          pg_catalog/pg_enum {oid :i32, enumtypid :i32, enumsortorder :f64, enumlabel :utf8}
-          pg_catalog/pg_constraint {oid :i32, conname :utf8, connamespace :i32, contype :utf8
+          pg_catalog/pg_enum {oid :oid, enumtypid :oid, enumsortorder :f64, enumlabel :utf8}
+          pg_catalog/pg_constraint {oid :oid, conname :utf8, connamespace :oid, contype :utf8
                                     condeferrable :bool, condeferred :bool, convalidated :bool
-                                    conrelid :i32, contypid :i32, conindid :i32, conparentid :i32, confrelid :i32
+                                    conrelid :oid, contypid :oid, conindid :oid, conparentid :oid, confrelid :oid
                                     confupdtype :utf8, confdeltype :utf8, confmatchtype :utf8
                                     conislocal :bool, coninhcount :i32, connoinherit :bool
                                     conkey [:? :list :i32], confkey [:? :list :i32]}
-          pg_catalog/pg_extension {oid :i32, extname :utf8, extowner :i32, extnamespace :i32
+          pg_catalog/pg_policy {oid :oid, polname :utf8, polrelid :oid, polcmd :utf8, polpermissive :bool
+                                polroles [:list :oid], polqual [:? :utf8], polwithcheck [:? :utf8]}
+          pg_catalog/pg_statistic_ext {oid :oid, stxrelid :oid, stxname :utf8, stxnamespace :oid
+                                       stxkind [:list :utf8], stxstattarget [:? :i16]}
+          pg_catalog/pg_inherits {inhrelid :oid, inhparent :oid, inhseqno :i32, inhdetachpending :bool}
+          pg_catalog/pg_publication {oid :oid, pubname :utf8, puballtables :bool}
+          pg_catalog/pg_publication_namespace {oid :oid, pnpubid :oid, pnnspid :oid}
+          pg_catalog/pg_publication_rel {oid :oid, prpubid :oid, prrelid :oid, prqual [:? :utf8], prattrs [:? :list :i16]}
+          pg_catalog/pg_extension {oid :oid, extname :utf8, extowner :oid, extnamespace :oid
                                    extrelocatable :bool, extversion :utf8, extconfig [:? :list :i32], extcondition [:? :list :utf8]}
-          pg_catalog/pg_attrdef {oid :i32, adrelid :i32, adnum :i32, adbin [:? :utf8]}
-          pg_catalog/pg_sequence {seqrelid :i32, seqtypid :i32, seqstart :i64, seqincrement :i64
+          pg_catalog/pg_attrdef {oid :oid, adrelid :oid, adnum :i32, adbin [:? :utf8]}
+          pg_catalog/pg_sequence {seqrelid :oid, seqtypid :oid, seqstart :i64, seqincrement :i64
                                   seqmax :i64, seqmin :i64, seqcache :i64, seqcycle :bool}
-          pg_catalog/pg_collation {oid :i32, collname :utf8, collnamespace :i32, collowner :i32
+          pg_catalog/pg_collation {oid :oid, collname :utf8, collnamespace :oid, collowner :oid
                                    collprovider :utf8, collisdeterministic :bool, collencoding :i32
                                    collcollate [:? :utf8], collctype [:? :utf8]
                                    colliculocale [:? :utf8], collversion [:? :utf8]}
-          pg_catalog/pg_opclass {oid :i32, opcmethod :i32, opcname :utf8, opcnamespace :i32, opcowner :i32
-                                 opcfamily :i32, opcintype :i32, opcdefault :bool, opckeytype :i32}
-          pg_catalog/pg_index {indexrelid :i32, indrelid :i32, indnatts :i32, indnkeyatts :i32
+          pg_catalog/pg_opclass {oid :oid, opcmethod :oid, opcname :utf8, opcnamespace :oid, opcowner :oid
+                                 opcfamily :oid, opcintype :oid, opcdefault :bool, opckeytype :oid}
+          pg_catalog/pg_index {indexrelid :oid, indrelid :oid, indnatts :i32, indnkeyatts :i32
                                indisunique :bool, indnullsnotdistinct :bool, indisprimary :bool, indisexclusion :bool
                                indimmediate :bool, indisclustered :bool, indisvalid :bool, indcheckxmin :bool
                                indisready :bool, indislive :bool, indisreplident :bool
@@ -610,6 +633,12 @@
                                      pg_catalog/pg_am (pg-am)
                                      pg_catalog/pg_enum nil
                                      pg_catalog/pg_constraint nil
+                                     pg_catalog/pg_policy nil
+                                     pg_catalog/pg_statistic_ext nil
+                                     pg_catalog/pg_inherits nil
+                                     pg_catalog/pg_publication nil
+                                     pg_catalog/pg_publication_namespace nil
+                                     pg_catalog/pg_publication_rel nil
                                      pg_catalog/pg_extension nil
                                      pg_catalog/pg_attrdef nil
                                      pg_catalog/pg_sequence nil
@@ -627,6 +656,7 @@
                                      xt/metrics_gauges (metrics-gauges metrics-registry)
                                      xt/metrics_counters (metrics-counters metrics-registry)
                                      (throw (UnsupportedOperationException. (str "Information Schema table does not exist: " table))))
+                                   (map (ints->oids derived-table-schema))
                                    (into-array java.util.Map)))
 
           ;;TODO reuse relation selector code from trie cursor

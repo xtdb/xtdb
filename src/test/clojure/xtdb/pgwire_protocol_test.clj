@@ -140,6 +140,18 @@
                 [:msg-ready {:status :idle}]]
                @!in-msgs)))))
 
+(deftest an-oid-column-is-described-with-typlen-4
+  (let [{:keys [!in-msgs] :as frontend} (->recording-frontend {})]
+    (with-open [conn (->conn frontend {"database" "xtdb"})]
+      (reset! !in-msgs [])
+
+      (pgwire/handle-msg conn {:msg-name :msg-simple-query, :query "SELECT 16386::oid o"})
+
+      (t/is (= [:msg-row-description
+                {:columns [{:column-name "o", :table-oid 0, :column-attribute-number 0,
+                            :column-oid 26, :typlen 4, :type-modifier -1, :result-format :text}]}]
+               (first @!in-msgs))))))
+
 (deftest test-dml-planning-warning-surfaces
   ;; DML executes by buffering (re-planned server-side); pgwire prepares it at prepare-time only to surface
   ;; planning warnings. A NULLS ordering inside an ordered-set aggregate is ignored-with-a-warning, so a DML

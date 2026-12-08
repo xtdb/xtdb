@@ -88,7 +88,10 @@ sealed class Vector : VectorReader, VectorWriter {
      */
     internal open fun equiRows(other: Vector, zone: ZoneId): IntBinaryOperator? = null
 
-    /** Orders a row of this vector against a row of [other], neither of them null; null where the two types have no order. */
+    /**
+     * Orders a row of this vector against a row of [other], neither of them null.
+     * Null where this vector doesn't define an order against [other]'s type - [other] may, else the two have no order.
+     */
     internal open fun compareRows(other: Vector, zone: ZoneId): IntBinaryOperator? = null
 
     override fun writeNull() {

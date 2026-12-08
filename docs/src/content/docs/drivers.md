@@ -32,6 +32,6 @@ If your pipeline is Arrow-shaped end-to-end (pandas / polars / DuckDB / DataFusi
 
 XTDB is also compatible with many different PostgreSQL tools, including:
 
-- [psql](https://www.postgresql.org/docs/current/app-psql.html) (PostgreSQL CLI) - connect with `psql -h localhost`
+- [psql](https://www.postgresql.org/docs/current/app-psql.html) (PostgreSQL CLI) - connect with `psql -h localhost`; `\d` and `\dt` list your tables, and `\d <table>` lists a table's columns and their types
 - [SQLTools](https://marketplace.visualstudio.com/items?itemName=mtxr.sqltools) (VSCode extension)
 - [Metabase](https://www.metabase.com)

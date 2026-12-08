@@ -2,6 +2,31 @@
 title: XTDB Data Types
 ---
 
+<details>
+<summary>Changelog (last updated v2.2.2)</summary>
+
+v2.2.2: `::regtype` and `::regnamespace` give a type's and a schema's name
+
+: `atttypid::regtype` and `relnamespace::regnamespace` cast an [`OID`](#other-scalar-types) to the name of the type or schema it identifies, as text; psql's `\d` spells a table's columns and schema this way.
+  The cast doesn't go the other way: `'text'::regtype` isn't supported.
+
+v2.2.2: an `OID` compares with a string of digits
+
+: `c.oid = '16386'` reads the string as an [`OID`](#other-scalar-types), as PostgreSQL does, and `'16386'::oid` casts it; psql's `\d` filters `pg_class` this way.
+  `'16386'::regclass` likewise takes a string of digits as the relation's OID rather than its name.
+
+v2.2.2: `pg_catalog`'s OID columns are `OID`
+
+: The OID columns of the `pg_catalog` tables — `pg_class.oid`, `pg_class.relnamespace`, `pg_attribute.attrelid`, `pg_attribute.atttypid`, `pg_type.oid` and the rest — have type [`OID`](#other-scalar-types), as in PostgreSQL.
+
+  Previously they were `INT4`.
+  Comparing one with an `oid[]` array (`c.oid = ANY ($1::oid[])`) matched no rows, and clients that type their introspection queries by PostgreSQL's catalog read the wrong type.
+
+  Upgrade: over pgwire these columns report type `oid` (26) rather than `int4` (23).
+  From Clojure, `xt/q` returns them as `xtdb.types.Oid` rather than integers: `(.-oid o)` gives the integer, or cast in SQL with `::int`.
+
+</details>
+
 The following types are available within XTDB:
 
 ## Numeric Types
@@ -22,6 +47,8 @@ The following types are available within XTDB:
 : 64-bit (IEEE double-precision) floating-point number
 
 The Postgres spellings (`INT2`, `INT4`, `INT8`, `FLOAT4`, `FLOAT8`, and `BOOL`, `BPCHAR` and `NAME` below) are accepted as cast targets (v2.2+).
+A cast target may be qualified with PostgreSQL's `pg_catalog` schema (v2.2.2+): `x::pg_catalog.int8` and `CAST(x AS pg_catalog.int8)` mean `x::int8`.
+Any other schema is an error.
 
 ### Decimal type
 
@@ -223,6 +250,15 @@ When casting to/from intervals from other types, the following rules apply:
     `$mytag$…​$mytag$`
 
     Any value may be cast to `TEXT` (v2.2+) — composite types (lists, sets, structs) render as their canonical textual representation.
+
+`OID`
+: a PostgreSQL object identifier, an unsigned 32-bit integer.
+  The OID columns of the `pg_catalog` tables have this type.
+  An `OID` casts to and from `INT`, and equals the `INT` with the same 32 bits.
+  Over pgwire, a result column mixing `OID`s with integers, such as `coalesce(t.typelem, 0)`, has type `oid`, as in PostgreSQL.
+  A string compared with an `OID`, or cast to one, is read as one: `c.oid = '16386'`.
+  A string that isn't an integer between -2147483648 and 4294967295 is an error, as in PostgreSQL.
+  `::regtype` and `::regnamespace` (v2.2.2+) cast an `OID` to the name of the type or schema it identifies, as `TEXT`, and an `OID` that identifies none gives its digits (`0` gives `-`): `atttypid::regtype` is `format_type(atttypid, NULL)` wherever `atttypid` names a type.
 
 `URI`
 : e.g. `URI 'https://xtdb.com'`

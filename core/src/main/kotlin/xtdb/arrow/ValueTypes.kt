@@ -22,6 +22,7 @@ import xtdb.arrow.VectorType.Companion.INTERVAL_MDM
 import xtdb.arrow.VectorType.Companion.INTERVAL_MDN
 import xtdb.arrow.VectorType.Companion.INTERVAL_YEAR
 import xtdb.arrow.VectorType.Companion.KEYWORD
+import xtdb.arrow.VectorType.Companion.OID
 import xtdb.arrow.VectorType.Companion.REG_CLASS
 import xtdb.arrow.VectorType.Companion.REG_PROC
 import xtdb.arrow.VectorType.Companion.TIMESTAMP_MICRO
@@ -40,6 +41,7 @@ import xtdb.time.Interval
 import xtdb.time.MICRO_HZ
 import xtdb.time.NANO_HZ
 import xtdb.types.ClojureForm
+import xtdb.types.Oid
 import xtdb.types.RegClass
 import xtdb.types.RegProc
 import xtdb.types.ZonedDateTimeRange
@@ -89,6 +91,7 @@ val Any?.asVectorType: Mono
         is ByteBuffer -> VAR_BINARY
         is JavaUUID -> UUID
         is JavaURI -> URI
+        is Oid -> OID
         is RegClass -> REG_CLASS
         is RegProc -> REG_PROC
         is Keyword -> KEYWORD

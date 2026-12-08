@@ -47,6 +47,7 @@ import xtdb.time.Interval
 import xtdb.time.asInterval
 import xtdb.time.asSqlTimestamp
 import xtdb.time.microsAsInstant
+import xtdb.types.Oid as OidValue
 import xtdb.types.ZonedDateTimeRange
 import xtdb.util.TransitFormat
 import xtdb.util.readTransit
@@ -112,6 +113,7 @@ sealed class PgType(
             Bytes -> "bytea"
             Int4s -> "integer[]"
             Int8s -> "bigint[]"
+            Oids -> "oid[]"
             Texts -> "text[]"
             Uuid -> "uuid"
             Keyword, Uri -> typname
@@ -129,7 +131,7 @@ sealed class PgType(
      */
     val dataType: String
         get() = when (this) {
-            Int4s, Int8s, Texts -> "ARRAY"
+            Int4s, Int8s, Oids, Texts -> "ARRAY"
             Default, PgDuration, Keyword, Uri, Transit -> "USER-DEFINED"
             else -> formatName
         }
@@ -702,6 +704,57 @@ sealed class PgType(
         }
     }
 
+    data object Oids : PgType(
+        typname = "_oid",
+        xtType = VectorType.listTypeOf(OID),
+        oid = 1028,
+        typcategory = ARRAY,
+        typsend = "array_send",
+        typreceive = "array_recv",
+        typelem = 26,
+        typinput = "array_in",
+        typoutput = "array_out",
+    ) {
+        private const val TYPLEN = 4
+
+        private fun parseOid(s: String): OidValue {
+            val n = s.trim().toLong()
+            require(n in Int.MIN_VALUE..0xFFFFFFFFL) { "value \"$s\" is out of range for type oid" }
+            return OidValue(n.toInt())
+        }
+
+        override fun readBinary(data: ByteArray): List<OidValue> = readBinaryIntArray(data).map { OidValue(it.toInt()) }
+
+        override fun readText(data: ByteArray): List<OidValue?> = parsePgArray(readUtf8(data)).map { it?.let(::parseOid) }
+
+        override fun writeBinary(env: PgSessionEnv, col: VectorReader, rdr: RowValueReader): ByteArray {
+            val list = col.getObject(rdr.pos) as List<*>
+            val nonNullCount = list.count { it != null }
+            val hasNulls = nonNullCount < list.size
+            val bb = ByteBuffer.allocate(20 + 4 * list.size + TYPLEN * nonNullCount).apply {
+                putInt(1)
+                putInt(if (hasNulls) 1 else 0)
+                putInt(typelem!!)
+                putInt(list.size)
+                putInt(1)
+            }
+            for (elem in list) {
+                if (elem == null) {
+                    bb.putInt(-1)
+                } else {
+                    bb.putInt(TYPLEN)
+                    bb.putInt((elem as OidValue).oid)
+                }
+            }
+            return bb.array()
+        }
+
+        override fun writeText(env: PgSessionEnv, col: VectorReader, rdr: RowValueReader): ByteArray {
+            val list = col.getObject(rdr.pos) as List<*>
+            return utf8(list.joinToString(",", "{", "}") { if (it == null) "NULL" else Integer.toUnsignedString((it as OidValue).oid) })
+        }
+    }
+
     data object Texts : PgType(
         typname = "_text",
         xtType = VectorType.listTypeOf(VectorType.UTF8),
@@ -818,15 +871,25 @@ sealed class PgType(
         typname = "oid",
         xtType = OID,
         oid = 26,
+        typlen = 4,
         typcategory = NUMERIC,
         typsend = "oidsend",
         typreceive = "oidrecv",
+        typarray = 1028,
     ) {
+        // an integer leg is read over oid's input range, as `oidin` reads digits: a negative keeps its 32 bits
+        private fun RowValueReader.readOid(): Int {
+            val v = readAsLong()
+            if (v < Int.MIN_VALUE || v > 0xFFFF_FFFFL)
+                throw Incorrect("OID out of range: $v", "xtdb.pgwire/oid-out-of-range", mapOf("value" to v))
+            return v.toInt()
+        }
+
         override fun writeBinary(env: PgSessionEnv, col: VectorReader, rdr: RowValueReader): ByteArray =
-            utf8(Integer.toUnsignedString(rdr.readInt()))
+            ByteBuffer.allocate(typlen).putInt(rdr.readOid()).array()
 
         override fun writeText(env: PgSessionEnv, col: VectorReader, rdr: RowValueReader): ByteArray =
-            utf8(Integer.toUnsignedString(rdr.readInt()))
+            utf8(Integer.toUnsignedString(rdr.readOid()))
     }
 
     data object RegClass : PgType(
@@ -957,7 +1020,7 @@ sealed class PgType(
         val values: List<PgType> = listOf(
             Int8, Int4, Int2, Float4, Float8, Bool, Text, VarChar, Numeric,
             Timestamp, TimestampTz, Date, Time, PgInterval, PgDuration, TsTzRange,
-            Bytes, Int4s, Int8s, Texts,
+            Bytes, Int4s, Int8s, Oids, Texts,
             Uuid, Keyword, Uri, PgOid, RegClass, RegProc, Json, Jsonb, Transit,
         )
 
@@ -1037,6 +1100,7 @@ sealed class PgType(
                     else -> Default
                 }
                 is ArrowType.Utf8 -> Texts
+                OidType -> Oids
                 else -> Default
             }
         }
@@ -1049,6 +1113,7 @@ sealed class PgType(
             pgTypes.isEmpty() -> Null
             pgTypes.size == 1 -> pgTypes.first()
             pgTypes.all { it in INTS } -> Int8
+            pgTypes.all { it == PgOid || it in INTS } -> PgOid
             pgTypes.all { it in FLOATS } -> Float8
             pgTypes.all { it in INT_ARRAYS } -> Int8s
             else -> Default
