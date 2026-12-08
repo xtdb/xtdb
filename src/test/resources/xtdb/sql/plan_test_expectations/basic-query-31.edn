@@ -1,11 +1,11 @@
 [:project
  {:projections
   [{films si.1/films}
-   {_column_2 film.3/_unnest.4}
-   {_column_3 film.3/_ordinal.5}]}
+   {film film.3/film}
+   {_column_3 film.3/_ordinal.4}]}
  [:unnest
-  {:columns {film.3/_unnest.4 _unnest_0},
-   :ordinality-column film.3/_ordinal.5}
+  {:columns {film.3/film _unnest_0},
+   :ordinality-column film.3/_ordinal.4}
   [:map
    {:projections [{_unnest_0 si.1/films}]}
    [:rename

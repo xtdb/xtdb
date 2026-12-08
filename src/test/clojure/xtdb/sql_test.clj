@@ -363,6 +363,27 @@
             {:name "Steve", :film "Shaun of the Dead", :ord 2}]
            (xt/q tu/*node* "SELECT name, film, ord FROM actors, UNNEST(films) WITH ORDINALITY AS films(film, ord)"))))
 
+(t/deftest unnest-aliased-without-column-list-names-its-column-after-the-alias
+  (t/is (= [{:x 1} {:x 2}]
+           (xt/q tu/*node* "SELECT * FROM UNNEST([1, 2]) AS x")))
+
+  (t/is (= [{:film "a"} {:film "b"}]
+           (xt/q tu/*node* "SELECT film.film FROM UNNEST(['a', 'b']) film")))
+
+  (t/is (= [{:y 1} {:y 2}]
+           (xt/q tu/*node* "SELECT * FROM UNNEST([1, 2]) AS x(y)"))
+        "a column list still names the column")
+
+  (t/is (= [{:x 1, :xt/column-2 1} {:x 2, :xt/column-2 2}]
+           (xt/q tu/*node* "SELECT * FROM UNNEST([1, 2]) WITH ORDINALITY AS x"))
+        "the ordinality column keeps its generated name")
+
+  (xt/execute-tx tu/*node* [[:put-docs :stars {:xt/id 1, :films ["a" "b"]}]])
+
+  (t/is (thrown-with-msg? Exception #"Ambiguous column reference: films"
+                          (xt/q tu/*node* "SELECT films FROM stars si, UNNEST(si.films) AS films"))
+        "an alias matching another source's column makes a bare reference to it ambiguous, as in PostgreSQL"))
+
 (t/deftest test-unnest-null-or-missing-4075
   (xt/execute-tx tu/*node* ["CREATE TABLE foo (b)"])
   (xt/execute-tx tu/*node* ["INSERT INTO foo RECORDS {_id: 1, a: 2}"])
@@ -2923,6 +2944,30 @@ UNION ALL
             {:xt/id 1, :x 3}]
            (-> (xt/q tu/*node* "SELECT _id, x FROM foo, generate_series(start, end) xs (x)")))))
 
+(t/deftest series-aliased-without-column-list-names-its-column-after-the-alias
+  (t/is (= [{:s 1} {:s 2} {:s 3}]
+           (xt/q tu/*node* "SELECT s FROM generate_series(1, 3) s")))
+
+  (t/is (= [{:s 1} {:s 2}]
+           (xt/q tu/*node* "SELECT * FROM pg_catalog.generate_series(1, 2) AS s")))
+
+  (t/is (= [{:s 1} {:s 2}]
+           (xt/q tu/*node* "SELECT s.s FROM range(1, 3) s")))
+
+  (t/is (= [{:x 1} {:x 2}]
+           (xt/q tu/*node* "SELECT * FROM generate_series(1, 2) s(x)"))
+        "a column list still names the column")
+
+  (t/is (= [{:s 1, :xt/column-2 1} {:s 2, :xt/column-2 2}]
+           (xt/q tu/*node* "SELECT * FROM generate_series(1, 2) WITH ORDINALITY AS s"))
+        "the ordinality column keeps its generated name")
+
+  (xt/execute-tx tu/*node* [[:put-docs :spans {:xt/id 1, :lo 1, :hi 2}]])
+
+  (t/is (thrown-with-msg? Exception #"Ambiguous column reference: lo"
+                          (xt/q tu/*node* "SELECT lo FROM spans, generate_series(spans.lo, spans.hi) AS lo"))
+        "an alias matching another source's column makes a bare reference to it ambiguous, as in PostgreSQL"))
+
 (t/deftest test-function-as-from-source
   (t/testing "scalar function as FROM-clause table source produces single row"
     (t/is (= [{:val ["a" "b" "c"]}]
@@ -2936,9 +2981,18 @@ UNION ALL
     (t/is (= [{:i 1}]
              (xt/q tu/*node* "SELECT i FROM range(array_lower(string_to_array('public', ','), 1), array_upper(string_to_array('public', ','), 1) + 1) AS xs(i)"))))
 
-  (t/testing "default column name is generated when no column projection"
-    (t/is (= [{:xt/column-2 ["a" "b" "c"]}]
-             (xt/q tu/*node* "SELECT * FROM string_to_array('a,b,c', ',') AS t"))))
+  (t/testing "an alias without a column list names the column"
+    (t/is (= [{:parts ["a" "b" "c"]}]
+             (xt/q tu/*node* "SELECT * FROM string_to_array('a,b,c', ',') AS parts")))
+
+    (t/is (= [{:parts ["a" "b"]}]
+             (xt/q tu/*node* "SELECT parts.parts FROM string_to_array('a,b', ',') parts")))
+
+    (xt/execute-tx tu/*node* [[:put-docs :docs {:xt/id 1, :parts 1}]])
+
+    (t/is (thrown-with-msg? Exception #"Ambiguous column reference: parts"
+                            (xt/q tu/*node* "SELECT parts FROM docs, string_to_array('a', ',') AS parts"))
+          "an alias matching another source's column makes a bare reference to it ambiguous, as in PostgreSQL"))
 
   (t/testing "multiple function sources in FROM"
     (t/is (= [{:a ["x" "y"], :b ["1" "2"]}]

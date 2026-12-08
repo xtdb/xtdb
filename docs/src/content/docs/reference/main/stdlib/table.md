@@ -3,7 +3,27 @@ title: Table functions
 ---
 
 <details>
-<summary>Changelog (last updated v2.2)</summary>
+<summary>Changelog (last updated v2.2.2)</summary>
+
+v2.2.2: a scalar function's column in `FROM` is named after its table alias
+
+: A [scalar function in `FROM`](#scalar-functions-in-from) aliased without a column list names its column after the alias, as in PostgreSQL: `SELECT * FROM STRING_TO_ARRAY('a,b,c', ',') AS parts` returns a column `parts`.
+
+  Previously that column took a generated name, `_column_N`, and couldn't be referenced by name.
+
+  Upgrade steps: a client reading the generated `_column_N` key reads the alias instead, or names the column with a column list, `AS parts(p)`.
+
+  An alias that matches another source's column makes a bare reference to that column ambiguous, and a `SELECT *` over both fails as a duplicate column projection: give the alias a column list, or rename it.
+
+v2.2.2: a series's column is named after its table alias
+
+: A [series-generating function](#series-generating-functions) aliased without a column list names its column after the alias, as in PostgreSQL: `SELECT * FROM GENERATE_SERIES(1, 3) AS s` returns a column `s`.
+
+  Previously that column took a generated name from its position in the select list - `_column_1` in that example - and couldn't be referenced by name.
+
+  Upgrade steps: a client reading the generated `_column_N` key reads the alias instead, or names the column with a column list, `AS s(x)`.
+
+  An alias that matches another source's column - `FROM spans, GENERATE_SERIES(spans.lo, spans.hi) AS lo` - makes a bare reference to that column ambiguous, and a `SELECT *` over both fails as a duplicate column projection: give the alias a column list, or rename it.
 
 v2.2: `GENERATE_SERIES` is end-inclusive
 
@@ -59,9 +79,21 @@ See [`table reference`](/reference/main/sql/queries#table-reference) in the quer
   -- yields: [DATE '2020-01-01', DATE '2020-01-02', DATE '2020-01-03', DATE '2020-01-04']
   ```
 
+A series's column takes its name from the column list, `AS t(n)`, or, without one, from the table alias, as in PostgreSQL:
+
+```sql
+SELECT s FROM GENERATE_SERIES(1, 3) AS s
+-- s
+-- -
+-- 1
+-- 2
+-- 3
+```
+
 ## Scalar functions in FROM
 
-Any scalar function call (v2.2+) may be used as a table source, in which case its result is wrapped as a single-row table whose default column name is the function name.
+Any scalar function call (v2.2+) may be used as a table source, in which case its result is wrapped as a single-row table.
+Its column takes its name from the column list, `AS t(x)`, or, without one, from the table alias, as in PostgreSQL; an unaliased call's column gets a generated name.
 
 - `WITH ORDINALITY` is supported.
 - Aggregate functions are rejected with a clear error.

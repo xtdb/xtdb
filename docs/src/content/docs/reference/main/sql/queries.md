@@ -15,6 +15,16 @@ v2.2.2: outer joins no longer match NULL join keys
 
   To keep pairing NULL keys, join on `a.k IS NOT DISTINCT FROM b.k`.
 
+v2.2.2: `UNNEST`'s column is named after its table alias
+
+: An [`UNNEST`](#relation) aliased without a column list names its column after the alias, as in PostgreSQL: `SELECT * FROM UNNEST(ARRAY['a', 'b']) AS film` returns a column `film`.
+
+  Previously that column took a generated name from its position in the select list - `_column_1` in that example - and couldn't be referenced by name.
+
+  Upgrade steps: a client reading the generated `_column_N` key reads the alias instead, or names the column with a column list, `AS film(f)`.
+
+  An alias that matches another source's column - `FROM stars_in AS si, UNNEST(si.films) AS films` - makes a bare reference to that column ambiguous, and a `SELECT *` over both fails as a duplicate column projection: give the alias a column list, or rename it.
+
 v2.2.1: `WITH MATERIALIZED` spills to disk
 
 : A [`WITH MATERIALIZED`](#with-clause) clause spills its results to disk past an internal threshold.
@@ -179,6 +189,7 @@ return rr.Diagram(rr.Choice(0, wrapped, base, join, crossJoin, naturalJoin, subq
 ```
 
 - See [query term](#query-term) for details on XTQL queries.
+- `UNNEST` returns a column named by its column list, `AS t(x)`, or, without one, by its table alias: `FROM stars_in AS si, UNNEST(si.films) AS film` returns a column `film`.
 - `<table-function>` covers both purpose-built table-valued functions (e.g. `GENERATE_SERIES`) and any scalar function call wrapped as a single-row table — see [table functions](/reference/main/stdlib/table).
 
 ### temporal filter
