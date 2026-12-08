@@ -29,7 +29,7 @@ internal inline fun FixedWidthVector.minMaxOver(mask: Mask, minMax: DoubleMinMax
     for (w in 0 until ((valueCount + 63) ushr 6)) {
         val base = w shl 6
         val rows = -1L ushr (64 - minOf(64, valueCount - base))
-        var liveWord = (if (w < mask.wordCount) mask.word(w) else 0L) and (validity?.wordAt(w) ?: -1L) and rows
+        var liveWord = mask.wordOrAll(w) and (validity?.wordAt(w) ?: -1L) and rows
 
         if (liveWord == -1L) {
             for (idx in base until base + 64) minMax.applyMinMax(doubleAt(idx))

@@ -91,6 +91,16 @@ class VectorIndirectionMaskTest {
         shouldThrow<IllegalArgumentException> { Mask.ofWords(LongArray(0), -1) }
     }
 
+    @Test
+    fun `no mask reads every row set, and past a mask's last word reads none`() {
+        val mask = rowMask(70) { it % 2 == 0 }
+
+        (null as Mask?).wordOrAll(5) shouldBe -1L
+        mask.wordOrAll(0) shouldBe 0x5555555555555555L
+        mask.wordOrAll(1) shouldBe 0b010101L
+        mask.wordOrAll(2) shouldBe 0L
+    }
+
     private fun checkRefines(mask: Mask, refinement: Mask) {
         val refined = mask.andThen(refinement)
 

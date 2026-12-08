@@ -313,3 +313,6 @@ interface VectorIndirection {
         }
     }
 }
+
+internal fun VectorIndirection.Mask?.wordOrAll(w: Int): Long =
+    if (this == null) -1L else if (w < wordCount) word(w) else 0L

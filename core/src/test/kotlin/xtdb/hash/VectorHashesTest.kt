@@ -251,6 +251,9 @@ class VectorHashesTest {
         val n = 150
         val doubles = List(n) { if (it % 7 == 3) null else it.toDouble() }
         val mask = rowMask(n) { it % 5 != 1 }
+        val shortMask = rowMask(100) { it % 5 != 1 }
+
+        fun expected(mask: Mask) = doubles.mapIndexed { idx, v -> if (idx < mask.rowCount && mask.isSet(idx)) v else null }
 
         for (values in listOf(doubles.map { it?.toLong() }, doubles)) {
             Vector.fromList(al, Null, values).use { vec ->
@@ -258,9 +261,10 @@ class VectorHashesTest {
                     repeat(3) { out.writeDouble(-1.0) }
                     (vec as FixedWidthVector).hashDoublesTo(out, al, null, mask)
                     vec.hashDoublesTo(out, al, null, null)
+                    vec.hashDoublesTo(out, al, null, shortMask)
 
                     assertEquals(
-                        List(3) { -1.0 } + doubles.mapIndexed { idx, v -> if (mask.isSet(idx)) v else null } + doubles,
+                        List(3) { -1.0 } + expected(mask) + doubles + expected(shortMask),
                         List(out.valueCount) { if (out.isNull(it)) null else out.getDouble(it) },
                         "${vec::class.simpleName}"
                     )

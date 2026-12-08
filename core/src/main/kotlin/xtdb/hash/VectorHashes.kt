@@ -99,7 +99,7 @@ internal inline fun FixedWidthVector.doublesTo(out: DoubleVector, sel: IntArray?
                 val base = w shl 6
                 val n = minOf(64, valueCount - base)
                 val rows = -1L ushr (64 - n)
-                val liveWord = (mask?.word(w) ?: -1L) and (validity?.wordAt(w) ?: -1L) and rows
+                val liveWord = mask.wordOrAll(w) and (validity?.wordAt(w) ?: -1L) and rows
 
                 outValidity.setWord(start + base, liveWord, n)
 
@@ -137,7 +137,7 @@ internal fun FixedWidthVector.copyRowsTo(data: ExtensibleBuffer, outValidity: Bi
         val base = w shl 6
         val n = minOf(64, valueCount - base)
         val rows = -1L ushr (64 - n)
-        outValidity.setWord(start + base, (mask?.word(w) ?: -1L) and (validity?.wordAt(w) ?: -1L) and rows, n)
+        outValidity.setWord(start + base, mask.wordOrAll(w) and (validity?.wordAt(w) ?: -1L) and rows, n)
     }
 }
 
