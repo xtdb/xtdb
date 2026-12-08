@@ -7,7 +7,6 @@ import org.apache.arrow.vector.types.pojo.Field
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorIndirection.Selected
-import xtdb.arrow.agg.GroupMapping
 import xtdb.util.Hasher
 import java.nio.ByteBuffer
 
@@ -114,11 +113,11 @@ class IndirectVector(internal val inner: Vector, internal val indirection: Vecto
     private fun innerSel(sel: IntArray?, mask: Mask) =
         if (sel == null) indirection.idxs else IntArray(mask.rowCount) { if (mask.isSet(it)) indirection[sel[it]] else 0 }
 
-    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) =
-        inner.sumInto(outVec, groupMapping, innerSel(sel, mask), mask)
+    override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) =
+        inner.sumInto(outVec, groups, innerSel(sel, mask), mask)
 
-    override fun countInto(outVec: LongVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) =
-        inner.countInto(outVec, groupMapping, innerSel(sel, mask), mask)
+    override fun countInto(outVec: LongVector, groups: VectorReader, sel: IntArray?, mask: Mask) =
+        inner.countInto(outVec, groups, innerSel(sel, mask), mask)
 
     override fun squareInto(outVec: Vector): VectorReader = IndirectVector(inner.squareInto(outVec), indirection)
 

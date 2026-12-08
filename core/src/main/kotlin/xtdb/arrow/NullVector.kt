@@ -10,7 +10,6 @@ import xtdb.InternalApi
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorType.*
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.arrow.agg.GroupMapping
 import xtdb.hash.writeHashes
 import xtdb.util.Hasher
 import org.apache.arrow.vector.NullVector as ArrowNullVector
@@ -54,7 +53,7 @@ class NullVector(
 
     override fun writeValue0(v: ValueReader) = writeNull()
 
-    override fun sumInto(outVec: Vector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
+    override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
         check(outVec is MonoVector)
     }
 
