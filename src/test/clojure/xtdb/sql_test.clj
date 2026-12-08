@@ -3593,6 +3593,20 @@ UNION ALL
   (t/is (= [{:xt/id #uuid "2f64d726-b528-4897-b3b1-db41cd9e887b"}]
            (xt/q tu/*node* "SELECT * FROM foo"))))
 
+(t/deftest patch-with-a-keyless-computed-record-commits-no-row
+  (xt/execute-tx tu/*node* ["INSERT INTO foo RECORDS {_id: 1, v: 0}"])
+
+  (doseq [sql ["PATCH INTO foo RECORDS {_id: 1, w: LOWER('A')}, {w: LOWER('B')}"
+               "PATCH INTO foo RECORDS {w: LOWER('B')}, {_id: 1, w: LOWER('A')}"
+               "PATCH INTO foo RECORDS {_id: 2, w: LOWER('A')}, {w: LOWER('B')}"]]
+    (t/is (anomalous? [:incorrect :xtdb/invalid-id]
+                      (xt/execute-tx tu/*node* [sql]))
+          sql))
+
+  (t/is (= [{:xt/id 1, :v 0}]
+           (xt/q tu/*node* "SELECT * FROM foo"))
+        "every aborted PATCH leaves the table as it was"))
+
 (t/deftest null->struct-ingestion-stopped-4300
   ;; FIXME #4300
   #_#_#_
