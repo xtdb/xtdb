@@ -20,13 +20,12 @@ class RowCount(override val colName: FieldName, val hasZeroRow: Boolean) : Aggre
         return object : AggregateSpec {
 
             override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) {
-                val rowCount = inRel.rowCount
-                val groupCount = groupCount(groupMapping, rowCount)
-                while (outVec.valueCount < groupCount) outVec.writeLong(0L)
+                while (outVec.valueCount < groupMapping.groupCount) outVec.writeLong(0L)
 
-                for (idx in 0 until rowCount) {
+                val groups = groupMapping.groups
+                for (idx in 0 until inRel.rowCount) {
                     if (mask.isSet(idx)) {
-                        val groupIdx = groupMapping.getInt(idx)
+                        val groupIdx = groups.getInt(idx)
                         outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
                     }
                 }

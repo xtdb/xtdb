@@ -155,7 +155,7 @@
                                                        [(symbol col-name) (.getType col)]))
                                                 (.getCols in-rel))}
                     {:keys [eval-agg]} (emit-agg agg-opts input-opts)]
-                (eval-agg out-vec in-rel group-mapping mask)))
+                (eval-agg out-vec in-rel (.getGroups group-mapping) mask)))
 
             (openFinishedVector [_]
               (when (and zero-row? (zero? (.getValueCount out-vec)))
@@ -252,7 +252,7 @@
           (aggregate [_ in-rel group-mapping mask]
             (let [in-vec (.vectorForOrNull in-rel (str from-name))
                   row-count (.getValueCount in-vec)
-                  key-rel (vr/keyed-rel-reader {"group-idx" group-mapping, "value" in-vec} row-count)
+                  key-rel (vr/keyed-rel-reader {"group-idx" (.getGroups group-mapping), "value" in-vec} row-count)
                   builder (.buildFromRelation rel-map key-rel (.hashesFor rel-map key-rel))
                   mask-builder (VectorIndirection$Mask$Builder. row-count)]
               (dotimes [idx row-count]
@@ -310,14 +310,15 @@
   AggregateSpec
   (aggregate [this in-rel group-mapping mask]
     (let [in-vec (.vectorForOrNull in-rel (str from-name))
-          row-count (.getValueCount in-vec)]
+          row-count (.getValueCount in-vec)
+          groups (.getGroups group-mapping)]
       (.append acc-col in-vec)
 
       (doseq [[col-name ^VectorWriter sort-col] sort-cols]
         (.append sort-col (.vectorFor in-rel ^String col-name)))
 
       (dotimes [idx row-count]
-        (let [group-idx (.getInt group-mapping idx)]
+        (let [group-idx (.getInt groups idx)]
           (while (<= (.size group-idxmaps) group-idx)
             (.add group-idxmaps (IntStream/builder)))
           (when (.isSet mask idx)
@@ -447,10 +448,11 @@
   (aggregate [_ in-rel group-mapping mask]
     (let [in-vec (.vectorForOrNull in-rel (str from-name))
           row-count (.getValueCount in-vec)
+          groups (.getGroups group-mapping)
           sel (int-array row-count)
           sel-count (long (loop [idx 0, sel-count 0]
                             (if (< idx row-count)
-                              (let [group-idx (.getInt group-mapping idx)]
+                              (let [group-idx (.getInt groups idx)]
                                 ;; every group needs its count even if nothing lands in it - `counts` is what
                                 ;; `openFinishedVector` iterates, so a short one leaves the last groups off the column
                                 (while (<= (.size counts) group-idx)
@@ -466,7 +468,7 @@
                               sel-count)))]
       (when (pos? sel-count)
         (let [sel (Arrays/copyOf sel (int sel-count))]
-          (.append sorter (vr/keyed-rel-reader {"group-idx" (.select group-mapping sel)
+          (.append sorter (vr/keyed-rel-reader {"group-idx" (.select groups sel)
                                                     "value" (.select in-vec sel)}
                                                    sel-count))))))
 

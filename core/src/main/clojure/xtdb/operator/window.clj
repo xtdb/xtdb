@@ -192,7 +192,7 @@
 
            (.forEachRemaining in-cursor (fn [^RelationReader in-rel]
                                           (vw/append-rel out-rel in-rel)
-                                          (.append group-mapping (.groupMapping group-mapper in-rel))))
+                                          (.append group-mapping (.getGroups (.groupMapping group-mapper in-rel)))))
 
            (let [sort-mapping (order-by/sorted-idxs (vr/assoc-cols out-rel [[window-groups group-mapping]] (.getValueCount group-mapping))
                                                     (into [[window-groups]] order-specs))]

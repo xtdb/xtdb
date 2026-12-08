@@ -25,11 +25,9 @@ class Sum(
 
         override fun aggregate(inRel: RelationReader, groupMapping: GroupMapping, mask: Mask) {
             val inVec = inRel.vectorForOrNull(fromName) ?: return
-            val rowCount = inRel.rowCount
-            val groupCount = groupCount(groupMapping, rowCount)
-            while (outVec.valueCount < groupCount) outVec.writeNull()
+            while (outVec.valueCount < groupMapping.groupCount) outVec.writeNull()
 
-            inVec.sumInto(outVec, groupMapping, null, mask)
+            inVec.sumInto(outVec, groupMapping.groups, null, mask)
         }
 
         override fun openFinishedVector(): Vector {

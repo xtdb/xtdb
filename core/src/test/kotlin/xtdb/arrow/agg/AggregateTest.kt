@@ -32,6 +32,9 @@ class AggregateTest {
         allocator.close()
     }
 
+    private fun VectorReader.asGroupMapping() =
+        GroupMapping(this, (0 until valueCount).maxOfOrNull { getInt(it) }?.plus(1) ?: 0)
+
     @Test
     fun `Sum aggregates integer values`() {
         Vector.fromList(allocator, I32, listOf(10, 20, 30, 40)).use { valuesVec ->
@@ -39,7 +42,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 4)
                 val sumFactory = Sum("values", "sum", I32, false)
                 sumFactory.build(allocator, RelationReader.DUAL).use { sumAgg ->
-                    sumAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    sumAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     sumAgg.openFinishedVector().use { result ->
                         assertEquals(2, result.valueCount)
                         assertEquals(30, result.getInt(0))
@@ -57,7 +60,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
                 val sumFactory = Sum("values", "sum", I32, false)
                 sumFactory.build(allocator, RelationReader.DUAL).use { sumAgg ->
-                    sumAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    sumAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     sumAgg.openFinishedVector().use { result ->
                         assertEquals(1, result.valueCount)
                         assertEquals(40, result.getInt(0))
@@ -74,7 +77,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 4)
                 val avgFactory = Average("values", valuesVec.type, "avg", false)
                 avgFactory.build(allocator, RelationReader.DUAL).use { avgAgg ->
-                    avgAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    avgAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     avgAgg.openFinishedVector().use { result ->
                         assertEquals(2, result.valueCount)
                         assertEquals(15.0, result.getDouble(0), 0.0001)
@@ -92,7 +95,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 4)
                 val varFactory = VariancePop("values", "var", false)
                 varFactory.build(allocator, RelationReader.DUAL).use { varAgg ->
-                    varAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    varAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     varAgg.openFinishedVector().use { result ->
                         assertEquals(2, result.valueCount)
                         assertEquals(25.0, result.getDouble(0), 0.0001)
@@ -110,7 +113,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
                 val varFactory = VarianceSamp("values", "var", false)
                 varFactory.build(allocator, RelationReader.DUAL).use { varAgg ->
-                    varAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    varAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     varAgg.openFinishedVector().use { result ->
                         assertEquals(1, result.valueCount)
                         assertEquals(100.0, result.getDouble(0), 0.0001)
@@ -127,7 +130,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 4)
                 val stdDevFactory = StdDevPop("values", "std-dev", false)
                 stdDevFactory.build(allocator, RelationReader.DUAL).use { stdDevAgg ->
-                    stdDevAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    stdDevAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     stdDevAgg.openFinishedVector().use { result ->
                         assertEquals(2, result.valueCount)
                         assertEquals(5.0, result.getDouble(0), 0.0001)
@@ -145,7 +148,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
                 val stdDevFactory = StdDevSamp("values", "std-dev", false)
                 stdDevFactory.build(allocator, RelationReader.DUAL).use { stdDevAgg ->
-                    stdDevAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    stdDevAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     stdDevAgg.openFinishedVector().use { result ->
                         assertEquals(1, result.valueCount)
                         assertEquals(10.0, result.getDouble(0), 0.0001)
@@ -162,7 +165,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
                 val varFactory = VariancePop("values", "var", false)
                 varFactory.build(allocator, RelationReader.DUAL).use { varAgg ->
-                    varAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    varAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     varAgg.openFinishedVector().use { result ->
                         assertEquals(1, result.valueCount)
                         assertEquals(100.0, result.getDouble(0), 0.0001)
@@ -181,7 +184,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 4)
                 val sumFactory = Sum("values", "sum", decimalType, false)
                 sumFactory.build(allocator, RelationReader.DUAL).use { sumAgg ->
-                    sumAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    sumAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     sumAgg.openFinishedVector().use { result ->
                         assertEquals(2, result.valueCount)
                         assertEquals(BigDecimal("30.75"), result.getObject(0))
@@ -199,7 +202,7 @@ class AggregateTest {
             Vector.fromList(allocator, I32, listOf(0, 0, 1)).use { groupMapping ->
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
                 Sum("values", "sum", decimalType, false).build(allocator, RelationReader.DUAL).use { sumAgg ->
-                    sumAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    sumAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     sumAgg.openFinishedVector().use { result ->
                         assertEquals(listOf(BigDecimal("1.50"), null), result.asList)
                     }
@@ -215,7 +218,7 @@ class AggregateTest {
             Vector.fromList(allocator, I32, listOf(0, 0, 1)).use { groupMapping ->
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
                 Sum("values", "sum", durationType, false).build(allocator, RelationReader.DUAL).use { sumAgg ->
-                    sumAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    sumAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     sumAgg.openFinishedVector().use { result ->
                         assertEquals(listOf(Duration.ofSeconds(10), null), result.asList)
                     }
@@ -233,7 +236,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 4)
                 val avgFactory = Average("values", valuesVec.type, "avg", false)
                 avgFactory.build(allocator, RelationReader.DUAL).use { avgAgg ->
-                    avgAgg.aggregate(inRel, groupMapping, Mask.all(inRel.rowCount))
+                    avgAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(inRel.rowCount))
                     avgAgg.openFinishedVector().use { result ->
                         assertEquals(2, result.valueCount)
                         assertEquals(15.0, result.getDouble(0), 0.0001)
@@ -252,7 +255,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 4)
                 val sumFactory = Sum("values", "sum", I32, false)
                 sumFactory.build(allocator, RelationReader.DUAL).use { sumAgg ->
-                    sumAgg.aggregate(inRel, groupMapping, mask)
+                    sumAgg.aggregate(inRel, groupMapping.asGroupMapping(), mask)
                     sumAgg.openFinishedVector().use { result ->
                         assertEquals(2, result.valueCount)
                         assertEquals(10, result.getInt(0))
@@ -271,7 +274,7 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
                 val sumFactory = Sum("values", "sum", I32, false)
                 sumFactory.build(allocator, RelationReader.DUAL).use { sumAgg ->
-                    sumAgg.aggregate(inRel, groupMapping, mask)
+                    sumAgg.aggregate(inRel, groupMapping.asGroupMapping(), mask)
                     sumAgg.openFinishedVector().use { result ->
                         assertEquals(2, result.valueCount)
                         assertEquals(30, result.getInt(0))
@@ -290,8 +293,8 @@ class AggregateTest {
                 val inRel = RelationReader.from(mapOf("values" to valuesVec), 3)
                 Count("values", "count", false).build(allocator, RelationReader.DUAL).use { countAgg ->
                     RowCount("row-count", false).build(allocator, RelationReader.DUAL).use { rowCountAgg ->
-                        countAgg.aggregate(inRel, groupMapping, mask)
-                        rowCountAgg.aggregate(inRel, groupMapping, mask)
+                        countAgg.aggregate(inRel, groupMapping.asGroupMapping(), mask)
+                        rowCountAgg.aggregate(inRel, groupMapping.asGroupMapping(), mask)
 
                         countAgg.openFinishedVector().use { result ->
                             assertEquals(listOf(1L, 0L), result.asList)
@@ -311,12 +314,12 @@ class AggregateTest {
             Sum("values", "sum", maybe(F64), false).build(allocator, RelationReader.DUAL).use { sumAgg ->
                 Vector.fromList(allocator, I32, listOf(0, 1, 0)).use { groupMapping ->
                     val inRel = RelationReader.from(mapOf("values" to valuesVec.select(intArrayOf(4, 2, 0))), 3)
-                    sumAgg.aggregate(inRel, groupMapping, Mask.all(3))
+                    sumAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(3))
                 }
 
                 Vector.fromList(allocator, I32, listOf(1, 2, 0)).use { groupMapping ->
                     val inRel = RelationReader.from(mapOf("values" to valuesVec.select(intArrayOf(3, 1, 1))), 3)
-                    sumAgg.aggregate(inRel, groupMapping, Mask.ofWords(longArrayOf(0b101L), 3))
+                    sumAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.ofWords(longArrayOf(0b101L), 3))
                 }
 
                 sumAgg.openFinishedVector().use { result ->
@@ -332,7 +335,7 @@ class AggregateTest {
 
     private fun countSelected(valuesVec: VectorReader, count: AggregateSpec) =
         Vector.fromList(allocator, I32, countGroups).use { groupMapping ->
-            count.aggregate(RelationReader.from(mapOf("values" to valuesVec.select(countRows)), countRows.size), groupMapping, allButLastRow)
+            count.aggregate(RelationReader.from(mapOf("values" to valuesVec.select(countRows)), countRows.size), groupMapping.asGroupMapping(), allButLastRow)
         }
 
     @Test
@@ -343,7 +346,7 @@ class AggregateTest {
 
                 Vector.fromList(allocator, I32, listOf(1, 0, 1)).use { groupMapping ->
                     val inRel = RelationReader.from(mapOf("values" to valuesVec.select(Mask.ofWords(longArrayOf(0b11001L), 5))), 3)
-                    countAgg.aggregate(inRel, groupMapping, Mask.all(3))
+                    countAgg.aggregate(inRel, groupMapping.asGroupMapping(), Mask.all(3))
                 }
 
                 countAgg.openFinishedVector().use { result ->
@@ -387,10 +390,34 @@ class AggregateTest {
             Vector.fromList(allocator, I32, listOf(10)).use { valuesVec ->
                 Vector.fromList(allocator, I32, listOf(1)).use { secondMapping ->
                     Count("values", "count", false).build(allocator, RelationReader.DUAL).use { countAgg ->
-                        countAgg.aggregate(RelationReader.from(emptyMap(), 1), firstMapping, Mask.all(1))
-                        countAgg.aggregate(RelationReader.from(mapOf("values" to valuesVec), 1), secondMapping, Mask.all(1))
+                        countAgg.aggregate(RelationReader.from(emptyMap(), 1), firstMapping.asGroupMapping(), Mask.all(1))
+                        countAgg.aggregate(RelationReader.from(mapOf("values" to valuesVec), 1), secondMapping.asGroupMapping(), Mask.all(1))
                         countAgg.openFinishedVector().use { result ->
                             assertEquals(listOf(0L, 1L), result.asList)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Sum, Count and RowCount cover every group the mapper has assigned, not only those the batch names`() {
+        Vector.fromList(allocator, I32, listOf(10, 20)).use { valuesVec ->
+            Vector.fromList(allocator, I32, listOf(1, 1)).use { groups ->
+                val inRel = RelationReader.from(mapOf("values" to valuesVec), 2)
+                val groupMapping = GroupMapping(groups, 3)
+
+                Sum("values", "sum", maybe(I32), false).build(allocator, RelationReader.DUAL).use { sumAgg ->
+                    Count("values", "count", false).build(allocator, RelationReader.DUAL).use { countAgg ->
+                        RowCount("row-count", false).build(allocator, RelationReader.DUAL).use { rowCountAgg ->
+                            sumAgg.aggregate(inRel, groupMapping, Mask.all(2))
+                            countAgg.aggregate(inRel, groupMapping, Mask.all(2))
+                            rowCountAgg.aggregate(inRel, groupMapping, Mask.all(2))
+
+                            sumAgg.openFinishedVector().use { assertEquals(listOf(null, 30, null), it.asList) }
+                            countAgg.openFinishedVector().use { assertEquals(listOf(0L, 2L, 0L), it.asList) }
+                            rowCountAgg.openFinishedVector().use { assertEquals(listOf(0L, 2L, 0L), it.asList) }
                         }
                     }
                 }

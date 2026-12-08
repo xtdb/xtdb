@@ -10,7 +10,7 @@
            (java.time LocalDate)
            (java.util Random)
            (xtdb.arrow RelationReader VectorIndirection$Mask)
-           (xtdb.arrow.agg AggregateSpec)))
+           (xtdb.arrow.agg AggregateSpec GroupMapping)))
 
 (t/use-fixtures :each tu/with-allocator tu/with-node)
 
@@ -332,7 +332,7 @@
                                                                                  :zero-row? true
                                                                                  :sort-opts {:direction :asc}})
                                                   tu/*allocator* nil)]
-            (.aggregate spec rel group-mapping (VectorIndirection$Mask/all (.getRowCount rel)))
+            (.aggregate spec rel (GroupMapping. group-mapping 1) (VectorIndirection$Mask/all (.getRowCount rel)))
             (t/is (seq (.list parent)) "spilled a run"))
 
           (t/is (empty? (.list parent)) "spill dir cleaned up on close"))))))

@@ -21,7 +21,7 @@ class VarWidthMinMax(
             val inVec = inRel.vectorForOrNull(fromName) ?: return
 
             repeat(inRel.rowCount) { idx ->
-                val groupIdx = groupMapping.getInt(idx)
+                val groupIdx = groupMapping.groups.getInt(idx)
 
                 while (winners.size <= groupIdx)
                     winners.add(null)

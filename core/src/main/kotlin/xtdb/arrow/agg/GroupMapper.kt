@@ -10,53 +10,55 @@ import xtdb.arrow.VectorType.Companion.ofType
 import xtdb.operator.distinct.DistinctRelationMap
 import xtdb.operator.distinct.DistinctRelationMap.Companion.insertedIdx
 
-typealias GroupMapping = VectorReader
-
-internal fun groupCount(groupMapping: GroupMapping, rowCount: Int): Int {
-    var max = -1
-    for (idx in 0 until rowCount) max = maxOf(max, groupMapping.getInt(idx))
-    return max + 1
-}
+/**
+ * One batch's rows mapped to their groups.
+ *
+ * @property groups each row's group index, an int.
+ * @property groupCount the number of groups the mapper has assigned so far, across every batch: every index in [groups] is below it.
+ */
+class GroupMapping(val groups: VectorReader, val groupCount: Int)
 
 interface GroupMapper : AutoCloseable {
     fun groupMapping(inRelation: RelationReader): GroupMapping
     fun finish(): RelationReader
 
     class Null(al: BufferAllocator) : GroupMapper {
-        private val groupMapping = al.openVector(I32)
+        private val groups = al.openVector(I32)
+        private var groupCount = 0
 
         override fun groupMapping(inRelation: RelationReader): GroupMapping {
-            groupMapping.clear()
+            groups.clear()
             repeat(inRelation.rowCount) {
-                groupMapping.writeInt(0)
+                groups.writeInt(0)
             }
+            if (inRelation.rowCount > 0) groupCount = 1
 
-            return groupMapping
+            return GroupMapping(groups, groupCount)
         }
 
         override fun finish(): RelationReader = RelationReader.from(emptyMap(), 1)
 
-        override fun close() = groupMapping.close()
+        override fun close() = groups.close()
     }
 
     class Mapper(al: BufferAllocator, private val relMap: DistinctRelationMap) : GroupMapper {
-        private val groupMapping = al.openVector(I32)
+        private val groups = al.openVector(I32)
 
         override fun groupMapping(inRelation: RelationReader): GroupMapping {
-            groupMapping.clear()
+            groups.clear()
             val builder = relMap.buildFromRelation(inRelation, relMap.hashesFor(inRelation))
 
             repeat(inRelation.rowCount) { idx ->
-                groupMapping.writeInt(insertedIdx(builder.addIfNotPresent(idx)))
+                groups.writeInt(insertedIdx(builder.addIfNotPresent(idx)))
             }
 
-            return groupMapping
+            return GroupMapping(groups, relMap.getBuiltRelation().rowCount)
         }
 
         override fun finish(): RelationReader = relMap.getBuiltRelation()
 
         override fun close() {
-            groupMapping.close()
+            groups.close()
             relMap.close()
         }
     }
