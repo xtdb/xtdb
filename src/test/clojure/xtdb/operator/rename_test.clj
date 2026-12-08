@@ -41,7 +41,7 @@
                       [[{:a 12, :b 10}, {:a 0, :b 15}]
                        [{:a 100, :b 83}]]]]
     (t/is (= [{:c 12, :b 10} {:c 100, :b 83}]
-             (tu/query-ra [:select '{:predicate (> c 5)}
+             (tu/query-ra [:select '{:conjuncts [(> c 5)]}
                            [:rename '{:columns {a c}} batches-expr]]))
           "a selection")
 

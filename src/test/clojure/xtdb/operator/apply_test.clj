@@ -11,7 +11,7 @@
                            [[{:c_id "c1", :c_name "Alan"}
                              {:c_id "c2", :c_name "Bob"}
                              {:c_id "c3", :c_name "Charlie"}]]]
-                          [:select {:predicate '(== o_customer_id ?c_id)}
+                          [:select {:conjuncts ['(== o_customer_id ?c_id)]}
                            [::tu/pages
                             [[{:o_customer_id "c1", :o_value 12.34}
                               {:o_customer_id "c1", :o_value 14.80}]
@@ -67,7 +67,7 @@
            (tu/query-ra '[:apply {:mode :mark-join, :columns {}, :mark-join-projection {match (== nil z)}}
                           [:table {:rows [{:x 0}, {:x 1}]}]
                           [:project {:projections [{z 1}]}
-                           [:select {:predicate false}
+                           [:select {:conjuncts [false]}
                             [:table {:rows [{:y 0}, {:y 1}]}]]]]))
         "NULL IN {}"))
 
@@ -76,7 +76,7 @@
             {:y 1, :a 1, :b 2}]
            (tu/query-ra '[:apply {:mode :single-join, :columns {y ?y}}
                           [:table {:rows [{:y 0} {:y 1}]}]
-                          [:select {:predicate (== ?y a)}
+                          [:select {:conjuncts [(== ?y a)]}
                            [:table {:param ?x}]]]
                         {:args {:x [{:a 1, :b 2}]}})))
 
@@ -107,7 +107,7 @@
                 '[:group-by {:columns [{x3 (sum x2)}]}
                   [:apply {:mode :cross-join, :columns {}}
                    [:table {:rows [{x1 15}]}]
-                   [:select {:predicate false}
+                   [:select {:conjuncts [false]}
                     [:table {:rows [{x2 20}]}]]]]
                 {:with-types? true}))))
 
@@ -115,7 +115,7 @@
            (-> (tu/query-ra '[:project {:projections [x1 x2]}
                               [:apply {:mode :cross-join, :columns {}}
                                [:table {:rows [{x1 15}]}]
-                               [:select {:predicate false}
+                               [:select {:conjuncts [false]}
                                 [:table {:rows [{x2 20}]}]]]]
                             {:with-types? true})))))
 
@@ -129,7 +129,7 @@
                [:table {:rows [{:z 0}, {:z 1}]}]
                [:apply {:mode :single-join, :columns {}}
                 [:table {:rows [{:x 0}, {:x 1}]}]
-                [:select {:predicate (== ?x2 y)}
+                [:select {:conjuncts [(== ?x2 y)]}
                  [:table {:rows [{:y 0}, {:y 1}]}]]]] {}))))
 
 (t/deftest test-shadowed-param
@@ -140,19 +140,19 @@
                [:table {:rows [{:z 0}, {:z 1}]}]
                [:apply {:mode :single-join, :columns {x ?foo}}
                 [:table {:rows [{:x 1}]}]
-                [:select {:predicate (== ?foo y)}
+                [:select {:conjuncts [(== ?foo y)]}
                  [:table {:rows [{:y 0}]}]]]] {}))))
 
 (t/deftest test-forwarding-nullable-type-information-494
   (t/is (= [{:x 0, :z 0, :y 0}]
            (tu/query-ra
-             '[:select {:predicate (== z y)}
+             '[:select {:conjuncts [(== z y)]}
                [:apply {:mode :single-join, :columns {x ?x1}}
                 [:apply {:mode :single-join, :columns {x ?x2}}
                  [:table {:rows [{:x 0}, {:x 1}]}]
-                 [:select {:predicate (== ?x2 z)}
+                 [:select {:conjuncts [(== ?x2 z)]}
                   [:table {:rows [{:z 0}, {:z 2}]}]]]
-                [:select {:predicate (== ?x1 y)}
+                [:select {:conjuncts [(== ?x1 y)]}
                  [:table {:rows [{:y 0}, {:y 2}]}]]]] {}))))
 
 (deftest test-missing-column-in-independent-rel
@@ -161,7 +161,7 @@
        (tu/query-ra
          '[:apply {:mode :cross-join, :columns {foo ?bar}}
            [:table {:rows [{:foo 1}]}]
-           [:select {:predicate (== baz ?bar)}
+           [:select {:conjuncts [(== baz ?bar)]}
             [:table {:rows [{:baz 1}]}]]] {}))
     "col with non null type")
 
@@ -170,7 +170,7 @@
        (tu/query-ra
          '[:apply {:mode :cross-join, :columns {foo ?bar}}
            [:table {:rows [{:foo nil}]}]
-           [:select {:predicate (nil? ?bar)}
+           [:select {:conjuncts [(nil? ?bar)]}
             [:table {:rows [{:baz 1}]}]]] {}))
     "col with null type")
 
@@ -181,6 +181,6 @@
       (tu/query-ra
         '[:apply {:mode :cross-join, :columns {not_foo ?bar}}
           [:table {:rows [{:foo 1}]}]
-          [:select {:predicate (== baz ?bar)}
+          [:select {:conjuncts [(== baz ?bar)]}
            [:table {:rows [{:baz 1}]}]]] {})
       "not_foo missing")))

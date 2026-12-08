@@ -448,7 +448,7 @@
                          join-type)
                  :columns (into (into {} !lhs-refs) !sq-refs)}
          (plan-rel l)
-         [:select {:predicate join-pred}
+         [:select {:conjuncts [join-pred]}
           (-> (plan-rel r)
               (apply-sqs !join-cond-subqs))]]))))
 
@@ -2442,7 +2442,7 @@
           (when (= 'and f)
             (reduce wrap-predicates plan args))))
 
-      [:select {:predicate predicate}
+      [:select {:conjuncts [predicate]}
        plan]))
 
 (defrecord ColumnCountMismatch [expected given]
@@ -3371,10 +3371,10 @@
                        plan)
                      
                      [:project {:projections (vec (concat '[_iid] vt-projection set-clauses-cols unset-cols))}
-                      [:select {:predicate (let [existing-cols (into {} (map (juxt (comp symbol name) identity)) existing-cols)]
-                                              (list* 'or (for [col set-clauses-cols]
-                                                           (xt/template
-                                                            (not (boolean (=== ~col ~(get existing-cols col))))))))}
+                      [:select {:conjuncts [(let [existing-cols (into {} (map (juxt (comp symbol name) identity)) existing-cols)]
+                                               (list* 'or (for [col set-clauses-cols]
+                                                            (xt/template
+                                                             (not (boolean (=== ~col ~(get existing-cols col))))))))]}
                        [:project {:projections (vec (concat aliased-cols set-clauses (map :projection unset-col-projs)))}
                         plan]]])
 

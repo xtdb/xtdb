@@ -7,15 +7,15 @@
 
 (defmethod lp/ra-expr :select [_]
   (s/cat :op #{:σ :sigma :select}
-         :opts (s/keys :req-un [::predicate])
+         :opts (s/keys :req-un [::conjuncts])
          :relation ::lp/ra-expression))
 
-(s/def ::predicate ::lp/expression)
+(s/def ::conjuncts (s/coll-of ::lp/expression :kind vector? :count 1))
 
 (set! *unchecked-math* :warn-on-boxed)
 
 (defmethod lp/emit-expr :select [{:keys [opts relation]} {:keys [param-types] :as args}]
-  (let [{:keys [predicate]} opts]
+  (let [{[predicate :as conjuncts] :conjuncts} opts]
     (lp/unary-expr (lp/emit-expr relation args)
       (fn [{inner-vec-types :vec-types, inner-stats :stats :as inner-rel}]
         (let [input-types {:var-types inner-vec-types

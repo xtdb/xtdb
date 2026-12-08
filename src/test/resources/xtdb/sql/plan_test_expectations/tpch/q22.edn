@@ -25,7 +25,7 @@
        [:anti-join
         {:conditions [{c.1/_id o_custkey}]}
         [:select
-         {:predicate (> c.1/c_acctbal _sq_2)}
+         {:conjuncts [(> c.1/c_acctbal _sq_2)]}
          [:single-join
           {:conditions []}
           [:rename

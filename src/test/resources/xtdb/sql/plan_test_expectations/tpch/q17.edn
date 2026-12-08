@@ -3,7 +3,7 @@
  [:group-by
   {:columns [{_sum_out_7 (sum l.1/l_extendedprice)}]}
   [:select
-   {:predicate (< l.1/l_quantity _sq_3)}
+   {:conjuncts [(< l.1/l_quantity _sq_3)]}
    [:map
     {:projections [{_sq_3 (* 0.2 _avg_out_6)}]}
     [:group-by

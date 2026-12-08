@@ -6,7 +6,7 @@
     {:prefix foo.1}
     [:scan {:db-name "xtdb", :table #xt/table foo, :columns [a]}]]
    [:select
-    {:predicate (== bar.2/c _sq_3)}
+    {:conjuncts [(== bar.2/c _sq_3)]}
     [:single-join
      {:conditions []}
      [:rename

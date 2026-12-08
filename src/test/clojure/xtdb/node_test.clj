@@ -889,7 +889,7 @@ VALUES(1, OBJECT (foo: OBJECT(bibble: true), bar: OBJECT(baz: 1001)))"]])
 
     (t/is (= [{:v oid}]
              (tu/query-ra
-              [:select {:predicate '(== (cast "bar" #xt/type :regclass) v)}
+              [:select {:conjuncts ['(== (cast "bar" #xt/type :regclass) v)]}
                [:table {:rows [{'v oid} {'v 111}]}]]
               {:node tu/*node*}))
           "select")

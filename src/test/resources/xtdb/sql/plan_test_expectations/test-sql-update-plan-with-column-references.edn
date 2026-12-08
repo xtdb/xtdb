@@ -9,7 +9,7 @@
  [:rename
   {:prefix foo.1}
   [:select
-   {:predicate (or (not (boolean (=== baz bar))))}
+   {:conjuncts [(or (not (boolean (=== baz bar))))]}
    [:scan
     {:db-name "xtdb", :table #xt/table foo,
      :columns [_valid_to bar baz quux _valid_from _iid],

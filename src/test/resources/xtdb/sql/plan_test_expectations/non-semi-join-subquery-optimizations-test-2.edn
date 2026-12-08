@@ -1,7 +1,7 @@
 [:project
  {:projections [{a f.1/a}]}
  [:select
-  {:predicate (== true _sq_2)}
+  {:conjuncts [(== true _sq_2)]}
   [:mark-join
    {:conditions [], :mark-spec {_sq_2 [true]}}
    [:rename {:prefix f.1} [:scan {:db-name "xtdb", :table #xt/table foo, :columns [a]}]]

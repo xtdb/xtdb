@@ -1,7 +1,7 @@
 [:project
  {:projections [{some_column x.1/y}]}
  [:select
-  {:predicate (== x.1/y _sq_2)}
+  {:conjuncts [(== x.1/y _sq_2)]}
   [:single-join
    {:conditions []}
    [:rename {:prefix x.1} [:scan {:db-name "xtdb", :table #xt/table x, :columns [y]}]]

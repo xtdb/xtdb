@@ -418,7 +418,7 @@
     [:select opts
      [:cross-join _cross-join-opts lhs rhs]]
     ;;=>
-    (let [{:keys [predicate]} opts]
+    (let [{[predicate] :conjuncts} opts]
       (when (columns-in-both-relations? predicate lhs rhs)
         [:join {:conditions [predicate]} lhs rhs]))))
 
@@ -452,7 +452,7 @@
     [:select opts
      [:join join-opts lhs rhs]]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [conditions]} join-opts]
       (when (columns-in-both-relations? predicate lhs rhs)
         [:join {:conditions (conj conditions predicate)} lhs rhs]))))
@@ -474,14 +474,14 @@
     [:select select-opts
      [:apply opts independent-relation dependent-relation]]
     ;;=>
-    (let [{:keys [predicate]} select-opts
+    (let [{[predicate] :conjuncts} select-opts
           {:keys [mode columns]} opts]
       (when (no-correlated-columns? predicate)
         (cond
           (columns-in-predicate-present-in-relation? independent-relation predicate)
           [:apply
            (->apply-opts opts)
-           [:select {:predicate predicate} independent-relation]
+           [:select {:conjuncts [predicate]} independent-relation]
            dependent-relation]
 
           (and (= mode :cross-join)
@@ -489,19 +489,19 @@
           [:apply
            (->apply-opts {:mode :cross-join, :columns columns})
            independent-relation
-           [:select {:predicate predicate} dependent-relation]])))))
+           [:select {:conjuncts [predicate]} dependent-relation]])))))
 
 (defn- push-selection-down-past-unnest [push-correlated? z]
   (r/zmatch z
     [:select opts
      [:unnest unnest-opts relation]]
     ;;=>
-    (let [{:keys [predicate]} opts]
+    (let [{[predicate] :conjuncts} opts]
       (when (and (or push-correlated? (no-correlated-columns? predicate))
                  (columns-in-predicate-present-in-relation? relation predicate))
 
         [:unnest unnest-opts
-         [:select {:predicate predicate}
+         [:select {:conjuncts [predicate]}
           relation]]))))
 
 (defn- push-selection-down-past-rename [push-correlated? z]
@@ -510,7 +510,7 @@
      [:rename rename-opts
       relation]]
     ;;=>
-    (let [{:keys [predicate]} select-opts
+    (let [{[predicate] :conjuncts} select-opts
           {:keys [prefix columns]} rename-opts]
       (when (or push-correlated? (no-correlated-columns? predicate))
         (let [col-mapping (cond-> {}
@@ -520,7 +520,7 @@
                                               (into {}))))]
           (when (seq col-mapping)
             [:rename rename-opts
-             [:select {:predicate (w/postwalk-replace col-mapping predicate)}
+             [:select {:conjuncts [(w/postwalk-replace col-mapping predicate)]}
               relation]]))))))
 
 (defn rename-map-for-projection-spec [projection-spec]
@@ -546,7 +546,7 @@
      [:project project-opts
       relation]]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [projections]} project-opts]
       (when (or push-correlated? (no-correlated-columns? predicate))
         (let [period-projections (->> projections
@@ -564,7 +564,7 @@
                                  cols-referenced-in-predicate
                                  (set (keys period-projections)))))
             [:project {:projections projections}
-             [:select {:predicate (w/postwalk-replace period-projections predicate)}
+             [:select {:conjuncts [(w/postwalk-replace period-projections predicate)]}
               relation]]))))))
 
 (defn remove-redudant-period-constructors [form]
@@ -615,10 +615,10 @@
     [:select opts
      relation]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [expr rewrites-taken-place?]} (optimise-expression predicate)]
       (when rewrites-taken-place?
-        [:select {:predicate expr}
+        [:select {:conjuncts [expr]}
          relation]))))
 
 (defn- push-selection-down-past-project [push-correlated? z]
@@ -627,24 +627,24 @@
      [:project project-opts
       relation]]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [projections]} project-opts]
       (when (and (or push-correlated? (no-correlated-columns? predicate))
                  (not (predicate-depends-on-calculated-column? predicate projections)))
         [:project {:projections projections}
-         [:select {:predicate (w/postwalk-replace (rename-map-for-projection-spec projections) predicate)}
+         [:select {:conjuncts [(w/postwalk-replace (rename-map-for-projection-spec projections) predicate)]}
           relation]]))
 
     [:select opts
      [:map map-opts
       relation]]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [projections]} map-opts]
       (when (and (or push-correlated? (no-correlated-columns? predicate))
                  (not (predicate-depends-on-calculated-column? predicate projections)))
         [:map {:projections projections}
-         [:select {:predicate (w/postwalk-replace (rename-map-for-projection-spec projections) predicate)}
+         [:select {:conjuncts [(w/postwalk-replace (rename-map-for-projection-spec projections) predicate)]}
           relation]]))))
 
 (defn- push-selection-down-past-group-by [push-correlated? z]
@@ -653,12 +653,12 @@
      [:group-by group-by-opts
       relation]]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [columns]} group-by-opts]
       (when (and (or push-correlated? (no-correlated-columns? predicate))
                  (not (predicate-depends-on-calculated-column? predicate columns)))
         [:group-by group-by-opts
-         [:select {:predicate predicate}
+         [:select {:conjuncts [predicate]}
           relation]]))))
 
 (defn- push-selection-down-past-join [push-correlated? z]
@@ -666,7 +666,7 @@
     [:select opts
      [join-op join-map lhs rhs]]
     ;;=>
-    (let [{:keys [predicate]} opts]
+    (let [{[predicate] :conjuncts} opts]
       (when (and
               (contains?
                 #{:cross-join :join :semi-join :anti-join :left-outer-join :single-join :mark-join} ;TODO full-outer-join
@@ -674,10 +674,10 @@
               (or push-correlated? (no-correlated-columns? predicate)))
         (cond
           (columns-in-predicate-present-in-relation? lhs predicate)
-          [join-op join-map [:select {:predicate predicate} lhs] rhs]
+          [join-op join-map [:select {:conjuncts [predicate]} lhs] rhs]
           (and (contains? #{:cross-join :join} join-op)
                (columns-in-predicate-present-in-relation? rhs predicate))
-          [join-op join-map lhs [:select {:predicate predicate} rhs]])))))
+          [join-op join-map lhs [:select {:conjuncts [predicate]} rhs]])))))
 
 (defn- push-selections-with-fewer-variables-down [push-correlated? z]
   (r/zmatch z
@@ -685,13 +685,13 @@
      [:select opts-2
       relation]]
     ;;=>
-    (let [{predicate-1 :predicate} opts-1
-          {predicate-2 :predicate} opts-2]
+    (let [{[predicate-1] :conjuncts} opts-1
+          {[predicate-2] :conjuncts} opts-2]
       (when (and (or push-correlated? (no-correlated-columns? predicate-1))
                  (< (count (expr-symbols predicate-1))
                     (count (expr-symbols predicate-2))))
-        [:select {:predicate predicate-2}
-         [:select {:predicate predicate-1}
+        [:select {:conjuncts [predicate-2]}
+         [:select {:conjuncts [predicate-1]}
           relation]]))))
 
 (defn- remove-superseded-projects [z]
@@ -738,16 +738,16 @@
      [:select opts-2
       [:scan scan-opts]]]
     ;;=>
-    (let [{predicate-1 :predicate} opts-1
-          {predicate-2 :predicate} opts-2]
-      [:select {:predicate (merge-conjunctions predicate-1 predicate-2)} [:scan scan-opts]])))
+    (let [{[predicate-1] :conjuncts} opts-1
+          {[predicate-2] :conjuncts} opts-2]
+      [:select {:conjuncts [(merge-conjunctions predicate-1 predicate-2)]} [:scan scan-opts]])))
 
 (defn- add-selection-to-scan-predicate [z]
   (r/zmatch z
     [:select opts
      [:scan scan-opts]]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [columns] :as scan-opts-map} scan-opts
           underlying-scan-columns (set (map ->projected-column columns))
           {:keys [scan-columns new-select-predicate]}
@@ -779,7 +779,7 @@
             (conjunction-clauses predicate))]
       (when-not (= columns scan-columns)
         (if new-select-predicate
-          [:select {:predicate new-select-predicate}
+          [:select {:conjuncts [new-select-predicate]}
            [:scan (assoc scan-opts-map :columns scan-columns)]]
           [:scan (assoc scan-opts-map :columns scan-columns)])))))
 
@@ -840,21 +840,21 @@
      [:select opts-2
       relation]]
     ;;=>
-    (let [{predicate-1 :predicate} opts-1
-          {predicate-2 :predicate} opts-2]
+    (let [{[predicate-1] :conjuncts} opts-1
+          {[predicate-2] :conjuncts} opts-2]
       (when (and (not-empty (expr-correlated-symbols predicate-2))
                  (or (empty? (expr-correlated-symbols predicate-1))
                      (and (equals-predicate? predicate-2) ;; TODO remove equals preference
                           (not (equals-predicate? predicate-1)))))
-        [:select {:predicate predicate-2}
-         [:select {:predicate predicate-1}
+        [:select {:conjuncts [predicate-2]}
+         [:select {:conjuncts [predicate-1]}
           relation]]))
 
     [:project project-opts
      [:select opts
       relation]]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [projections]} project-opts]
       (when (not-empty (expr-correlated-symbols predicate))
         (let [p-map (->> (for [p projections]
@@ -863,7 +863,7 @@
                              (symbol? p) [p p]))
                          (into {}))]
           (when (every? p-map (expr-symbols predicate))
-            [:select {:predicate (w/postwalk-replace p-map predicate)}
+            [:select {:conjuncts [(w/postwalk-replace p-map predicate)]}
              [:project {:projections projections}
               relation]]))))
 
@@ -871,42 +871,42 @@
      [:select opts
       relation]]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [projections]} map-opts]
       (when (not-empty (expr-correlated-symbols predicate))
-        [:select {:predicate predicate}
+        [:select {:conjuncts [predicate]}
          [:map {:projections projections}
           relation]]))
 
     [:cross-join _cross-join-opts lhs [:select opts rhs]]
     ;;=>
-    (let [{:keys [predicate]} opts]
+    (let [{[predicate] :conjuncts} opts]
       (when (not-empty (expr-correlated-symbols predicate))
-        [:select {:predicate predicate} [:cross-join {} lhs rhs]]))
+        [:select {:conjuncts [predicate]} [:cross-join {} lhs rhs]]))
 
     [join-op join-map [:select opts lhs] rhs]
     ;;=>
-    (let [{:keys [predicate]} opts]
+    (let [{[predicate] :conjuncts} opts]
       (when (not-empty (expr-correlated-symbols predicate))
-        [:select {:predicate predicate} [join-op join-map lhs rhs]]))
+        [:select {:conjuncts [predicate]} [join-op join-map lhs rhs]]))
 
     [:join join-opts lhs [:select opts rhs]]
     ;;=>
-    (let [{:keys [predicate]} opts]
+    (let [{[predicate] :conjuncts} opts]
       (when (not-empty (expr-correlated-symbols predicate))
-        [:select {:predicate predicate} [:join join-opts lhs rhs]]))
+        [:select {:conjuncts [predicate]} [:join join-opts lhs rhs]]))
 
     [:left-outer-join join-opts lhs [:select opts rhs]] ;;TODO full-outer-join but also is this correct for LOJ
     ;;=>
-    (let [{:keys [predicate]} opts]
+    (let [{[predicate] :conjuncts} opts]
       (when (not-empty (expr-correlated-symbols predicate))
-        [:select {:predicate predicate} [:left-outer-join join-opts lhs rhs]]))
+        [:select {:conjuncts [predicate]} [:left-outer-join join-opts lhs rhs]]))
 
     [:rename rename-opts
      [:select select-opts
       relation]]
     ;;=>
-    (let [{:keys [predicate]} select-opts
+    (let [{[predicate] :conjuncts} select-opts
           {:keys [prefix columns]} rename-opts]
       (when (not-empty (expr-correlated-symbols predicate))
         (let [col-mapping (cond-> {}
@@ -915,7 +915,7 @@
                                                 [c (->col-sym (str prefix) (name c))])
                                               (into {}))))]
           (when (seq col-mapping)
-            [:select {:predicate (w/postwalk-replace col-mapping predicate)}
+            [:select {:conjuncts [(w/postwalk-replace col-mapping predicate)]}
              [:rename rename-opts
               relation]]))))
 
@@ -923,13 +923,13 @@
      [:select opts
       relation]]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           grouping-cols (into #{} (filter symbol?) (:columns group-by-opts))]
       ;; a global aggregate emits its row whatever its input, so a filter above it isn't one below it
       (when (and (seq grouping-cols)
                  (not-empty (expr-correlated-symbols predicate))
                  (set/subset? (expr-symbols predicate) grouping-cols))
-        [:select {:predicate predicate}
+        [:select {:conjuncts [predicate]}
          [:group-by group-by-opts
           relation]]))))
 
@@ -947,7 +947,7 @@
        dependent-relation]]]
     ;;=>
     (let [{:keys [mode]} apply-opts
-          {:keys [predicate]} select-opts]
+          {[predicate] :conjuncts} select-opts]
       (when (and (= mode :mark-join)
                  (not (exists-mark? apply-opts))
                  (seq (expr-correlated-symbols predicate)))
@@ -962,7 +962,7 @@
           (when (and (seq extra-cols)
                      (not-any? output-cols extra-cols))
             [:apply apply-opts independent-relation
-             [:select {:predicate (w/postwalk-replace p-map predicate)}
+             [:select {:conjuncts [(w/postwalk-replace p-map predicate)]}
               [:project {:projections (into projections extra-cols)}
                dependent-relation]]]))))))
 
@@ -972,12 +972,12 @@
      [:select opts-2
       relation]]
     ;;=>
-    (let [{predicate-1 :predicate} opts-1
-          {predicate-2 :predicate} opts-2]
+    (let [{[predicate-1] :conjuncts} opts-1
+          {[predicate-2] :conjuncts} opts-2]
       (when (and (seq (expr-correlated-symbols predicate-1))
                  (seq (expr-correlated-symbols predicate-2)))
         [:select
-         {:predicate (merge-conjunctions predicate-1 predicate-2)}
+         {:conjuncts [(merge-conjunctions predicate-1 predicate-2)]}
          relation]))))
 
 (defn parameters-referenced-in-relation? [dependent-relation parameters]
@@ -1058,7 +1058,7 @@
     [:select opts
      [:mark-join mark-join-opts lhs rhs]]
     ;; =>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [conditions mark-spec]} mark-join-opts
           [mj-col mark-exprs] (first mark-spec)]
       (cond
@@ -1118,7 +1118,7 @@
     [:apply opts independent-relation
      [:select select-opts dependent-relation]]
     ;;=>
-    (let [{:keys [predicate]} select-opts
+    (let [{[predicate] :conjuncts} select-opts
           {:keys [mode columns mark-join-projection]} opts]
       (when (seq (expr-correlated-symbols predicate))
         (when-not (parameters-referenced-in-relation?
@@ -1138,11 +1138,11 @@
   (r/zmatch z
     [:apply opts independent-relation [:select select-opts dependent-relation]]
     ;;=>
-    (let [{:keys [predicate]} select-opts
+    (let [{[predicate] :conjuncts} select-opts
           {:keys [mode columns]} opts]
       (when (= mode :cross-join)
         (when (seq (expr-correlated-symbols predicate)) ;; select predicate is correlated
-          [:select {:predicate (w/postwalk-replace (set/map-invert columns) predicate)}
+          [:select {:conjuncts [(w/postwalk-replace (set/map-invert columns) predicate)]}
            (let [columns (remove-unused-correlated-columns columns dependent-relation)]
              [:apply (->apply-opts {:mode :cross-join, :columns columns}) independent-relation dependent-relation])])))))
 
@@ -1429,7 +1429,7 @@
     [:select opts
      [:mega-join mega-join-opts rels]]
     ;;=>
-    (let [{:keys [predicate]} opts
+    (let [{[predicate] :conjuncts} opts
           {:keys [conditions]} mega-join-opts]
       (when (columns-in-predicate-present-in-relation? [:mega-join mega-join-opts rels] predicate)
         [:mega-join {:conditions (conj conditions predicate)} rels]))))
@@ -1467,7 +1467,7 @@
                            conditions)
          :rels (into [] (map-indexed (fn [idx rel]
                                        (reduce (fn [rel {:keys [condition]}]
-                                                 [:select {:predicate condition} rel])
+                                                 [:select {:conjuncts [condition]} rel])
                                                rel
                                                (get pushes-by-rel idx))))
                      rels)}))))

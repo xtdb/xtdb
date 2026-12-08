@@ -30,21 +30,21 @@
      true
      (xt/template
       [:select
-       {:predicate (and
-                    (<=
-                     (lower ~(sql/->col-sym '_valid_time))
-                     (lower
-                      (period
-                       #xt/zoned-date-time "2000-01-01T00:00Z"
-                       #xt/zoned-date-time "2001-01-01T00:00Z")))
-                    (>=
-                     (coalesce (upper ~(sql/->col-sym '_valid_time)) xtdb/end-of-time)
-                     (coalesce
-                      (upper
+       {:conjuncts [(and
+                     (<=
+                      (lower ~(sql/->col-sym '_valid_time))
+                      (lower
                        (period
                         #xt/zoned-date-time "2000-01-01T00:00Z"
-                        #xt/zoned-date-time "2001-01-01T00:00Z"))
-                      xtdb/end-of-time)))}
+                        #xt/zoned-date-time "2001-01-01T00:00Z")))
+                     (>=
+                      (coalesce (upper ~(sql/->col-sym '_valid_time)) xtdb/end-of-time)
+                      (coalesce
+                       (upper
+                        (period
+                         #xt/zoned-date-time "2000-01-01T00:00Z"
+                         #xt/zoned-date-time "2001-01-01T00:00Z"))
+                       xtdb/end-of-time)))]}
        [:project
         {:projections [{~(sql/->col-sym '_valid_time)
                         (period ~(sql/->col-sym '_valid_from)
@@ -59,21 +59,21 @@
          true
          (xt/template
           [:select
-           {:predicate (and
-                        (<=
-                         (lower ~(sql/->col-sym '_valid_time))
-                         (lower
-                          (period
-                           #xt/zoned-date-time "2000-01-01T00:00Z"
-                           #xt/zoned-date-time "2001-01-01T00:00Z")))
-                        (>=
-                         (coalesce (upper ~(sql/->col-sym '_valid_time)) xtdb/end-of-time)
-                         (coalesce
-                          (upper
+           {:conjuncts [(and
+                         (<=
+                          (lower ~(sql/->col-sym '_valid_time))
+                          (lower
                            (period
                             #xt/zoned-date-time "2000-01-01T00:00Z"
-                            #xt/zoned-date-time "2001-01-01T00:00Z"))
-                          xtdb/end-of-time)))}
+                            #xt/zoned-date-time "2001-01-01T00:00Z")))
+                         (>=
+                          (coalesce (upper ~(sql/->col-sym '_valid_time)) xtdb/end-of-time)
+                          (coalesce
+                           (upper
+                            (period
+                             #xt/zoned-date-time "2000-01-01T00:00Z"
+                             #xt/zoned-date-time "2001-01-01T00:00Z"))
+                           xtdb/end-of-time)))]}
            [:project
             {:projections [{~(sql/->col-sym '_valid_time) (+ 1 ~(sql/->col-sym '_valid_from))}]}
             [:scan {:db-name "xtdb", :table public/docs
@@ -87,7 +87,7 @@
        true
        (xt/template
         [:select
-         {:predicate '(== ~(sql/->col-sym '_valid_time) 1)}
+         {:conjuncts ['(== ~(sql/->col-sym '_valid_time) 1)]}
          [:project
           {:projections [{~(sql/->col-sym '_foo) 4}
                          {~(sql/->col-sym '_valid_time)
@@ -102,7 +102,7 @@
        true
        (xt/template
         [:select
-         {:predicate '(== ~(sql/->col-sym '_valid_time) ~(sql/->col-sym '_foo))}
+         {:conjuncts ['(== ~(sql/->col-sym '_valid_time) ~(sql/->col-sym '_foo))]}
          [:project
           {:projections [{~(sql/->col-sym '_foo) 4}
                          {~(sql/->col-sym '_valid_time)
@@ -178,13 +178,13 @@
          [:apply
           {:mode :cross-join, :columns {}}
           [:select
-           {:predicate (== ~(sql/->col-sym 'x) 10)}
+           {:conjuncts [(== ~(sql/->col-sym 'x) 10)]}
            [:scan {:db-name "xtdb", :table #xt/table foo, :columns [~(sql/->col-sym 'x)]}]]
           [:scan {:db-name "xtdb", :table #xt/table bar, :columns [~(sql/->col-sym 'y)]}]])
         (lp/push-selection-down-past-apply
          (xt/template
           [:select
-           {:predicate (== ~(sql/->col-sym 'x) 10)}
+           {:conjuncts [(== ~(sql/->col-sym 'x) 10)]}
            [:apply
             {:mode :cross-join, :columns {}}
             [:scan {:db-name "xtdb", :table #xt/table foo, :columns [~(sql/->col-sym 'x)]}]
@@ -197,12 +197,12 @@
           {:mode :cross-join, :columns {}}
           [:scan {:db-name "xtdb", :table #xt/table foo, :columns [~(sql/->col-sym 'x)]}]
           [:select
-           {:predicate (== ~(sql/->col-sym 'y) 20)}
+           {:conjuncts [(== ~(sql/->col-sym 'y) 20)]}
            [:scan {:db-name "xtdb", :table #xt/table bar, :columns [~(sql/->col-sym 'y)]}]]])
         (lp/push-selection-down-past-apply
          (xt/template
           [:select
-           {:predicate (== ~(sql/->col-sym 'y) 20)}
+           {:conjuncts [(== ~(sql/->col-sym 'y) 20)]}
            [:apply
             {:mode :cross-join, :columns {}}
             [:scan {:db-name "xtdb", :table #xt/table foo, :columns [~(sql/->col-sym 'x)]}]
@@ -214,7 +214,7 @@
       (lp/push-selection-down-past-apply
        (xt/template
         [:select
-         {:predicate (== ~(sql/->col-sym 'bar/y) 20)}
+         {:conjuncts [(== ~(sql/->col-sym 'bar/y) 20)]}
          [:apply
           {:mode :semi-join, :columns {}}
           [:scan {:db-name "xtdb", :table #xt/table foo, :columns [~(sql/->col-sym 'x)]}]

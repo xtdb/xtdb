@@ -1,5 +1,5 @@
 [:project
  {:projections [{_foo 4} {_valid_time (period _valid_from _valid_to)}]}
  [:select
-  {:predicate '(== (period _valid_from _valid_to) 1)}
+  {:conjuncts ['(== (period _valid_from _valid_to) 1)]}
   [:scan {:db-name "xtdb", :table public/docs, :columns [_bar]}]]]

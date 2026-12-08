@@ -3,5 +3,5 @@
  [:rename
   {:prefix docs.1}
   [:select
-   {:predicate (> nil 1)}
+   {:conjuncts [(> nil 1)]}
    [:scan {:db-name "xtdb", :table #xt/table docs, :columns [_id]}]]]]

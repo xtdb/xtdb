@@ -1,7 +1,7 @@
 [:project
  {:projections [{_id f.1/_id} {t (. uvs.3/v :t)} {v (. uvs.3/v :v)}]}
  [:select
-  {:predicate (< (. uvs.3/v :v) 2)}
+  {:conjuncts [(< (. uvs.3/v :v) 2)]}
   [:unnest
    {:columns {uvs.3/v _unnest_0}}
    [:map

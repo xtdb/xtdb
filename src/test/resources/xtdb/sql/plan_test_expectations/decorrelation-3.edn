@@ -15,7 +15,7 @@
     [:map
      {:projections [{_row_number_0 (row-number)}]}
      [:select
-      {:predicate (not _sq_2)}
+      {:conjuncts [(not _sq_2)]}
       [:mark-join
        {:conditions [],
         :mark-spec {_sq_2 [(== customers.1/country country)]}}

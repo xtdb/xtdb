@@ -3,7 +3,7 @@
  [:group-by
   {:columns [cat {_row_count_2 (row-count)}]}
   [:select
-   {:predicate (<> cat "OTHER")}
+   {:conjuncts [(<> cat "OTHER")]}
    [:map
     {:projections [{cat (upper products.1/category)}]}
     [:rename

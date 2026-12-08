@@ -1,7 +1,7 @@
 [:project
  {:projections [{s _sum_out_4}]}
  [:select
-  {:predicate (> _sum_out_2 1)}
+  {:conjuncts [(> _sum_out_2 1)]}
   [:group-by
    {:columns
     [{_sum_out_4 (sum docs.1/_id)} {_sum_out_2 (sum _sum_in_3)}]}
