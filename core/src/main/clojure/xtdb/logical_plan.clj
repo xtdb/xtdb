@@ -923,11 +923,12 @@
      [:select opts
       relation]]
     ;;=>
-    (let [{:keys [predicate]} opts]
-      (when (and (not-empty (expr-correlated-symbols predicate))
-                 (set/subset?
-                  (expr-symbols predicate)
-                  (set (relation-columns [:group-by group-by-opts nil]))))
+    (let [{:keys [predicate]} opts
+          grouping-cols (into #{} (filter symbol?) (:columns group-by-opts))]
+      ;; a global aggregate emits its row whatever its input, so a filter above it isn't one below it
+      (when (and (seq grouping-cols)
+                 (not-empty (expr-correlated-symbols predicate))
+                 (set/subset? (expr-symbols predicate) grouping-cols))
         [:select {:predicate predicate}
          [:group-by group-by-opts
           relation]]))))

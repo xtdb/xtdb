@@ -31,6 +31,12 @@
   (t/is (= [{:xt/id 1}]
            (xt/q tu/*node* "SELECT x._id FROM x WHERE x.v NOT IN (SELECT t.z FROM t WHERE t.z = x.q)"))))
 
+(t/deftest correlated-count-is-zero-when-a-parameter-only-conjunct-filters-out-every-row
+  (xt/execute-tx tu/*node* ["INSERT INTO x RECORDS {_id: 1, q: 1}, {_id: 2, q: 2}"
+                            "INSERT INTO t RECORDS {_id: 1, a: 2}, {_id: 2, a: 3}"])
+  (t/is (= [{:xt/id 1, :c 1} {:xt/id 2, :c 0}]
+           (xt/q tu/*node* "SELECT x._id, (SELECT COUNT(*) FROM t WHERE t.a = 2 AND x.q = 1) AS c FROM x ORDER BY x._id"))))
+
 (t/deftest not-in-stays-unknown-against-a-null-the-where-keeps
   (xt/execute-tx tu/*node* ["INSERT INTO x RECORDS {_id: 1, v: 5, q: 1}"
                             "INSERT INTO t RECORDS {_id: 1, z: NULL, p: 1}, {_id: 2, z: 6, p: 1}"])
