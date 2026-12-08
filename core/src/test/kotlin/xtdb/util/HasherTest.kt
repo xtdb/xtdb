@@ -5,6 +5,7 @@ import io.kotest.property.arbitrary.*
 import io.kotest.property.checkAll
 import kotlinx.coroutines.test.runTest
 import org.apache.arrow.memory.BufferAllocator
+import org.apache.commons.codec.digest.MurmurHash3
 import org.apache.commons.codec.digest.XXHash32
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -84,6 +85,35 @@ class HasherTest {
                 val newHash = Hasher.Xx(seed).hash(buf, 0, bytes.size)
 
                 assertEquals(originalHash, newHash, "Hash mismatch for ArrowBuf of length ${bytes.size} with seed $seed")
+            }
+        }
+    }
+
+    @Test
+    fun `Murmur3 over a byte array matches commons-codec hash32x86`() = runTest {
+        checkAll(1000, Arb.byteArray(Arb.int(0..1000), Arb.byte())) { bytes ->
+            assertEquals(MurmurHash3.hash32x86(bytes), Hasher.Murmur3().hash(bytes), "length ${bytes.size}")
+        }
+    }
+
+    @Test
+    fun `Murmur3 over an ArrowBuf range matches commons-codec hash32x86`(al: BufferAllocator) = runTest {
+        checkAll(
+            1000,
+            Arb.byteArray(Arb.int(0..32), Arb.byte()),
+            Arb.byteArray(Arb.int(0..1000), Arb.byte()),
+            Arb.byteArray(Arb.int(0..32), Arb.byte()),
+        ) { before, bytes, after ->
+            al.buffer((before.size + bytes.size + after.size).toLong()).use { buf ->
+                buf.setBytes(0, before)
+                buf.setBytes(before.size.toLong(), bytes)
+                buf.setBytes((before.size + bytes.size).toLong(), after)
+
+                assertEquals(
+                    MurmurHash3.hash32x86(bytes),
+                    Hasher.Murmur3().hash(buf, before.size, bytes.size),
+                    "length ${bytes.size} at offset ${before.size}"
+                )
             }
         }
     }

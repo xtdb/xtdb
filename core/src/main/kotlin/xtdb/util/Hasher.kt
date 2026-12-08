@@ -1,7 +1,6 @@
 package xtdb.util
 
 import org.apache.arrow.memory.ArrowBuf
-import org.apache.commons.codec.digest.MurmurHash3
 import xtdb.arrow.ArrowUtil.toByteArray
 import java.lang.Double.doubleToRawLongBits
 import java.lang.Integer.rotateLeft
@@ -18,6 +17,27 @@ abstract class Hasher {
     companion object {
         private fun longToBytes(value: Long) =
             ByteArray(Long.SIZE_BYTES) { (value ushr ((7 - it) * 8)).toByte() }
+    }
+
+    private sealed interface Bytes {
+        fun getByte(index: Int): Byte
+        fun getInt(index: Int): Int
+
+        class Array(val data: ByteArray) : Bytes {
+            override fun getByte(index: Int) = data[index]
+
+            override fun getInt(index: Int): Int =
+                (data[index].toInt() and 0xFF)
+                    .or((data[index + 1].toInt() and 0xFF) shl 8)
+                    .or((data[index + 2].toInt() and 0xFF) shl 16)
+                    .or((data[index + 3].toInt() and 0xFF) shl 24)
+        }
+
+        class Buf(val buf: ArrowBuf) : Bytes {
+            override fun getByte(index: Int) = buf.getByte(index.toLong())
+
+            override fun getInt(index: Int) = buf.getInt(index.toLong())
+        }
     }
 
     class Xx(val seed: Int = 0) : Hasher() {
@@ -70,27 +90,6 @@ abstract class Hasher {
             h32 += v2 * PRIME32_3
             h32 = rotateLeft(h32, 17) * PRIME32_4
             return avalanche(h32)
-        }
-
-        private sealed interface Bytes {
-            fun getByte(index: Int): Byte
-            fun getInt(index: Int): Int
-
-            class Array(val data: ByteArray) : Bytes {
-                override fun getByte(index: Int) = data[index]
-
-                override fun getInt(index: Int): Int =
-                    (data[index].toInt() and 0xFF)
-                        .or((data[index + 1].toInt() and 0xFF) shl 8)
-                        .or((data[index + 2].toInt() and 0xFF) shl 16)
-                        .or((data[index + 3].toInt() and 0xFF) shl 24)
-            }
-
-            class Buf(val buf: ArrowBuf) : Bytes {
-                override fun getByte(index: Int) = buf.getByte(index.toLong())
-
-                override fun getInt(index: Int) = buf.getInt(index.toLong())
-            }
         }
 
         private fun hash(data: Bytes, offset: Int, length: Int): Int {
@@ -154,7 +153,54 @@ abstract class Hasher {
         }
     }
 
+    // MurmurHash3_x86_32, seed 0, bit-identical to commons-codec's `MurmurHash3.hash32x86` - blooms persisted in meta files depend on it.
     class Murmur3 : Hasher() {
-        override fun hash(value: ByteArray) = MurmurHash3.hash32x86(value)
+        companion object {
+            private const val C1 = 0xCC9E2D51.toInt()
+            private const val C2 = 0x1B873593
+            private const val M = 5
+            private const val N = 0xE6546B64.toInt()
+            private const val FMIX_1 = 0x85EBCA6B.toInt()
+            private const val FMIX_2 = 0xC2B2AE35.toInt()
+        }
+
+        private fun mixK(k: Int): Int = rotateLeft(k * C1, 15) * C2
+
+        private fun fmix(h32: Int): Int {
+            var h = h32
+            h = h xor (h ushr 16)
+            h *= FMIX_1
+            h = h xor (h ushr 13)
+            h *= FMIX_2
+            h = h xor (h ushr 16)
+            return h
+        }
+
+        private fun hash(data: Bytes, offset: Int, length: Int): Int {
+            var h = 0
+            var index = offset
+            val end = offset + length
+
+            while (index <= end - 4) {
+                h = h xor mixK(data.getInt(index))
+                h = rotateLeft(h, 13) * M + N
+                index += 4
+            }
+
+            var k = 0
+            var shift = 0
+            while (index < end) {
+                k = k or ((data.getByte(index).toInt() and 0xFF) shl shift)
+                shift += 8
+                index++
+            }
+            if (shift > 0) h = h xor mixK(k)
+
+            return fmix(h xor length)
+        }
+
+        override fun hash(buf: ArrowBuf, offset: Int, length: Int) = hash(Bytes.Buf(buf), offset, length)
+
+        override fun hash(value: ByteArray): Int = hash(Bytes.Array(value), 0, value.size)
     }
 }
