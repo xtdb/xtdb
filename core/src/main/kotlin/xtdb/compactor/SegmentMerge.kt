@@ -257,7 +257,7 @@ internal class SegmentMerge(
         }
 
         return outWriter.use {
-            for (task in MergePlanner.plan(segments, pathFilter?.toPathPredicate())) {
+            MergePlanner.plan(segments, pathFilter?.toPathPredicate())?.tasks()?.forEach { task ->
                 if (Thread.interrupted()) throw InterruptedException()
 
                 task.merge(it, pathFilter)

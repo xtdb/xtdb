@@ -1,6 +1,5 @@
 package xtdb.segment
 
-import com.carrotsearch.hppc.ObjectStack
 import kotlinx.coroutines.runBlocking
 import xtdb.segment.Segment.PageMeta
 import xtdb.trie.DEFAULT_LEVEL_WIDTH
@@ -36,7 +35,10 @@ object MergePlanner {
 
     private fun <L> Segment.Metadata<L>.toSegmentNodes() = trie.rootNode?.let { segNodes(this, it) }.orEmpty()
 
-    private class WorkTask(val segNodes: List<SegmentNode<*>>, val path: ByteArray)
+    private sealed interface PlannedNode {
+        class Branch(val children: List<PlannedNode>) : PlannedNode
+        class Task(val pages: List<Segment.Page<*>>, val path: ByteArray) : PlannedNode
+    }
 
     @FunctionalInterface
     fun interface PagesFilter {
@@ -54,7 +56,7 @@ object MergePlanner {
         segments: List<Segment<*>>,
         pathPred: Predicate<ByteArray>?,
         filterPages: PagesFilter = PagesFilter { it }
-    ): List<MergeTask> {
+    ): MergePlan? {
         segments
             .filter {
                 val part = it.part
@@ -62,50 +64,46 @@ object MergePlanner {
                 else pathPred.test(part)
             }
             .safeMap { it.openMetadata() }.useAll { segMetas ->
-                val result = mutableListOf<Pair<List<Segment.Page<*>>, ByteArray>>()
-
-                val initialSegNodes = segMetas.flatMap { it.toSegmentNodes() }
-                if (initialSegNodes.isEmpty()) return emptyList()
-
-                val stack = ObjectStack<WorkTask>()
-
-                stack.push(WorkTask(initialSegNodes, ByteArray(0)))
-
-                while (!stack.isEmpty) {
-                    val workTask = stack.pop()
-                    val segNodes = workTask.segNodes
-                    if (pathPred != null && !pathPred.test(workTask.path)) continue
+                fun planPath(segNodes: List<SegmentNode<*>>, path: ByteArray): PlannedNode? {
+                    if (pathPred != null && !pathPred.test(path)) return null
 
                     val leaves = segNodes.filterIsInstance<SegmentNode.Leaf<*>>()
-                    if (leaves.size < segNodes.size) {
-                        val nodeChildren = segNodes.map { segNode ->
-                            when (segNode) {
-                                is SegmentNode.Branch -> segNode.children
-                                is SegmentNode.Leaf -> null
-                            }
-                        }
+                    if (leaves.size == segNodes.size)
+                        return filterPages.filterPages(leaves.map { it.page })
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.let { filteredPages -> PlannedNode.Task(filteredPages.map { it.page }, path) }
 
-                        // do these in reverse order so that they're on the stack in path-prefix order
-                        for (bucketIdx in (0..<DEFAULT_LEVEL_WIDTH).reversed()) {
+                    val nodeChildren = segNodes.map { segNode ->
+                        when (segNode) {
+                            is SegmentNode.Branch -> segNode.children
+                            is SegmentNode.Leaf -> null
+                        }
+                    }
+
+                    return (0..<DEFAULT_LEVEL_WIDTH)
+                        .mapNotNull { bucketIdx ->
                             val newSegNodes = segNodes.zip(nodeChildren).flatMap { (segNode, children) ->
                                 children?.get(bucketIdx) ?: listOf(segNode)
                             }
 
-                            if (newSegNodes.isNotEmpty())
-                                stack.push(WorkTask(newSegNodes, conjPath(workTask.path, bucketIdx.toByte())))
+                            if (newSegNodes.isEmpty()) null
+                            else planPath(newSegNodes, conjPath(path, bucketIdx.toByte()))
                         }
-                    } else {
-                        filterPages.filterPages(leaves.map { it.page })
-                            ?.takeIf { it.isNotEmpty() }
-                            ?.let { filteredPages -> result += filteredPages.map { it.page } to workTask.path }
-                    }
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { PlannedNode.Branch(it) }
                 }
+
+                val initialSegNodes = segMetas.flatMap { it.toSegmentNodes() }
+                if (initialSegNodes.isEmpty()) return null
 
                 val laterPages = Collections.newSetFromMap(IdentityHashMap<Segment.Page<*>, Boolean>())
 
-                return result.asReversed()
-                    .map { (pages, path) -> MergeTask(pages, path, lastUsedPages = pages.filter { laterPages.add(it) }) }
-                    .asReversed()
+                fun PlannedNode.toMergePlan(): MergePlan = when (this) {
+                    is PlannedNode.Branch -> MergePlan.Branch(children.asReversed().map { it.toMergePlan() }.asReversed())
+                    is PlannedNode.Task -> MergeTask(pages, path, lastUsedPages = pages.filter { laterPages.add(it) })
+                }
+
+                return planPath(initialSegNodes, ByteArray(0))?.toMergePlan()
             }
     }
 }

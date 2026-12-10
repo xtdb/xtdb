@@ -235,11 +235,11 @@
                                          (long (- (count pages) (count survivors)))
                                          (long (count survivors)))
                               survivors))
-              merge-tasks (MergePlanner/planSync (into (vec !segments) live-segments) (->path-pred iid-set) count-pages)]
+              merge-plan (MergePlanner/planSync (into (vec !segments) live-segments) (->path-pred iid-set) count-pages)]
 
           (ScanCursor. allocator (vec col-names) col-preds
                        temporal-bounds (boolean (:clamp-valid-time? scan-opts))
-                       !segments (.iterator ^Iterable merge-tasks)
+                       !segments merge-plan
                        metrics))))))
 
 (defn scan-vec-types [snaps, scan-cols]

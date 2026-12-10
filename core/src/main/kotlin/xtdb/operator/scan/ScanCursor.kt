@@ -9,6 +9,7 @@ import xtdb.api.ICursor
 import xtdb.arrow.RelationReader
 import xtdb.operator.SelectionSpec
 import xtdb.operator.scan.BitemporalConsumer.RelBuilder
+import xtdb.segment.MergePlan
 import xtdb.segment.MergeTask
 import xtdb.segment.Segment
 import xtdb.trie.ColumnName
@@ -26,10 +27,12 @@ class ScanCursor(
     private val temporalBounds: TemporalBounds, private val clampValidTime: Boolean,
 
     private val ownedSegments: List<Segment<*>>,
-    private val mergeTasks: Iterator<MergeTask>,
+    mergePlan: MergePlan?,
 
     private val metrics: ScanMetrics
 ) : ICursor {
+
+    private val mergeTasks = mergePlan?.tasks() ?: Collections.emptyIterator()
 
     override val cursorType get() = "scan"
     override val childCursors get() = emptyList<ICursor>()
