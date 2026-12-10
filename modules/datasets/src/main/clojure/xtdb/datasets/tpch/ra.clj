@@ -257,8 +257,8 @@
                                                0)}]}
           [:join {:conditions [{o_orderkey l_orderkey}]}
            [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_orderpriority]}]]
-           [:select {:conjuncts [(and (< l_commitdate l_receiptdate)
-                                      (< l_shipdate l_commitdate))]}
+           [:select {:conjuncts [(< l_commitdate l_receiptdate)
+                                 (< l_shipdate l_commitdate)]}
             [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_commitdate l_shipdate
               {l_shipmode (or (== l_shipmode ?ship_mode1)
                               (== l_shipmode ?ship_mode2))}

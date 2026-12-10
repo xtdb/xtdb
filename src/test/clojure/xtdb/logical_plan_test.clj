@@ -220,6 +220,66 @@
           [:scan {:db-name "xtdb", :table #xt/table foo, :columns [~(sql/->col-sym 'x)]}]
           [:scan {:db-name "xtdb", :table #xt/table bar, :columns [~(sql/->col-sym 'y)]}]]]))))))
 
+(t/deftest test-select-constructor
+  (t/is (= '[:select {:conjuncts [(= a 1) (< b 2) (= a 1) (> c 3) (< b 2)]}
+             [:table {:rows [{:a 1}]}]]
+           (lp/->select '[(and (= a 1) (and (< b 2) (= a 1))) (> c 3) (< b 2)]
+                        '[:table {:rows [{:a 1}]}])))
+
+  (t/is (= '[:table {:rows [{:a 1}]}]
+           (lp/->select '[] '[:table {:rows [{:a 1}]}]))
+        "no conjuncts, no select")
+
+  (t/is (= '[:table {:rows [{:a 1}]}]
+           (lp/->select '[(and)] '[:table {:rows [{:a 1}]}]))
+        "an empty `and` leaves no conjuncts"))
+
+(t/deftest test-select-partitions-its-conjuncts
+  (let [x (lp/->col-sym 'x)
+        y (lp/->col-sym 'y)
+        correlated (with-meta 'p {:correlated-column? true})]
+    (t/is (= (xt/template
+              [:select {:conjuncts [(== ~x ~correlated)]}
+               [:apply {:mode :cross-join, :columns {}}
+                [:select {:conjuncts [(== ~x 10)]}
+                 [:scan {:db-name "xtdb", :table #xt/table foo, :columns [~x]}]]
+                [:select {:conjuncts [(== ~y 20)]}
+                 [:scan {:db-name "xtdb", :table #xt/table bar, :columns [~y]}]]]])
+             (lp/push-selection-down-past-apply
+              (xt/template
+               [:select {:conjuncts [(== ~y 20) (== ~x ~correlated) (== ~x 10)]}
+                [:apply {:mode :cross-join, :columns {}}
+                 [:scan {:db-name "xtdb", :table #xt/table foo, :columns [~x]}]
+                 [:scan {:db-name "xtdb", :table #xt/table bar, :columns [~y]}]]])))
+          "each conjunct goes to the side it can, and the correlated one stays")))
+
+(t/deftest test-adjacent-selects-merge
+  (t/is (= '[:select {:conjuncts [(= a 1) (< b 2) (= a 1)]}
+             [:table {:rows [{:a 1, :b 2}]}]]
+           (lp/rewrite-plan '[:select {:conjuncts [(< b 2) (= a 1)]}
+                              [:select {:conjuncts [(= a 1)]}
+                               [:table {:rows [{:a 1, :b 2}]}]]]))))
+
+(t/deftest test-mark-join-to-semi-join-leaves-a-mark-reader-alone
+  (let [rule #'lp/select-mark-join->semi-join
+        a (lp/->col-sym 'a)
+        m (lp/->col-sym 'm)
+        mark-join (xt/template
+                   [:mark-join {:conditions [{~a b}], :mark-spec {~m [true]}}
+                    [:table {:rows [{:a 1}]}]
+                    [:table {:rows [{:b 1}]}]])]
+    (t/is (= (xt/template
+              [:select {:conjuncts [(= ~a 1)]}
+               [:map {:projections [{~m true}]}
+                [:anti-join {:conditions [{~a b}]}
+                 [:table {:rows [{:a 1}]}]
+                 [:table {:rows [{:b 1}]}]]]])
+             (rule (xt/template [:select {:conjuncts [(not ~m) (= ~a 1)]} ~mark-join])))
+          "an anti-join keeps the conjuncts that don't read the mark")
+
+    (t/is (nil? (rule (xt/template [:select {:conjuncts [(not ~m) (or ~m (= ~a 1))]} ~mark-join])))
+          "a remaining conjunct reading the mark blocks the rewrite, as the rewrite projects the mark as `true`")))
+
 (t/deftest test-fuse-sorts
   (t/is (= '[:project {:projections [a]}
              [:sort {:order-specs [[b]], :skip 2, :limit 3}

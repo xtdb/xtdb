@@ -546,6 +546,14 @@ VALUES(1, OBJECT (foo: OBJECT(bibble: true), bar: OBJECT(baz: 1001)))"]])
            (xt/q tu/*node*
                  "EXPLAIN SELECT u._id, u.foo FROM users u WHERE u.a + u.b = 12 AND u.b = 1"))))
 
+(t/deftest test-explain-plan-shows-a-selects-conjuncts-as-one-and
+  (xt/execute-tx tu/*node* [[:sql "INSERT INTO users (_id, a, b) VALUES (1, 3, 4)"]])
+
+  (t/is (= [{:predicate "(and (== (+ a b) 7) (== (* a b) 12))"}]
+           (->> (xt/q tu/*node* "EXPLAIN SELECT u._id FROM users u WHERE u.a + u.b = 7 AND u.a * u.b = 12")
+                (filter #(= :select (:op %)))
+                (mapv :explain)))))
+
 (t/deftest test-explain-plan-shows-a-mark-joins-mark
   (xt/execute-tx tu/*node* [[:sql "INSERT INTO x RECORDS {_id: 1, v: 5}"]
                             [:sql "INSERT INTO t RECORDS {_id: 1, z: 6}"]])
