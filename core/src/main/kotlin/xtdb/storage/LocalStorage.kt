@@ -97,6 +97,12 @@ internal class LocalStorage(
         }
     }
 
+    override suspend fun openDataFile(key: Path): DataFile =
+        memoryCache.openDataFile(key, getFooter(key)) { k ->
+            memCacheMisses?.increment()
+            Pair(rootPath.resolve(k).orThrowIfMissing(k), null)
+        }.countingReads(recordBatchRequests)
+
     private fun ByteBuffer.writeToPath(path: Path) {
         newByteChannel(path, WRITE, TRUNCATE_EXISTING, CREATE).use { channel ->
             while (hasRemaining()) channel.write(this)

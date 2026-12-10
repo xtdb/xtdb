@@ -1,7 +1,9 @@
 package xtdb.storage
 
 import java.net.URI
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import org.apache.arrow.memory.BufferAllocator
 import org.junit.jupiter.api.AfterEach
@@ -40,6 +42,7 @@ import java.nio.ByteBuffer
 import java.nio.file.Path
 import kotlin.io.path.listDirectoryEntries
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import com.google.protobuf.Any as ProtoAny
 
 @ExtendWith(AllocatorResolver::class)
@@ -199,6 +202,32 @@ class RemoteStorageTest : PartitionedStorageTest() {
         openPool(PrefixingObjectStoreFactory(InMemoryBucket())).use { y ->
             y.writeRows(key, 3)
             assertEquals(3, y.rowCount(key))
+        }
+    }
+
+    @Test
+    fun `a data file's pages are read through a mapping that holds its disk-cache entry until it's unmapped`() {
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+        remoteBufferPool.writeRows(key, 10)
+
+        runBlocking {
+            remoteBufferPool.openDataFile(key).use { dataFile ->
+                dataFile.getRecordBatch(0).use { rb ->
+                    assertEquals(10, rb.length)
+                    assertEquals(0, memoryCache.stats0.usedBytes, "data pages bypass the memory cache")
+                }
+            }
+        }
+
+        assertEquals(1, memoryCache.dataFiles.stats.mappedFiles, "the idle mapping is kept")
+        assertTrue(diskCache.pinningCache.stats0.pinnedBytes > 0, "the idle mapping keeps its disk-cache entry pinned")
+
+        memoryCache.close()
+
+        runBlocking {
+            withTimeout(5.seconds) {
+                while (diskCache.pinningCache.stats0.pinnedBytes != 0L) delay(10.milliseconds)
+            }
         }
     }
 

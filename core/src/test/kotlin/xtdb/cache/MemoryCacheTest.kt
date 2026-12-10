@@ -14,6 +14,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.io.TempDir
+import xtdb.arrow.ArrowUtil.readArrowFooter
+import xtdb.arrow.Relation
+import xtdb.arrow.VectorType.Companion.I32
+import xtdb.arrow.VectorType.Companion.ofType
+import xtdb.util.openReadableChannel
+import kotlin.io.path.div
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -454,5 +462,31 @@ class MemoryCacheTest {
         }
 
         assertTrue(uncaught.isOrCausedBy(oom))
+    }
+
+    @Test
+    fun `closing with buffers live in both the cache and the data files reports both leaks`(@TempDir dir: Path) {
+        // left open: the leaked buffers keep its child allocators registered
+        val al = RootAllocator()
+
+        val path = dir / "f.arrow"
+        Relation(al, "a" ofType I32).use { rel ->
+            rel.startUnload(path).use { unl ->
+                rel["a"].writeInt(1); rel.endRow()
+                unl.writePage()
+                unl.end()
+            }
+        }
+        val footer = path.openReadableChannel().readArrowFooter()
+        val fetch = MemoryCache.Fetch { path to null }
+
+        val cache = MemoryCache(al, 1L shl 20)
+        runBlocking {
+            cache.get(path, Slice(0, 8), fetch)
+            cache.dataFiles.open(path, footer, fetch).getRecordBatch(0)
+        }
+
+        val e = shouldThrow<IllegalStateException> { cache.close() }
+        assertEquals(1, e.suppressed.size)
     }
 }

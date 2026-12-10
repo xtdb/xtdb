@@ -11,8 +11,10 @@ import kotlinx.serialization.Serializable
 import org.apache.arrow.memory.ArrowBuf
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.ForeignAllocation
+import org.apache.arrow.vector.ipc.message.ArrowFooter
 import xtdb.api.error.Fault
 import xtdb.cache.MemoryCache.PathSlice
+import xtdb.storage.DataFile
 import xtdb.util.*
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
@@ -48,6 +50,8 @@ class MemoryCache @JvmOverloads internal constructor(
     private val cacheAl = al.newChildAllocator("memory-cache", 0, maxSizeBytes)
 
     private val openSlices = ConcurrentHashMap<PathSlice, ArrowBuf>()
+
+    internal val dataFiles = DataFiles(al, pathLoader, dispatcher, maxIdleBytes = maxSizeBytes)
 
     // For testing
     private suspend fun yieldIfSimulation() {
@@ -339,6 +343,12 @@ class MemoryCache @JvmOverloads internal constructor(
     inner class ForDatabase internal constructor(private val prefix: Path) {
         suspend fun get(key: Path, slice: Slice? = null, fetch: Fetch): ArrowBuf =
             this@MemoryCache.get(prefix.resolve(key), slice) { cacheKey -> fetch(prefix.relativize(cacheKey)) }
+
+        /**
+         * Opens a data file to read its pages through the node's mapped data files rather than this cache.
+         */
+        fun openDataFile(key: Path, footer: ArrowFooter, fetch: Fetch): DataFile =
+            dataFiles.open(prefix.resolve(key), footer) { cacheKey -> fetch(prefix.relativize(cacheKey)) }
     }
 
     /**
@@ -385,7 +395,7 @@ class MemoryCache @JvmOverloads internal constructor(
         }
         mappedFiles.clear()
 
-        cacheAl.close()
+        dataFiles.use { cacheAl.close() }
     }
 
     /**
@@ -420,6 +430,10 @@ class MemoryCache @JvmOverloads internal constructor(
             registerGauge("memory-cache.pinnedBytes") { cache.cacheAl.allocatedMemory }
             registerGauge("memory-cache.evictableBytes") { 0 }
             registerGauge("memory-cache.freeBytes") { cache.cacheAl.let { it.limit - it.allocatedMemory } }
+
+            Gauge.builder("data-files.mappedFiles", cache) { cache.dataFiles.stats.mappedFiles.toDouble() }
+                .register(this@registerMemoryCache)
+            registerGauge("data-files.mappedBytes") { cache.dataFiles.stats.mappedBytes }
         }
     }
 }

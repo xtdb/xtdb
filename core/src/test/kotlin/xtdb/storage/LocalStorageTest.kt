@@ -1,5 +1,7 @@
 package xtdb.storage
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.AfterEach
@@ -9,6 +11,9 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import xtdb.api.storage.Storage
+import xtdb.arrow.Relation
+import xtdb.arrow.VectorType.Companion.I32
+import xtdb.arrow.VectorType.Companion.ofType
 import xtdb.cache.MemoryCache
 import xtdb.util.asPath
 import java.nio.ByteBuffer
@@ -74,6 +79,56 @@ class LocalStorageTest : PartitionedStorageTest() {
             partitionedPath.resolve(Storage.storageRoot(Storage.VERSION, 0))
                 .resolve("blocks/b00.binpb").exists()
         )
+    }
+
+    @Test
+    fun `a data file's pages are read through a mapping kept once they're released, not the memory cache`() {
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+        Relation(allocator, "a" ofType I32).use { relation ->
+            localBufferPool.openArrowWriter(key, relation).use { writer ->
+                repeat(10) { relation["a"].writeInt(it); relation.endRow() }
+                writer.writePage()
+                writer.endSync()
+            }
+        }
+
+        runBlocking {
+            localBufferPool.openDataFile(key).use { dataFile ->
+                dataFile.getRecordBatch(0).use { rb ->
+                    assertEquals(10, rb.length)
+                    assertEquals(0, memoryCache.stats0.usedBytes)
+                }
+            }
+        }
+
+        assertEquals(1, memoryCache.dataFiles.stats.mappedFiles)
+    }
+
+    @Test
+    fun `data-page reads count as record-batch requests, and mapping a data file as a memory-cache miss`() {
+        val meterRegistry = SimpleMeterRegistry()
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+
+        Storage.local(createTempDirectory("local-buffer-pool-test"))
+            .open(allocator, memoryCache, null, "counted-db", meterRegistry = meterRegistry)
+            .use { bp ->
+                Relation(allocator, "a" ofType I32).use { relation ->
+                    bp.openArrowWriter(key, relation).use { writer ->
+                        repeat(10) { relation["a"].writeInt(it); relation.endRow() }
+                        writer.writePage()
+                        writer.endSync()
+                    }
+                }
+
+                runBlocking {
+                    bp.openDataFile(key).use { dataFile ->
+                        repeat(2) { dataFile.getRecordBatch(0).close() }
+                    }
+                }
+            }
+
+        assertEquals(2.0, meterRegistry.counter("record-batch-requests").count())
+        assertEquals(1.0, meterRegistry.counter("memory-cache-misses").count())
     }
 
     @Test

@@ -3,7 +3,19 @@ title: Storage
 ---
 
 <details>
-<summary>Changelog (last updated v2.2.1)</summary>
+<summary>Changelog (last updated v2.2.2)</summary>
+
+v2.2.2: data pages are read outside the memory cache
+
+: Queries and compaction read data pages through mapped data files that every database on the node shares, outside the memory cache — see [Mapped data files](#mapped-data-files).
+  The memory cache holds metadata only.
+
+  Previously data files and metadata files were mapped together, and the files no query was reading shared one `memoryCache.maxSizeBytes` between them.
+  Each kind now has its own `memoryCache.maxSizeBytes` for files no query is reading, and data files no longer count towards the memory cache's 4,096-file bound.
+  A node maps at most 32,768 data files; a query that needs another while all of them are being read fails as busy.
+  Metadata files are small next to data files, so the advice to size the memory cache smaller than the disk cache stands.
+
+  No configuration changes are needed.
 
 v2.2.1: size the memory cache smaller than the disk cache
 
@@ -155,6 +167,24 @@ memoryCache:
 
 Size the memory cache smaller than the disk cache.
 Each file the memory cache holds keeps its disk-cache copy from being evicted, so a memory cache larger than the disk cache holds the disk cache over its `maxSizeBytes`.
+Mapped data files that no query is reading are held to the same `maxSizeBytes`, separately from the memory cache's own files — see [Mapped data files](#mapped-data-files).
+
+### Mapped data files
+
+Queries and compaction read data pages from data files mapped into memory, outside the memory cache.
+
+- Every database on the node shares the mapped files, and each file is mapped once, however many queries are reading it.
+- Queries reading the same page at the same time share it, so its memory is counted once.
+- A file stays mapped after its last reader finishes, and is unmapped when either bound is reached:
+  - the files no query is reading take more than `memoryCache.maxSizeBytes` between them;
+  - the node needs to map a new file while 32,768 are mapped.
+- Among files no query is reading, Caffeine's eviction policy (W-TinyLFU) chooses which is unmapped first, weighing how often each has been read as well as how recently.
+- Each mapped file counts towards the kernel's `vm.max_map_count` (65,530 by default), and 32,768 leaves room for the JVM's own mappings and the memory cache's.
+  A file counts until its unmap finishes, so a query can fail as busy in the moment before one does.
+- If all 32,768 mapped files are being read, a query that needs another fails as busy rather than waiting.
+  Retry it once other queries finish.
+- With remote storage, a mapped file keeps its disk-cache copy from being evicted until it's unmapped.
+- The `data-files.mappedFiles` and `data-files.mappedBytes` metrics report how many files the node has mapped, and their total size.
 
 ### Disk cache
 

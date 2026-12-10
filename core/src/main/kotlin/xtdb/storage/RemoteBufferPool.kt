@@ -174,6 +174,15 @@ internal class RemoteBufferPool(
         }
     }
 
+    override suspend fun openDataFile(key: Path): DataFile =
+        memoryCache.openDataFile(key, getFooter(key)) { k ->
+            memCacheMisses?.increment()
+            diskCache.get(k) { _, tmpFile ->
+                diskCacheMisses?.increment()
+                getObject(k, tmpFile)
+            }.awaitClosingIfCancelled().let { entry -> Pair(entry.path, entry) }
+        }.countingReads(recordBatchRequests)
+
     override fun listAllObjects() = objectStore.listAllObjects()
     override fun listAllObjects(dir: Path) = objectStore.listAllObjects(dir)
     override fun listAfter(dir: Path, afterKey: Path) = objectStore.listAfter(dir, afterKey)
