@@ -44,7 +44,7 @@ internal const val MAX_MAPPED_DATA_FILES = 32768
  */
 internal class DataFiles(
     al: BufferAllocator,
-    private val pathLoader: MemoryCache.PathLoader,
+    private val pathLoader: PathLoader,
     dispatcher: CoroutineDispatcher,
     maxIdleBytes: Long,
     private val maxMappedFiles: Int = MAX_MAPPED_DATA_FILES,

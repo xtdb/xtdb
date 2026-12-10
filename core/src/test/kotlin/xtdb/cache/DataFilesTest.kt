@@ -87,7 +87,7 @@ class DataFilesTest {
     private fun openDataFiles(
         maxMappedFiles: Int = MAX_MAPPED_DATA_FILES,
         maxIdleBytes: Long = Long.MAX_VALUE
-    ) = DataFiles(al, MemoryCache.PathLoader(), Dispatchers.IO, maxIdleBytes, maxMappedFiles)
+    ) = DataFiles(al, PathLoader(), Dispatchers.IO, maxIdleBytes, maxMappedFiles)
 
     private fun DataFiles.openFile(name: String): Pair<DataFile, CountingFetch> {
         val (path, footer) = writeFile(name)
@@ -418,9 +418,9 @@ class DataFilesTest {
         val loadJob = CompletableDeferred<Job>()
         val mapped = CompletableDeferred<Unit>()
 
-        val pathLoader = object : MemoryCache.PathLoader {
+        val pathLoader = object : PathLoader {
             override fun load(path: Path, arena: Arena): MemorySegment =
-                MemoryCache.PathLoader().load(path, arena).also {
+                PathLoader().load(path, arena).also {
                     mapped.complete(Unit)
                     runBlocking { while (!loadJob.await().isCancelled) delay(1) }
                 }
