@@ -6,7 +6,7 @@
   [:map
    {:projections [{value _sum_out_12}]}
    [:select
-    {:predicate (> _sum_out_4 _sq_6)}
+    {:conjuncts [(> _sum_out_4 _sq_6)]}
     [:single-join
      {:conditions []}
      [:group-by

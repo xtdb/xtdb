@@ -51,7 +51,7 @@
        [:rename
         {:prefix l.3}
         [:select
-         {:predicate (< l_commitdate l_receiptdate)}
+         {:conjuncts [(< l_commitdate l_receiptdate)]}
          [:scan
           {:db-name "xtdb",
            :table #xt/table lineitem,

@@ -79,7 +79,7 @@
           [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [o_orderpriority _id
              {o_orderdate (and (>= o_orderdate ?start_date)
                                (< o_orderdate ?end_date))}]}]]
-          [:select {:predicate (< l_commitdate l_receiptdate)}
+          [:select {:conjuncts [(< l_commitdate l_receiptdate)]}
            [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_commitdate l_receiptdate]}]]]]]
       (with-args {:start-date (LocalDate/parse "1993-07-01")
                   ;; in the spec this is one date with `+ INTERVAL 3 MONTHS`
@@ -257,8 +257,8 @@
                                                0)}]}
           [:join {:conditions [{o_orderkey l_orderkey}]}
            [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_orderpriority]}]]
-           [:select {:predicate (and (< l_commitdate l_receiptdate)
-                                     (< l_shipdate l_commitdate))}
+           [:select {:conjuncts [(< l_commitdate l_receiptdate)
+                                 (< l_shipdate l_commitdate)]}
             [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_commitdate l_shipdate
               {l_shipmode (or (== l_shipmode ?ship_mode1)
                               (== l_shipmode ?ship_mode2))}
@@ -357,7 +357,7 @@
            [:join {:conditions [{o_custkey c_custkey}]}
             [:semi-join {:conditions [{o_orderkey l_orderkey}]}
              [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey o_orderdate o_totalprice]}]]
-             [:select {:predicate (> sum_qty ?qty)}
+             [:select {:conjuncts [(> sum_qty ?qty)]}
               [:group-by {:columns [l_orderkey {sum_qty (sum l_quantity)}]}
                [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_quantity]}]]]]
             [:rename {:columns {_id c_custkey}} [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_name]}]]]
@@ -367,33 +367,33 @@
 (def q19-discounted-revenue
   (-> '[:group-by {:columns [{revenue (sum disc_price)}]}
         [:project {:projections [{disc_price (* l_extendedprice (- 1 l_discount))}]}
-         [:select {:predicate (or (and (== p_brand ?brand1)
-                                       (or (== p_container "SM CASE")
-                                           (== p_container "SM BOX")
-                                           (== p_container "SM PACK")
-                                           (== p_container "SM PKG"))
-                                       (>= l_quantity ?qty1)
-                                       (<= l_quantity (+ ?qty1 10))
-                                       (>= p_size 1)
-                                       (<= p_size 5))
-                                  (and (== p_brand ?brand2)
-                                       (or (== p_container "MED BAG")
-                                           (== p_container "MED BOX")
-                                           (== p_container "MED PACK")
-                                           (== p_container "MED PKG"))
-                                       (>= l_quantity ?qty2)
-                                       (<= l_quantity (+ ?qty2 10))
-                                       (>= p_size 1)
-                                       (<= p_size 10))
-                                  (and (== p_brand ?brand3)
-                                       (or (== p_container "LG CASE")
-                                           (== p_container "LG BOX")
-                                           (== p_container "LG PACK")
-                                           (== p_container "LG PKG"))
-                                       (>= l_quantity ?qty3)
-                                       (<= l_quantity (+ ?qty3 10))
-                                       (>= p_size 1)
-                                       (<= p_size 15)))}
+         [:select {:conjuncts [(or (and (== p_brand ?brand1)
+                                        (or (== p_container "SM CASE")
+                                            (== p_container "SM BOX")
+                                            (== p_container "SM PACK")
+                                            (== p_container "SM PKG"))
+                                        (>= l_quantity ?qty1)
+                                        (<= l_quantity (+ ?qty1 10))
+                                        (>= p_size 1)
+                                        (<= p_size 5))
+                                   (and (== p_brand ?brand2)
+                                        (or (== p_container "MED BAG")
+                                            (== p_container "MED BOX")
+                                            (== p_container "MED PACK")
+                                            (== p_container "MED PKG"))
+                                        (>= l_quantity ?qty2)
+                                        (<= l_quantity (+ ?qty2 10))
+                                        (>= p_size 1)
+                                        (<= p_size 10))
+                                   (and (== p_brand ?brand3)
+                                        (or (== p_container "LG CASE")
+                                            (== p_container "LG BOX")
+                                            (== p_container "LG PACK")
+                                            (== p_container "LG PKG"))
+                                        (>= l_quantity ?qty3)
+                                        (<= l_quantity (+ ?qty3 10))
+                                        (>= p_size 1)
+                                        (<= p_size 15)))]}
           [:join {:conditions [{p_partkey l_partkey}]}
            [:rename {:columns {_id p_partkey}} [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id p_brand p_container p_size]}]]
            [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_partkey l_extendedprice l_discount l_quantity
@@ -428,7 +428,7 @@
         [:join {:conditions [{l1/l_orderkey l2/l_orderkey} (<> l1/l_suppkey l2/l_suppkey)]}
          [:join {:conditions [{l1/l_suppkey s_suppkey}]}
           [:join {:conditions [{l1/l_orderkey o_orderkey}]}
-           [:rename {:prefix l1} [:select {:predicate (> l_receiptdate l_commitdate)}
+           [:rename {:prefix l1} [:select {:conjuncts [(> l_receiptdate l_commitdate)]}
              [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table lineitem, :columns [l_orderkey l_suppkey l_receiptdate l_commitdate]}]]]
            [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table orders, :columns [_id {o_orderstatus (== o_orderstatus "F")}]}]]]
           [:semi-join {:conditions [{s_nationkey n_nationkey}]}
@@ -444,7 +444,7 @@
               [:relation {:cte-id L1 :col-names [l_orderkey l_suppkey l_receiptdate l_commitdate]}]
               [:join {:conditions [{l1/l_orderkey l3/l_orderkey} (<> l3/l_suppkey l1/l_suppkey)]}
                [:relation {:cte-id L1 :col-names [l_orderkey l_suppkey l_receiptdate l_commitdate]}]
-               [:select {:predicate (> l3/l_receiptdate l3/l_commitdate)}
+               [:select {:conjuncts [(> l3/l_receiptdate l3/l_commitdate)]}
                 [:rename {:prefix l3} [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_suppkey l_receiptdate l_commitdate]}]]]]]]]]]]]
       (with-args {:nation "SAUDI ARABIA"})))
 
@@ -460,7 +460,7 @@
            [:join {:conditions [(> c_acctbal avg_acctbal)]}
             [:relation {:cte-id Customer :col-names [c_custkey cntrycode c_acctbal]}]
             [:group-by {:columns [{avg_acctbal (avg c_acctbal)}]}
-             [:select {:predicate (> c_acctbal 0.0)}
+             [:select {:conjuncts [(> c_acctbal 0.0)]}
               [:relation {:cte-id Customer :col-names [c_custkey cntrycode c_acctbal]}]]]]
            [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table orders, :columns [o_custkey]}]]]]]
       (with-args {:cntrycodes [{:cntrycode "13"}

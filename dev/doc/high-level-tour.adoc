@@ -217,7 +217,8 @@ For example:
 
 * `:scan` - a zero-input source operator that reads the LSM.
 * `:table` - another source operator that just outputs a literal relation.
-* `:select` - an intermediate operator that filters its input using a given predicate.
+* `:select` - an intermediate operator that filters its input using a `:conjuncts` vector of predicates, e.g. `[:select {:conjuncts [(> a 1) (< b 2)]} rel]`.
+A row is kept only if every conjunct holds, and each conjunct is evaluated only on the rows the earlier ones kept.
 * `:project` - an intermediate operator that creates new columns based on input columns.
 * `:order-by`, `:group-by` - more hopefully self-explanatory 1-arg intermediate operators.
 * `:join`, `:left-outer-join`, `:semi-join` - intermediate operators that accept two input relations and join them using given join conditions.
@@ -241,8 +242,10 @@ In the naïve planner, we make no attempt to combine joins with join conditions 
 Here, though, we try to combine these together, so that we filter as we're joining rather than materialising a full Cartesian product of the two input relations before we filter it down.
 For example, a couple of rules in this area:
 
-- If we see a `:select` immediately containing a `:join` or `:cross-join`, we move the `:select` predicate within the join, as a join condition.
-- If we see a `:select` immediately containing a `:join` and the predicate only contains fields from one side of the join, we move the `:select` onto the input relation of the join (e.g. `[:select pred [:join join-cond rel-a rel-b]]` -> `[:join join-cond rel-a [:select pred rel-b]]`)
+- If we see a `:select` immediately containing a `:join` or `:cross-join`, we move each conjunct that references both sides into the join, as a join condition.
+- If we see a `:select` immediately containing a `:join`, we move each conjunct that only references one side of the join onto that input relation (e.g. `[:select {:conjuncts [pred-a pred-ab]} [:join join-cond rel-a rel-b]]` -> `[:select {:conjuncts [pred-ab]} [:join join-cond [:select {:conjuncts [pred-a]} rel-a] rel-b]]`).
+
+Each of these rules partitions the `:select`'s conjuncts, moving the ones it can and leaving the rest in place; a `:select` left with no conjuncts is removed, and two adjacent `:select`s are merged into one.
 
 Separately, we consider *'decorrelation'*.
 

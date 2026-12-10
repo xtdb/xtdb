@@ -1,7 +1,7 @@
 [:project
  {:projections [{name s.1/name} {course e.2/course}]}
  [:select
-  {:predicate (>= e.2/grade _sq_3)}
+  {:conjuncts [(>= e.2/grade _sq_3)]}
   [:map
    {:projections [{_sq_3 (+ _avg_out_8 1)}]}
    [:group-by

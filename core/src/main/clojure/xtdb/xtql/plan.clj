@@ -2,6 +2,7 @@
   (:require [clojure.set :as set]
             [xtdb.error :as err]
             [xtdb.expression :as expr]
+            [xtdb.logical-plan :as lp]
             [xtdb.operator.group-by :as group-by]
             [xtdb.util :as util]
             [xtdb.xtql :as xtql])
@@ -254,12 +255,6 @@
                             "Not all variables in expression are in scope"
                             {:expr (str expr), :required-vars required-vars, :available-vars provided-vars})))))
 
-(defn- wrap-select [ra-plan predicates]
-  (case (count predicates)
-    0 ra-plan
-    1 [:select {:predicate (first predicates)} ra-plan]
-    [:select {:predicate (list* 'and predicates)} ra-plan]))
-
 (defn- unify-preds [var->cols]
   ;; this enumerates all the binary join conditions
   ;; once mega-join has multi-way joins we could throw the multi-way `=` over the fence
@@ -280,8 +275,7 @@
   {:ra-plan [:project {:projections (vec (for [[lv cols] var->cols]
                                            (or (cols lv)
                                                {(col-sym lv) (first cols)})))}
-             (-> ra-plan
-                 (wrap-select (unify-preds var->cols)))]
+             (lp/->select (unify-preds var->cols) ra-plan)]
 
    :provided-vars (set (keys var->cols))})
 
@@ -383,7 +377,6 @@
 
 (defn- wrap-map [plan projections]
   ;;currently callers job to handle updating :provided-vars etc. as this returns unested plan
-  ;;decicsion based off wrap-select and current caller
   (if (seq projections)
     [:map {:projections (vec projections)}
      plan]
@@ -397,7 +390,7 @@
           #(create-period-constructor bindings %)
           [app-temporal-cols sys-temporal-cols]))]
     (-> plan
-        (wrap-select (map :expr selection))
+        (->> (lp/->select (map :expr selection)))
         (wrap-map (map :expr projection)))))
 
 (defn wrap-with-ra-plan [unnested-plan]
@@ -538,7 +531,7 @@
     (let [planned-where-exprs (plan-where this)]
       {:ra-plan (-> ra-plan
                     (wrap-expr-subqueries provided-vars (mapcat :subqueries planned-where-exprs))
-                    (wrap-select (map :expr planned-where-exprs))
+                    (->> (lp/->select (map :expr planned-where-exprs)))
                     (wrap-project (vec provided-vars)))
        :provided-vars provided-vars}))
 
@@ -647,7 +640,7 @@
 (defn wrap-wheres [{:keys [ra-plan provided-vars]} wheres]
   {:ra-plan (-> ra-plan
                 (wrap-expr-subqueries provided-vars (mapcat :subqueries wheres))
-                (wrap-select (map :expr wheres))
+                (->> (lp/->select (map :expr wheres)))
                 (wrap-project (vec provided-vars)))
    :provided-vars provided-vars})
 
@@ -717,10 +710,9 @@
                              unifying-vars-apply-param-mapping)}
            [:map {:projections tmp-expr-sym->expr-vec}
             (wrap-expr-subqueries (:ra-plan acc-plan) acc-provided-vars arg-subqueries)]
-           (->> unifying-vars-apply-param-mapping
-                (map (fn [[var param-for-var]]
-                       (list '== var param-for-var)))
-                (wrap-select ra-plan))]
+           (lp/->select (for [[var param-for-var] unifying-vars-apply-param-mapping]
+                          (list '== var param-for-var))
+                        ra-plan)]
           (wrap-project (vec (into acc-provided-vars provided-vars)))))
        [:left-outer-join
         {:conditions (->> unifying-vars

@@ -682,6 +682,18 @@
                        '(-> (from :docs [{:first-name first-name :last-name last-name}])
                             (where (< first-name "Ivan"))))))))
 
+(deftest test-where-later-conjunct-in-select-sees-only-rows-earlier-ones-kept
+  (xt/submit-tx tu/*node* [[:put-docs :docs {:xt/id 1, :a 10, :b 2, :c 4}]
+                           [:put-docs :docs {:xt/id 2, :a 1, :b 0, :c 4}]
+                           [:put-docs :docs {:xt/id 3, :b 0, :c 4}]])
+
+  (t/is (= [{:id 1}]
+           (xt/q tu/*node*
+                 '(-> (from :docs [{:xt/id id} a b c])
+                      (where (> a c) (> (/ c b) 0))
+                      (return id))))
+        "a multi-column guard stays in the select, and neither the row it holds false for nor the one it holds NULL for reaches the division by zero"))
+
 
 (deftest test-left-join
   (xt/submit-tx tu/*node*

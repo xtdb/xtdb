@@ -3,5 +3,5 @@
  [:rename
   {:prefix si.1}
   [:select
-   {:predicate (== name lastname)}
+   {:conjuncts [(== name lastname)]}
    [:scan {:db-name "xtdb", :table #xt/table stars_in, :columns [lastname name]}]]]]

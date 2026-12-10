@@ -49,7 +49,7 @@
         [:project
          {:projections [{l_orderkey l.5/l_orderkey}]}
          [:select
-          {:predicate (> _sum_out_6 300)}
+          {:conjuncts [(> _sum_out_6 300)]}
           [:group-by
            {:columns
             [l.5/l_orderkey {_sum_out_6 (sum l.5/l_quantity)}]}

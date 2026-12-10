@@ -1,7 +1,7 @@
 [:project
  {:projections [{y x.1/y}]}
  [:select
-  {:predicate (not _sq_2)}
+  {:conjuncts [(not _sq_2)]}
   [:mark-join
    {:conditions [], :mark-spec {_sq_2 [(== x.1/z z)]}}
    [:rename

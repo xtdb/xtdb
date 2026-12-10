@@ -448,9 +448,9 @@
                          join-type)
                  :columns (into (into {} !lhs-refs) !sq-refs)}
          (plan-rel l)
-         [:select {:predicate join-pred}
-          (-> (plan-rel r)
-              (apply-sqs !join-cond-subqs))]]))))
+         (lp/->select [join-pred]
+                      (-> (plan-rel r)
+                          (apply-sqs !join-cond-subqs)))]))))
 
 (defrecord CrossJoinTable [env !sq-refs l r]
   Scope
@@ -2436,15 +2436,6 @@
     ;; FIXME - when we have ownership - need to check owner
     "xtdb"))
 
-(defn- wrap-predicates [plan predicate]
-  (or (when (seq? predicate)
-        (let [[f & args] predicate]
-          (when (= 'and f)
-            (reduce wrap-predicates plan args))))
-
-      [:select {:predicate predicate}
-       plan]))
-
 (defrecord ColumnCountMismatch [expected given]
   PlanError
   (error-string [_] (format "Column count mismatch: expected %s, given %s" expected given)))
@@ -2721,7 +2712,7 @@
 
           (-> (plan-rel scope)
               (apply-sqs !subqs)
-              (wrap-predicates predicate)
+              (->> (lp/->select [predicate]))
               (cond-> order-by-ctx (wrap-ob order-by-ctx))))))))
 
 (defn- wrap-query-tail [scope {:keys [env]}
@@ -2825,7 +2816,7 @@
           (if-let [{:keys [predicate subqs]} having-plan]
             (-> plan
                 (apply-sqs subqs)
-                (wrap-predicates predicate))
+                (->> (lp/->select [predicate])))
             plan)
 
           (-> plan (apply-sqs (:subqs select-plan)))
@@ -3367,16 +3358,16 @@
                      (if-let [{:keys [predicate subqs]} where-selection]
                        (-> plan
                            (apply-sqs subqs)
-                           (wrap-predicates predicate))
+                           (->> (lp/->select [predicate])))
                        plan)
                      
                      [:project {:projections (vec (concat '[_iid] vt-projection set-clauses-cols unset-cols))}
-                      [:select {:predicate (let [existing-cols (into {} (map (juxt (comp symbol name) identity)) existing-cols)]
-                                              (list* 'or (for [col set-clauses-cols]
-                                                           (xt/template
-                                                            (not (boolean (=== ~col ~(get existing-cols col))))))))}
-                       [:project {:projections (vec (concat aliased-cols set-clauses (map :projection unset-col-projs)))}
-                        plan]]])
+                      (lp/->select [(let [existing-cols (into {} (map (juxt (comp symbol name) identity)) existing-cols)]
+                                      (list* 'or (for [col set-clauses-cols]
+                                                   (xt/template
+                                                    (not (boolean (=== ~col ~(get existing-cols col))))))))]
+                                   [:project {:projections (vec (concat aliased-cols set-clauses (map :projection unset-col-projs)))}
+                                    plan])])
 
                    (vec (concat internal-cols set-clauses-cols unset-cols)))))
 
@@ -3415,7 +3406,7 @@
                       (if-let [{:keys [predicate subqs]} where-selection]
                         (-> plan
                             (apply-sqs subqs)
-                            (wrap-predicates predicate))
+                            (->> (lp/->select [predicate])))
                         plan)
 
                       [:project {:projections aliased-cols} plan])]
@@ -3451,7 +3442,7 @@
                        (if-let [{:keys [predicate subqs]} where-selection]
                          (-> plan
                              (apply-sqs subqs)
-                             (wrap-predicates predicate))
+                             (->> (lp/->select [predicate])))
                          plan)
 
                        [:project {:projections aliased-cols} plan])]]
@@ -3463,7 +3454,7 @@
                              (map->ExprPlanVisitor {:env env, :scope nil, :!subqs !subqs}))]
       (->QueryExpr (-> [:table {:rows [{}]}]
                        (apply-sqs (not-empty (into {} !subqs)))
-                       (wrap-predicates predicate))
+                       (->> (lp/->select [predicate])))
                    [])))
 
   (visitGrantRoleStatement [_ _]

@@ -15,19 +15,19 @@
  [:rename
   {:prefix foo.1}
   [:select
-   {:predicate
-    (or
-     (not
-      (boolean
-       (===
-        (and
-         (<
-          (lower _system_time)
-          (coalesce (upper _valid_time) xtdb/end-of-time))
-         (>
-          (coalesce (upper _system_time) xtdb/end-of-time)
-          (lower _valid_time)))
-        bar))))}
+   {:conjuncts
+    [(or
+      (not
+       (boolean
+        (===
+         (and
+          (<
+           (lower _system_time)
+           (coalesce (upper _valid_time) xtdb/end-of-time))
+          (>
+           (coalesce (upper _system_time) xtdb/end-of-time)
+           (lower _valid_time)))
+         bar))))]}
    [:scan
     {:db-name "xtdb", :table #xt/table foo,
      :columns

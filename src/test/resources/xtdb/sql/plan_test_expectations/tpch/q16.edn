@@ -19,7 +19,7 @@
       p.2/p_size
       {_count_distinct_out_5 (count_distinct ps.1/ps_suppkey)}]}
     [:select
-     {:predicate (not _sq_3)}
+     {:conjuncts [(not _sq_3)]}
      [:mark-join
       {:conditions [], :mark-spec {_sq_3 [(== ps.1/ps_suppkey _id)]}}
       [:mega-join

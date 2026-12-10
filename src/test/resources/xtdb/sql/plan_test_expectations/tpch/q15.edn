@@ -38,7 +38,7 @@
    [:map
     {:projections [{s_suppkey s.5/_id}]}
     [:select
-     {:predicate (== revenue.6/total_revenue _sq_7)}
+     {:conjuncts [(== revenue.6/total_revenue _sq_7)]}
      [:single-join
       {:conditions []}
       [:mega-join

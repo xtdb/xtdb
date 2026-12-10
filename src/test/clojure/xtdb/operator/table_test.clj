@@ -108,7 +108,7 @@
                           [:union-all {}
                            [:project
                             {:projections [{x50 true}]}
-                            [:select {:predicate (== ?x53 x48)} [:table {:rows [{x48 "AIR"} {x48 "AIR REG"}]}]]]
+                            [:select {:conjuncts [(== ?x53 x48)]} [:table {:rows [{x48 "AIR"} {x48 "AIR REG"}]}]]]
                            [:table {:rows [{x50 false}]}]]]
                         {:args {:x53 "AIR"}})))
 
@@ -117,7 +117,7 @@
                           [:union-all {}
                            [:project
                             {:projections [{x50 true}]}
-                            [:select {:predicate (== ?x53 x48)} [:table {:rows [{x48 "AIR"} {x48 "AIR REG"}]}]]]
+                            [:select {:conjuncts [(== ?x53 x48)]} [:table {:rows [{x48 "AIR"} {x48 "AIR REG"}]}]]]
                            [:table {:rows [{x50 false}]}]]]
                         {:args {:x53 "AIR REG"}})))
 
@@ -126,7 +126,7 @@
                           [:union-all {}
                            [:project
                             {:projections [{x50 true}]}
-                            [:select {:predicate (== ?x53 x48)} [:table {:rows [{x48 "AIR"} {x48 "AIR REG"}]}]]]
+                            [:select {:conjuncts [(== ?x53 x48)]} [:table {:rows [{x48 "AIR"} {x48 "AIR REG"}]}]]]
                            [:table {:rows [{x50 false}]}]]]
                         {:args {:x53 "RAIL"}}))))
 

@@ -38,15 +38,15 @@
            :columns [s_name _id s_nationkey]}]]
         [:semi-join
          {:conditions
-          [(<> l_suppkey l1.2/l_suppkey) {l1.2/l_orderkey l_orderkey}]}
+          [{l1.2/l_orderkey l_orderkey} (<> l_suppkey l1.2/l_suppkey)]}
          [:anti-join
           {:conditions
-           [(<> l_suppkey l1.2/l_suppkey)
-            {l1.2/l_orderkey l_orderkey}]}
+           [{l1.2/l_orderkey l_orderkey}
+            (<> l_suppkey l1.2/l_suppkey)]}
           [:rename
            {:prefix l1.2}
            [:select
-            {:predicate (> l_receiptdate l_commitdate)}
+            {:conjuncts [(> l_receiptdate l_commitdate)]}
             [:scan
              {:db-name "xtdb",
               :table #xt/table lineitem,
@@ -74,7 +74,7 @@
            [:rename
             {:prefix l3.10}
             [:select
-             {:predicate (> l_receiptdate l_commitdate)}
+             {:conjuncts [(> l_receiptdate l_commitdate)]}
              [:scan
               {:db-name "xtdb",
                :table #xt/table lineitem,

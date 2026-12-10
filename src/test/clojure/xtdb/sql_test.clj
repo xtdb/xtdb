@@ -1069,9 +1069,9 @@
            (sql/plan "SELECT UPPER(category) AS cat, COUNT(*) AS cnt FROM products GROUP BY UPPER(category) HAVING UPPER(category) <> 'OTHER'"
                      {:table-info {#xt/table products #{"category"}}}))))
 
-  (t/testing "HAVING with GROUP BY expression (non-pushable - mixed with aggregate)"
+  (t/testing "HAVING with GROUP BY expression (partly pushable - mixed with aggregate)"
     (t/is (=plan-file
-           "test-group-by-expr-having-non-pushable"
+           "test-group-by-expr-having-partly-pushable"
            (sql/plan "SELECT UPPER(category) AS cat, COUNT(*) AS cnt FROM products GROUP BY UPPER(category) HAVING COUNT(*) > 1 AND UPPER(category) <> 'OTHER'"
                      {:table-info {#xt/table products #{"category"}}})))
     (t/is (= [{:cat "DRINK" :cnt 2} {:cat "FOOD" :cnt 2}]

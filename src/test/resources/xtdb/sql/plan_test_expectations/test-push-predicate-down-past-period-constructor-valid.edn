@@ -1,8 +1,7 @@
 [:project
  {:projections [{_valid_time (period _valid_from _valid_to)}]}
  [:select
-  {:predicate (and
-               (<=
+  {:conjuncts [(<=
                 (lower (period _valid_from _valid_to))
                 (lower
                  (period
@@ -15,5 +14,5 @@
                   (period
                    #xt/zoned-date-time "2000-01-01T00:00Z"
                    #xt/zoned-date-time "2001-01-01T00:00Z"))
-                 xtdb/end-of-time)))}
+                 xtdb/end-of-time))]}
   [:scan {:db-name "xtdb", :table public/docs, :columns [_valid_from _valid_to]}]]]

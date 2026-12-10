@@ -10,5 +10,5 @@
     [:rename
      {:prefix z.2}
      [:select
-      {:predicate true}
+      {:conjuncts [true]}
       [:scan {:db-name "xtdb", :table #xt/table z, :columns [z]}]]]]]]]

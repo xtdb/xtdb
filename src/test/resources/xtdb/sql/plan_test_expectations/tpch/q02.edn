@@ -20,7 +20,7 @@
    [:map
     {:projections [{_sq_6 _min_out_12}]}
     [:select
-     {:predicate (== ps.3/ps_supplycost _min_out_12)}
+     {:conjuncts [(== ps.3/ps_supplycost _min_out_12)]}
      [:group-by
       {:columns
        [p.1/_id
