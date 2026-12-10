@@ -12,7 +12,7 @@ v2.2.2: data pages are read outside the memory cache
 
   Previously data files and metadata files were mapped together, and the files no query was reading shared one `memoryCache.maxSizeBytes` between them.
   Each kind now has its own `memoryCache.maxSizeBytes` for files no query is reading, and data files no longer count towards the memory cache's 4,096-file bound.
-  A node maps at most 32,768 data files; a query that needs another while all of them are being read fails as busy.
+  A node maps at most 32,768 data files; a query that needs another while all of them are being read fails as busy, and a compaction job is retried after the next block.
   Metadata files are small next to data files, so the advice to size the memory cache smaller than the disk cache stands.
 
   No configuration changes are needed.
@@ -183,6 +183,7 @@ Queries and compaction read data pages from data files mapped into memory, outsi
   A file counts until its unmap finishes, so a query can fail as busy in the moment before one does.
 - If all 32,768 mapped files are being read, a query that needs another fails as busy rather than waiting.
   Retry it once other queries finish.
+  A compaction job that meets it is retried after the next block.
 - With remote storage, a mapped file keeps its disk-cache copy from being evicted until it's unmapped.
 - The `data-files.mappedFiles` and `data-files.mappedBytes` metrics report how many files the node has mapped, and their total size.
 

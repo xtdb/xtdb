@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.time.withTimeout
 import xtdb.api.CompactorConfig
+import xtdb.api.error.Busy
 import xtdb.api.log.SourceMessage.TriesAdded
 import xtdb.api.log.Watchers
 import xtdb.api.storage.Storage
@@ -35,6 +36,7 @@ private val LOGGER = Compactor::class.logger
 private sealed interface QueuedJob {
     data object Running : QueuedJob
     class Failed(val cause: Throwable) : QueuedJob
+    class Postponed(val cause: Busy) : QueuedJob
 }
 
 interface Compactor : AutoCloseable {
@@ -144,6 +146,9 @@ interface Compactor : AutoCloseable {
                                 throw InterruptedException(e.message)
                             } catch (e: InterruptedException) {
                                 throw e
+                            } catch (e: Busy) {
+                                LOGGER.warn { "compaction job postponed: ${job.table.sym}/${job.outputTrieKey} - ${e.message}" }
+                                throw e
                             } catch (e: Throwable) {
                                 LOGGER.error(e) { "error running compaction job: ${job.table.sym}/${job.outputTrieKey}, files in job: '${job.trieKeys}'" }
                                 throw e
@@ -200,7 +205,7 @@ interface Compactor : AutoCloseable {
 
             private val doneCh = Channel<Pair<JobKey, Result<Unit>>>()
             private val wakeupCh = Channel<Unit>(1, onBufferOverflow = DROP_OLDEST)
-            private var compactAllPromise: CompletableDeferred<Unit>? = null
+            private val compactAllCh = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
 
             init {
                 meterRegistry?.let {
@@ -213,6 +218,8 @@ interface Compactor : AutoCloseable {
                 scope.launch(dispatcher + CoroutineName("outer loop")) {
                     // supervisorScope so a failed job doesn't cancel the loop or its sibling jobs.
                     supervisorScope {
+                        var compactAllPromise: CompletableDeferred<Unit>? = null
+
                         while (true) {
                             availableJobs =
                                 jobCalculator.availableJobs(trieCatalog.state)
@@ -236,14 +243,16 @@ interface Compactor : AutoCloseable {
                             }
 
                             if (queuedJobs.values.none { it == QueuedJob.Running }) {
-                                val failure = queuedJobs.values.filterIsInstance<QueuedJob.Failed>().firstOrNull()
+                                val failure =
+                                    queuedJobs.values.firstNotNullOfOrNull { (it as? QueuedJob.Failed)?.cause }
+                                        ?: queuedJobs.values.firstNotNullOfOrNull { (it as? QueuedJob.Postponed)?.cause }
 
                                 if (failure == null) {
                                     LOGGER.trace("sending idle")
                                     compactAllPromise?.complete(Unit)
                                 } else {
                                     LOGGER.trace("sending failure")
-                                    compactAllPromise?.completeExceptionally(failure.cause)
+                                    compactAllPromise?.completeExceptionally(failure)
                                 }
                             }
 
@@ -251,13 +260,21 @@ interface Compactor : AutoCloseable {
                                 doneCh.onReceive { (jobKey, result) ->
                                     result.fold(
                                         onSuccess = { queuedJobs.remove(jobKey) },
-                                        // a failed job stays queued so that this node doesn't attempt it again
-                                        onFailure = { queuedJobs[jobKey] = QueuedJob.Failed(it) }
+                                        // a failed job stays queued so that this node doesn't attempt it again;
+                                        // a busy one only until the next wakeup, so it isn't retried in a hot loop
+                                        onFailure = { queuedJobs[jobKey] = if (it is Busy) QueuedJob.Postponed(it) else QueuedJob.Failed(it) }
                                     )
                                 }
 
                                 wakeupCh.onReceive {
                                     LOGGER.trace("wakey wakey")
+                                    queuedJobs.values.removeAll { it is QueuedJob.Postponed }
+                                }
+
+                                compactAllCh.onReceive { promise ->
+                                    LOGGER.trace("compactAll")
+                                    queuedJobs.values.removeAll { it is QueuedJob.Postponed }
+                                    compactAllPromise = promise
                                 }
                             }
                         }
@@ -295,8 +312,8 @@ interface Compactor : AutoCloseable {
             }
 
             override suspend fun compactAll() {
-                val promise = CompletableDeferred<Unit>().also { compactAllPromise = it }
-                wakeupCh.send(Unit)
+                val promise = CompletableDeferred<Unit>()
+                compactAllCh.send(promise)
                 LOGGER.trace("compactAll: waiting for idle")
                 promise.await()
                 LOGGER.trace("compactAll: idle")
