@@ -3018,7 +3018,7 @@ ORDER BY 1,2;")
                    ["  ->" "rename"
                     "{\"prefix\":\"foo.1\"}"]
                    ["    ->" "scan"
-                    "{\"columns\":[\"_id\"],\"table\":\"xtdb.public.foo\",\"predicates\":[]}"]]
+                    "{\"table\":\"xtdb.public.foo\",\"columns\":[\"_id\"],\"predicates\":[]}"]]
 
                   (read))))))))
 

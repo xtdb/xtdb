@@ -1,5 +1,6 @@
 (ns xtdb.logical-plan-test
   (:require [clojure.test :as t]
+            [clojure.walk :as w]
             [xtdb.api :as xt]
             [xtdb.logical-plan :as lp]
             [xtdb.sql :as sql]
@@ -331,3 +332,64 @@
   (t/is (= [{:a 4} {:a 3}]
            (xt/q tu/*node* ["SELECT a FROM docs ORDER BY a DESC OFFSET ? LIMIT ?" 1 2]))
         "params"))
+
+(defn- results-before-and-after-rewrite [plan]
+  {:apply (tu/query-ra plan {:node tu/*node*})
+   :rewritten (tu/query-ra (lp/rewrite-plan plan) {:node tu/*node*})})
+
+(defn- planner-tagged [plan]
+  (w/postwalk (fn [x]
+                (cond
+                  (contains? '#{a b c d s t} x) (lp/->col-sym x)
+                  (= '?a x) (vary-meta x assoc :correlated-column? true)
+                  :else x))
+              plan))
+
+(t/deftest test-decorrelating-a-select-into-a-join-keeps-a-shared-column-apart
+  (doseq [mode [:semi-join :anti-join :cross-join :single-join]
+          :let [{:keys [apply rewritten]} (results-before-and-after-rewrite
+                                           (planner-tagged
+                                            (xt/template
+                                             [:apply {:mode ~mode, :columns {a ?a}}
+                                              [:table {:rows [{:a 1, :b 1} {:a 2, :b 3}]}]
+                                              [:select {:conjuncts [(== b ?a)]}
+                                               [:table {:rows [{:b 2}]}]]])))]]
+    (t/is (= apply rewritten) (pr-str mode))))
+
+(t/deftest test-decorrelating-a-select-above-the-apply-keeps-a-shared-column-apart
+  (let [{:keys [apply rewritten]} (results-before-and-after-rewrite
+                                   (planner-tagged
+                                    '[:apply {:mode :cross-join, :columns {a ?a}}
+                                      [:table {:rows [{:a 1, :b 1} {:a 2, :b 3}]}]
+                                      [:select {:conjuncts [(== b ?a)]}
+                                       [:map {:projections [{c (+ b ?a)}]}
+                                        [:table {:rows [{:b 1} {:b 2}]}]]]]))]
+    (t/is (= apply rewritten))))
+
+(t/deftest test-decorrelating-a-project-keeps-a-shared-column-apart
+  (let [{:keys [apply rewritten]} (results-before-and-after-rewrite
+                                   (planner-tagged
+                                    '[:apply {:mode :cross-join, :columns {a ?a}}
+                                      [:table {:rows [{:a 1, :b 10} {:a 2, :b 20}]}]
+                                      [:project {:projections [c {d (+ c ?a)}]}
+                                       [:table {:rows [{:b 1, :c 100} {:b 2, :c 200}]}]]]))]
+    (t/is (= apply rewritten))))
+
+(t/deftest test-decorrelating-a-group-by-keeps-a-shared-column-apart
+  (letfn [(group-by-apply [mode independent-row group-by]
+            (planner-tagged
+             (xt/template
+              [:apply {:mode ~mode, :columns {a ?a}}
+               [:table {:rows [~independent-row]}]
+               ~(cond-> '[:group-by {:columns [{s (sum b)}]}
+                          [:select {:conjuncts [(== b ?a)]}
+                           [:table {:rows [{:b 1} {:b 1} {:b 2}]}]]]
+                  (= group-by :projected) (->> (vector :project {:projections '[{t s}]})))])))]
+
+    (doseq [mode [:cross-join :single-join]
+            [group-by independent-row] [[:bare {:a 1, :b 10}]
+                                        [:projected {:a 1, :b 10}]
+                                        [:projected {:a 1, :s 10}]]
+            :let [{:keys [apply rewritten]} (results-before-and-after-rewrite (group-by-apply mode independent-row group-by))]]
+      (t/is (= apply rewritten)
+            (pr-str [mode group-by independent-row])))))

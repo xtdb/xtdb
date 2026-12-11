@@ -2,8 +2,8 @@
  {:projections [{bar foo.2/bar}]}
  [:rename
   {:prefix foo.2}
-  [:rename
-   {:columns {si.1/name bar}}
+  [:project
+   {:projections [{bar si.1/name}]}
    [:rename
     {:prefix si.1}
     [:scan {:db-name "xtdb", :table #xt/table stars_in, :columns [name]}]]]]]

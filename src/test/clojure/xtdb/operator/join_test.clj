@@ -1458,8 +1458,10 @@
 
         (t/testing "inner"
           (let [join (set (tu/query-ra '[:join {:conditions [{foo bar}]}
-                                         [:rename {:columns {_id foo}} [:scan {:db-name "xtdb", :table #xt/table foo, :columns [_id]}]]
-                                         [:rename {:columns {_id bar}} [:scan {:db-name "xtdb", :table #xt/table bar, :columns [_id]}]]]
+                                         [:project {:projections [{foo _id}]}
+                                          [:scan {:db-name "xtdb", :table #xt/table foo, :columns [_id]}]]
+                                         [:project {:projections [{bar _id}]}
+                                          [:scan {:db-name "xtdb", :table #xt/table bar, :columns [_id]}]]]
                                        {:node node}))]
             (t/is (= f-and-b (count join)))
 
@@ -1469,8 +1471,10 @@
 
         (t/testing "LOJ"
           (let [loj (set (tu/query-ra '[:left-outer-join {:conditions [{foo bar}]}
-                                        [:rename {:columns {_id foo}} [:scan {:db-name "xtdb", :table #xt/table foo, :columns [_id]}]]
-                                        [:rename {:columns {_id bar}} [:scan {:db-name "xtdb", :table #xt/table bar, :columns [_id]}]]]
+                                        [:project {:projections [{foo _id}]}
+                                         [:scan {:db-name "xtdb", :table #xt/table foo, :columns [_id]}]]
+                                        [:project {:projections [{bar _id}]}
+                                         [:scan {:db-name "xtdb", :table #xt/table bar, :columns [_id]}]]]
                                       {:node node}))
                 foos (into #{} (map :foo) loj)
                 bars (into #{} (map :bar) loj)]
@@ -1485,8 +1489,10 @@
 
         (t/testing "LOJ flipped"
           (let [loj (set (tu/query-ra '[:left-outer-join {:conditions [{bar foo}]}
-                                        [:rename {:columns {_id bar}} [:scan {:db-name "xtdb", :table #xt/table bar, :columns [_id]}]]
-                                        [:rename {:columns {_id foo}} [:scan {:db-name "xtdb", :table #xt/table foo, :columns [_id]}]]]
+                                        [:project {:projections [{bar _id}]}
+                                         [:scan {:db-name "xtdb", :table #xt/table bar, :columns [_id]}]]
+                                        [:project {:projections [{foo _id}]}
+                                         [:scan {:db-name "xtdb", :table #xt/table foo, :columns [_id]}]]]
                                       {:node node}))
                 foos (into #{} (map :foo) loj)
                 bars (into #{} (map :bar) loj)]
@@ -1501,8 +1507,10 @@
 
         (t/testing "FOJ"
           (let [foj (set (tu/query-ra '[:full-outer-join {:conditions [{foo bar}]}
-                                        [:rename {:columns {_id foo}} [:scan {:db-name "xtdb", :table #xt/table foo, :columns [_id]}]]
-                                        [:rename {:columns {_id bar}} [:scan {:db-name "xtdb", :table #xt/table bar, :columns [_id]}]]]
+                                        [:project {:projections [{foo _id}]}
+                                         [:scan {:db-name "xtdb", :table #xt/table foo, :columns [_id]}]]
+                                        [:project {:projections [{bar _id}]}
+                                         [:scan {:db-name "xtdb", :table #xt/table bar, :columns [_id]}]]]
                                       {:node node}))
                 foos (into #{} (map :foo) foj)
                 bars (into #{} (map :bar) foj)]
@@ -1540,8 +1548,10 @@
       (t/is (= [{:foo id1, :bar id1, :a 1, :b 1} {:foo id2, :bar id2, :a 2, :b 2}]
                (tu/query-ra '[:sort {:order-specs [[a]]}
                               [:join {:conditions [{foo bar}]}
-                               [:rename {:columns {_id foo}} [:scan {:db-name "xtdb", :table #xt/table foo, :columns [_id a]}]]
-                               [:rename {:columns {_id bar}} [:scan {:db-name "xtdb", :table #xt/table bar, :columns [_id b]}]]]]
+                               [:project {:projections [{foo _id} a]}
+                                [:scan {:db-name "xtdb", :table #xt/table foo, :columns [_id a]}]]
+                               [:project {:projections [{bar _id} b]}
+                                [:scan {:db-name "xtdb", :table #xt/table bar, :columns [_id b]}]]]]
                             {:node node}))))))
 
 ;; Regression test for #5153 fix: semi-join IID pushdown for UUID columns

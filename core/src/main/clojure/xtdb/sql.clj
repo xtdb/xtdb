@@ -2905,7 +2905,7 @@
 
           rename-col-syms (fn [plan]
                             (if (not= l-col-syms r-col-syms)
-                              [:rename {:columns (zipmap r-col-syms l-col-syms)} plan]
+                              (lp/->rename-cols (map vector r-col-syms l-col-syms) plan)
                               plan))
 
           wrap-distinct (fn [plan]
@@ -2932,7 +2932,7 @@
 
           rename-col-syms (fn [plan]
                             (if (not= l-col-syms r-col-syms)
-                              [:rename {:columns (zipmap r-col-syms l-col-syms)} plan]
+                              (lp/->rename-cols (map vector r-col-syms l-col-syms) plan)
                               plan))
 
           plan [:intersect {} l-plan (rename-col-syms r-plan)]]
@@ -2979,9 +2979,7 @@
           (if (not= out-count in-count)
             (add-err! env (->ColumnCountMismatch out-count in-count))
 
-            (->QueryExpr [:rename {:columns (zipmap col-syms out-col-syms)}
-                          plan]
-                         out-col-syms)))
+            (->QueryExpr (lp/->rename-cols (map vector col-syms out-col-syms) plan) out-col-syms)))
         (->QueryExpr plan col-syms))))
 
   (visitValuesQuery [this ctx] (-> (.tableValueConstructor ctx) (.accept this)))

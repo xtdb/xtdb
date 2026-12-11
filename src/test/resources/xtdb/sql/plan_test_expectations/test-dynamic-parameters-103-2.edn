@@ -9,11 +9,9 @@
       :columns [a {c (== c ?_2)} {b (== b ?_1)}]}]]
    [:rename
     {:prefix bar.3}
-    [:rename
-     {:columns {bar.2/b b}}
-     [:project
-      {:projections [{bar.2/b bar.2/b}]}
-      [:rename
-       {:prefix bar.2}
-       [:scan
-        {:db-name "xtdb", :table #xt/table bar, :columns [{c (== c ?_0)} b]}]]]]]]]]
+    [:project
+     {:projections [{b bar.2/b}]}
+     [:rename
+      {:prefix bar.2}
+      [:scan
+       {:db-name "xtdb", :table #xt/table bar, :columns [{c (== c ?_0)} b]}]]]]]]]

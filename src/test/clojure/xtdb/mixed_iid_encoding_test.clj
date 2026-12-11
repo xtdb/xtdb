@@ -109,7 +109,8 @@
    :iid-join (tu/query-ra [:group-by '{:columns [{n (row-count)}]}
                            [:join '{:conditions [{_iid r_iid}]}
                             (iid-scan)
-                            [:rename '{:columns {_iid r_iid}} (iid-scan)]]]
+                            [:project '{:projections [{r_iid _iid}]}
+                             (iid-scan)]]]
                           {:node node})
 
    :iid-intersect (tu/query-ra [:group-by '{:columns [{n (row-count)}]}
