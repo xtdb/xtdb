@@ -56,7 +56,7 @@
            (:stats
              (lp/emit-expr
                '{:op :rename,
-                 :columns {foo bar}
+                 :opts {:prefix r}
                  :relation
                  {:op ::tu/pages,
                   :stats {:row-count 12}

@@ -296,11 +296,8 @@
     (vec (mapcat relation-columns [lhs rhs]))
 
     [:rename opts relation]
-    (let [{:keys [prefix columns]} opts
-          cols (relation-columns relation)]
-      (cond->> cols
-        columns (replace columns)
-        prefix (mapv #(symbol (str prefix) (name %)))))
+    (let [{:keys [prefix]} opts]
+      (mapv #(symbol (str prefix) (name %)) (relation-columns relation)))
 
     [:project opts _]
     (mapv ->projected-column (:projections opts))
@@ -540,12 +537,9 @@
       relation]]
     ;;=>
     (let [{:keys [conjuncts]} select-opts
-          {:keys [prefix columns]} rename-opts
-          col-mapping (cond-> {}
-                        columns (into (set/map-invert columns))
-                        prefix (into (->> (for [c (relation-columns relation)]
-                                            [(symbol (str prefix) (name c)) c])
-                                          (into {}))))]
+          {:keys [prefix]} rename-opts
+          col-mapping (into {} (for [c (relation-columns relation)]
+                                 [(symbol (str prefix) (name c)) c]))]
       (when (seq col-mapping)
         (let [[pushed stay] (split-conjuncts #(or push-correlated? (no-correlated-columns? %)) conjuncts)]
           (when (seq pushed)
@@ -903,12 +897,9 @@
       relation]]
     ;;=>
     (let [{:keys [conjuncts]} select-opts
-          {:keys [prefix columns]} rename-opts
-          col-mapping (cond-> {}
-                        columns (into (set/map-invert columns))
-                        prefix (into (->> (for [c (relation-columns relation)]
-                                            [c (->col-sym (str prefix) (name c))])
-                                          (into {}))))]
+          {:keys [prefix]} rename-opts
+          col-mapping (into {} (for [c (relation-columns relation)]
+                                 [c (->col-sym (str prefix) (name c))]))]
       (when (seq col-mapping)
         (let [[pulled stay] (split-conjuncts correlated? conjuncts)]
           (when (seq pulled)

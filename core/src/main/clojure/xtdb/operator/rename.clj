@@ -9,11 +9,11 @@
            xtdb.api.ICursor))
 
 (s/def ::prefix ::lp/relation)
-(s/def ::columns (s/map-of ::lp/column ::lp/column :conform-keys true))
 
 (defmethod lp/ra-expr :rename [_]
   (s/cat :op #{:ρ :rho :rename}
-         :opts (s/keys :opt-un [::prefix ::columns])
+         :opts (s/and (s/keys :req-un [::prefix])
+                      #(= #{:prefix} (set (keys %))))
          :relation ::lp/ra-expression))
 
 (set! *unchecked-math* :warn-on-boxed)
@@ -38,12 +38,10 @@
     (util/try-close in-cursor)))
 
 (defmethod lp/emit-expr :rename [{:keys [opts relation]} args]
-  (let [{:keys [prefix columns]} opts
+  (let [{:keys [prefix]} opts
         {->inner-cursor :->cursor, inner-vec-types :vec-types, :as emitted-child-relation} (lp/emit-expr relation args)
         col-name-mapping (->> (for [old-name (set (keys inner-vec-types))]
-                                [old-name
-                                 (cond-> (get columns old-name old-name)
-                                   prefix (->> name (symbol (name prefix))))])
+                                [old-name (symbol (name prefix) (name old-name))])
                               (into {}))
         col-mapping (set/map-invert col-name-mapping)
         out-vec-types (->> inner-vec-types
@@ -51,7 +49,7 @@
     (lp/with-col-mapping
       {:op :rename
        :children [emitted-child-relation]
-       :explain {:prefix prefix, :columns (some-> columns pr-str)}
+       :explain {:prefix prefix}
        :vec-types out-vec-types
        :stats (:stats emitted-child-relation)
        :col-mapping col-mapping
