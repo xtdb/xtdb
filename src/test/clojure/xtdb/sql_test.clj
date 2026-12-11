@@ -3581,7 +3581,15 @@ UNION ALL
 (t/deftest test-duplicate-column-projection
   (t/is (anomalous? [:incorrect nil
                      #"Duplicate column projection: a"]
-                    (sql/plan "SELECT 1 AS a, 2 AS a" {}))))
+                    (sql/plan "SELECT 1 AS a, 2 AS a" {})))
+
+  (t/is (anomalous? [:incorrect nil
+                     #"Duplicate column projection: x"]
+                    (sql/plan "SELECT * FROM (SELECT 1 AS a, 2 AS b) AS t (x, x)" {})))
+
+  (t/is (anomalous? [:incorrect nil
+                     #"Duplicate column projection: foo"]
+                    (sql/plan "INSERT INTO docs (_id, foo, foo) SELECT 1, 2, 3" {}))))
 
 (t/deftest test-hashcode-for-tstzrange-4263
   (t/is (= [{:p #xt/tstz-range [#xt/zoned-date-time "2024-01-01T00:00Z[UTC]" #xt/zoned-date-time "2024-01-02T00:00Z[UTC]"]}]

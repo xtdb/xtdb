@@ -208,6 +208,13 @@
       [:select {:conjuncts conjuncts} relation]
       relation)))
 
+(defn ->rename-cols
+  "Builds a `project` over `relation` that outputs `to` for each `[from to]` pair of `renames`, in order.
+  Columns of `relation` that no pair names are dropped."
+  [renames relation]
+  [:project {:projections (mapv (fn [[from to]] (if (= from to) from {to from})) renames)}
+   relation])
+
 (defn- split-conjuncts [pred conjuncts]
   [(filterv pred conjuncts) (filterv (complement pred) conjuncts)])
 

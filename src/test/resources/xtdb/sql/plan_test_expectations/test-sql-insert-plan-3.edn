@@ -3,9 +3,9 @@
   [{_id _id}
    {name name}
    {_valid_from (cast _valid_from #xt/type :instant)}]}
- [:rename
-  {:columns
-   {bar.2/_id _id, bar.2/name name, bar.2/_valid_from _valid_from}}
+ [:project
+  {:projections
+   [{_id bar.2/_id} {name bar.2/name} {_valid_from bar.2/_valid_from}]}
   [:rename
    {:prefix bar.2}
    [:project
