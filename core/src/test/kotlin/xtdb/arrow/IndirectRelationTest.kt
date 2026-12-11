@@ -85,6 +85,43 @@ class IndirectRelationTest {
         }
     }
 
+    private val RelationReader.indirections get() = cols.values.map { (it as IndirectVector).indirection }
+
+    private fun List<VectorIndirection>.allSame() = all { it === first() }
+
+    @Test
+    fun `the columns of a selected relation share one indirection`(al: BufferAllocator) {
+        al.openRel().use { rel ->
+            val idxs = IntArray(ROWS / 2) { ROWS - 1 - 2 * it }
+            val mask = rowMask(ROWS) { it % 3 != 1 }
+
+            val selections = listOf(
+                rel.select(idxs), rel.select(mask),
+                rel.select(idxs).select(intArrayOf(3, 0, 3)), rel.select(mask).select(rowMask(mask.cardinality) { it % 2 == 0 }),
+            )
+
+            for (selected in selections) selected.indirections.allSame() shouldBe true
+        }
+    }
+
+    @Test
+    fun `columns sharing an indirection share the one composed over them`(al: BufferAllocator) {
+        al.openRel().use { rel ->
+            val idxs = IntArray(ROWS / 2) { ROWS - 1 - 2 * it }
+            val other = rel["a"].select(IntArray(ROWS / 2) { it })
+            val mixed = RelationReader.from(rel.select(idxs).cols + ("c" to other), idxs.size)
+            val idxs2 = intArrayOf(idxs.size - 1, 0, 7, 7, 30)
+            val mask = rowMask(idxs.size) { it % 3 == 0 }
+
+            for ((selected, picked) in listOf(mixed.select(idxs2) to idxs2, mixed.select(mask) to mask.toSelection())) {
+                val (a, b, c) = selected.indirections
+                (a === b) shouldBe true
+                (a === c) shouldBe false
+                selected.asMaps shouldBe mixed.asMaps.let { maps -> picked.map { maps[it] } }
+            }
+        }
+    }
+
     @Test
     fun `a slice outlives the relation it was sliced from`(al: BufferAllocator) {
         val mask = rowMask(ROWS) { it % 4 == 1 }

@@ -4,9 +4,12 @@ import org.apache.arrow.memory.BufferAllocator
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorIndirection.Selected
 import xtdb.util.closeOnCatch
+import java.util.IdentityHashMap
 
 /**
  * The rows of [inner] that [indirection] picks: logical row `i` is [inner]'s row `indirection[i]`.
+ *
+ * Columns that read [inner]'s rows through the same indirection instance read this relation's rows through the same instance too.
  */
 class IndirectRelation internal constructor(
     private val inner: RelationReader, internal val indirection: VectorIndirection
@@ -14,8 +17,17 @@ class IndirectRelation internal constructor(
 
     override val rowCount: Int get() = indirection.valueCount()
 
-    override val cols: Map<String, VectorReader> =
-        inner.cols.mapValuesTo(linkedMapOf()) { indirection.selectFrom(it.value) }
+    override val cols: Map<String, VectorReader> = run {
+        val composed = IdentityHashMap<VectorIndirection, VectorIndirection>()
+
+        inner.cols.mapValuesTo(linkedMapOf()) { (_, col) ->
+            when (col) {
+                is Vector -> IndirectVector(col, indirection)
+                is IndirectVector ->
+                    IndirectVector(col.inner, composed.getOrPut(col.indirection) { col.indirection.select(indirection) })
+            }
+        }
+    }
 
     override fun vectorForOrNull(name: String) = cols[name]
 

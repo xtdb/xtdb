@@ -73,7 +73,7 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
             return build(IntArray(kept.size) { accepted[kept[it]] }) { it.select(matching) }
         }
 
-        private inline fun build(selArray: IntArray, temporal: (VectorReader) -> VectorReader): RelationReader {
+        private inline fun build(selArray: IntArray, temporal: (RelationReader) -> RelationReader): RelationReader {
             val opRdr = rel["op"]
             val putReader =
                 // an erase-only leaf writes `put` as an empty struct (see #4577) — treat that as
@@ -91,10 +91,12 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
                     if (colName == "_iid") rel["_iid"].select(selArray)
                     else putReader?.fieldVectorOrNull(colName) ?: NullVector(true, selArray.size)
 
-            validFromVec?.let { cols["_valid_from"] = temporal(it) }
-            validToVec?.let { cols["_valid_to"] = temporal(it) }
-            systemFromVec?.let { cols["_system_from"] = temporal(it) }
-            systemToVec?.let { cols["_system_to"] = temporal(it) }
+            val temporalCols = linkedMapOf<String, VectorReader>()
+            validFromVec?.let { temporalCols["_valid_from"] = it }
+            validToVec?.let { temporalCols["_valid_to"] = it }
+            systemFromVec?.let { temporalCols["_system_from"] = it }
+            systemToVec?.let { temporalCols["_system_to"] = it }
+            cols.putAll(temporal(RelationReader.from(temporalCols, contentSel.size())).cols)
 
             return RelationReader.from(cols, selArray.size)
         }

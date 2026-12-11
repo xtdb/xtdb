@@ -22,4 +22,23 @@ class VectorIndirectionTest {
 
         masked.idxs.toList() shouldBe listOf(5, 5, 9)
     }
+
+    @Test
+    fun `a selection over an indirection reads the inner rows its slots name`() {
+        val mask = rowMask(10) { it % 2 == 0 }
+        for (ind in listOf(Masked(mask), Selected(intArrayOf(8, 2, 2, 6, 4)))) {
+            val selected = ind.select(Selected(intArrayOf(4, 0, 0)))
+
+            selected.idxs.toList() shouldBe listOf(ind[4], ind[0], ind[0])
+        }
+    }
+
+    @Test
+    fun `a mask over a mask's indirection composes to the one exact mask`() {
+        val ind = Masked(rowMask(10) { it % 2 == 0 })
+        val selected = ind.select(Masked(rowMask(5) { it != 1 }))
+
+        (selected is Masked) shouldBe true
+        (selected as Masked).mask.toSelection().toList() shouldBe listOf(0, 4, 6, 8)
+    }
 }

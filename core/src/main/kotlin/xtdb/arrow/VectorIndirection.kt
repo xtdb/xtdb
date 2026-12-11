@@ -34,10 +34,15 @@ sealed class VectorIndirection {
     abstract fun select(mask: Mask): VectorIndirection
 
     /**
-     * [vec]'s rows through this indirection: logical row `i` is [vec]'s row `this[i]`.
-     * Goes through [vec]'s own `select`, so an indirection [vec] already has composes with this one rather than nesting.
+     * The rows of this indirection that [outer] picks, as one indirection over the same inner rows: slot `i` is this indirection's slot `outer[i]`.
+     * [outer] is over this indirection's logical rows, so a [Masked] one's [Mask.rowCount] MUST be [valueCount].
+     *
+     * Where both are [Masked], the two masks compose to one.
      */
-    abstract fun selectFrom(vec: VectorReader): VectorReader
+    fun select(outer: VectorIndirection): VectorIndirection = when (outer) {
+        is Masked -> select(outer.mask)
+        is Selected -> Selected(select(outer.sel))
+    }
 
     abstract class Iterator : IntIterator() {
         /**
@@ -58,8 +63,6 @@ sealed class VectorIndirection {
 
         override fun select(mask: Mask): VectorIndirection = Masked(this.mask.andThen(mask))
 
-        override fun selectFrom(vec: VectorReader) = vec.select(mask)
-
         override fun iterator() = mask.iterator()
     }
 
@@ -73,8 +76,6 @@ sealed class VectorIndirection {
         override val idxs: IntArray get() = sel
 
         override fun select(mask: Mask): VectorIndirection = Selected(select(mask.idxs))
-
-        override fun selectFrom(vec: VectorReader) = vec.select(sel)
 
         override fun iterator(): VectorIndirection.Iterator =
             object : VectorIndirection.Iterator() {
