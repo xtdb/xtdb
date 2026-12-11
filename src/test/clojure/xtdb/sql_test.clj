@@ -17,10 +17,7 @@
   (:import (java.nio ByteBuffer)
            (xtdb.api.error Incorrect)
            (xtdb.api.query QueryOpts)
-           (xtdb.api.tx OpenTx)
-           (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)
-))
+           (xtdb.api.tx OpenTx)))
 
 (t/use-fixtures :each tu/with-allocator tu/with-mock-clock tu/with-node)
 
@@ -29,16 +26,18 @@
 (defmethod t/assert-expr '=plan-file [msg form]
   `(let [exp-plan-file-name# ~(nth form 1)
          exp-plan-file-path# (format "xtdb/sql/plan_test_expectations/%s.edn" exp-plan-file-name#)
-         actual-plan# ~(nth form 2)]
+         src-plan-file# (io/file "src/test/resources" exp-plan-file-path#)
+         actual-plan# ~(nth form 2)
+         write-actual-plan!# (fn []
+                               (io/make-parents src-plan-file#)
+                               (spit src-plan-file# (with-out-str (clojure.pprint/pprint actual-plan#))))]
      (binding [*print-namespace-maps* false]
        (when regen-expected-files?
-         (when-not (io/resource exp-plan-file-path#)
-           (Files/createFile (doto (util/->path (format "src/test/resources/%s" exp-plan-file-path#))
-                               (-> .toFile io/make-parents))
-                             (make-array FileAttribute 0)))
-         (spit (io/resource exp-plan-file-path#) (with-out-str (clojure.pprint/pprint actual-plan#))))
+         (write-actual-plan!#))
 
-       (if-let [exp-plan-file# (io/resource exp-plan-file-path#)]
+       (if-let [exp-plan-file# (if regen-expected-files?
+                                 src-plan-file#
+                                 (io/resource exp-plan-file-path#))]
          (let [exp-plan# (read-string (slurp exp-plan-file#))
                result# (= exp-plan# actual-plan#)]
            (if result#
@@ -51,8 +50,14 @@
                            :expected (list '~'= exp-plan-file-name# actual-plan#)
                            :actual (list '~'not (list '~'= exp-plan# actual-plan#))}))
            result#)
-         (spit (io/resource (str "xtdb/sql/plan_test_expectations/" exp-plan-file-name#))
-               (with-out-str (clojure.pprint/pprint actual-plan#)))))))
+
+         (do
+           (write-actual-plan!#)
+           (t/do-report {:type :fail
+                         :message (str (some-> ~msg (str ": ")) "no expected plan on the classpath - wrote the actual plan to " src-plan-file#)
+                         :expected (list '~'= exp-plan-file-name# actual-plan#)
+                         :actual nil})
+           false)))))
 
 (t/deftest test-basic-queries
   (t/is (=plan-file
