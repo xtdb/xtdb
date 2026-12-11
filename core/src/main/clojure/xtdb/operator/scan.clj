@@ -11,7 +11,6 @@
             xtdb.object-store
             [xtdb.table :as table]
             [xtdb.time :as time]
-            [xtdb.trie :as trie]
             [xtdb.trie-catalog :as cat]
             [xtdb.types :as types]
             [xtdb.util :as util]
@@ -31,7 +30,7 @@
            (xtdb.operator SelectionSpec$Factory)
            (xtdb.operator.scan MultiIidSelector ScanCursor ScanMetrics SingleIidSelector)
            (xtdb.query IQuerySource$QueryDatabase)
-           (xtdb.segment BufferPoolSegment MergePlanner)
+           (xtdb.segment BufferPoolSegment MergePlanner PageSelection)
            xtdb.api.TableRef
            (xtdb.trie Bucketer)
            (xtdb.util Iid TemporalBounds TemporalDimension)))
@@ -213,11 +212,11 @@
         buffer-pool (.getBufferPool storage)]
 
     (util/with-close-on-catch [!segments (LinkedList.)]
-      (let [filter-opts {:query-bounds temporal-bounds
-                         :projects-temporal-cols? (boolean (some #{"_valid_from" "_valid_to" "_system_from" "_system_to"} col-names))
-                         :clamp-valid-time? (boolean (:clamp-valid-time? scan-opts))}
+      (let [page-selection (PageSelection. temporal-bounds
+                                           (boolean (some #{"_valid_from" "_valid_to" "_system_from" "_system_to"} col-names))
+                                           (boolean (:clamp-valid-time? scan-opts)))
             current-tries (cat/current-tries (.trieTableState snapshot table))
-            filtered-tries (cat/filter-tries current-tries filter-opts)]
+            filtered-tries (cat/filter-tries current-tries page-selection)]
 
         (.addFiles metrics
                    (long (- (count current-tries) (count filtered-tries)))
@@ -230,7 +229,7 @@
         (let [live-segments (for [^TableSnapshot live-table-snap (.table snapshot table)]
                               (.getSegment live-table-snap))
               count-pages (fn [pages]
-                            (let [survivors (trie/filter-pages pages filter-opts)]
+                            (let [survivors (.select page-selection pages)]
                               (.addPages metrics
                                          (long (- (count pages) (count survivors)))
                                          (long (count survivors)))

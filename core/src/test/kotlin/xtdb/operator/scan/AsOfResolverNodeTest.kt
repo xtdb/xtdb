@@ -25,7 +25,7 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * The node-level counterpart to [AsOfResolverTest], which drives the resolvers directly. Here the same
  * two resolvers are reached through a real node, so the planner's temporal defaults, the pages
- * `filter-pages` admits and the flushed-and-compacted layout are all in the path.
+ * [xtdb.segment.PageSelection] admits and the flushed-and-compacted layout are all in the path.
  */
 class AsOfResolverNodeTest {
 

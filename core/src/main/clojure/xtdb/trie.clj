@@ -5,11 +5,8 @@
   (:import com.carrotsearch.hppc.ByteArrayList
            (java.nio.file Path)
            (java.time LocalDate)
-           (java.util ArrayList)
-           (xtdb.log.proto TemporalMetadata TrieDetails TrieMetadata TrieState)
-           (xtdb.segment Segment$PageMeta)
-           (xtdb.trie MemoryHashTrie MemoryHashTrie$Branch MemoryHashTrie$Leaf MemoryHashTrie$Node Trie Trie$Key)
-           (xtdb.util Temporal TemporalBounds TemporalDimension)))
+           (xtdb.log.proto TrieDetails TrieMetadata TrieState)
+           (xtdb.trie MemoryHashTrie MemoryHashTrie$Branch MemoryHashTrie$Leaf MemoryHashTrie$Node Trie Trie$Key)))
 
 (defn ->trie-details ^TrieDetails
   ([table {:keys [trie-key, ^long data-file-size, ^TrieMetadata trie-metadata state garbage-as-of]}]
@@ -97,88 +94,6 @@
         (.setLogLimit log-limit)
         (.setPageLimit page-limit))
       (.build)))
-
-(defn filter-pages [pages {:keys [^TemporalBounds query-bounds projects-temporal-cols? clamp-valid-time?]}]
-  ;; Pages are categorised by what they can do to the result:
-  ;;
-  ;; - **emit** — rows in this page can appear in the output.
-  ;;   Temporal bounds match the query AND content predicate (`testMetadata`) matches.
-  ;; - **supersede** — rows here can affect an emit row's multiplicity - whether it's duplicated (U-shaped) or filtered out.
-  ;;   Temporal bounds match the query; content predicate need not.
-  ;; - **constrain** — rows here can affect the bounds of the resulting polygons.
-  ;;   Temporal bounds disjoint from the query, but overlapping a single emit page in valid time and no older than it in system time.
-  ;;   We exclude these if the caller doesn't observe their contribution: either the query doesn't
-  ;;   project temporal columns, or it projects them clamped to the query bounds.
-  ;; - **erase** — may hold an erase, which removes an emit row whatever the query's system-time bounds (#6358).
-  ;;   Erases span all valid time, so only a page spanning all valid time can hold one.
-
-  (let [leaves (ArrayList.)
-        min-query-recency (long (min (.getLower (.getValidTime query-bounds))
-                                     (.getLower (.getSystemTime query-bounds))))
-        temporal-intersects? (fn [^Segment$PageMeta page]
-                               (and (Temporal/intersects (.getTemporalMetadata page) query-bounds)
-                                    (< min-query-recency (.getRecency page))))
-        may-hold-erase? (fn [^TemporalMetadata tm]
-                          (and (<= (.getMinValidFrom tm) Long/MIN_VALUE)
-                               (>= (.getMaxValidTo tm) Long/MAX_VALUE)))]
-
-    (loop [[^Segment$PageMeta page & more-pages] pages
-           smallest-valid-from Long/MAX_VALUE
-           smallest-system-from Long/MAX_VALUE
-           non-emit-candidates []]
-      (if page
-        ;; Phase 1 — partition pages into the emit set (in result) and non-emit candidates
-        (let [temporal-metadata (.getTemporalMetadata page)]
-          (if (and (temporal-intersects? page) (.testMetadata page))
-            (do
-              (.add leaves page)
-              (recur more-pages
-                     (min smallest-valid-from (.getMinValidFrom temporal-metadata))
-                     (min smallest-system-from (.getMinSystemFrom temporal-metadata))
-                     non-emit-candidates))
-
-            (recur more-pages
-                   smallest-valid-from smallest-system-from
-                   (cond-> non-emit-candidates
-                     (or (Temporal/intersectsSystemTime temporal-metadata query-bounds)
-                         (may-hold-erase? temporal-metadata))
-                     (conj page)))))
-
-        (when (seq leaves)
-          ;; Phase 2 - include all of the pages that may affect the rows in phase 1.
-          (let [emit-pages (vec leaves)
-                may-affect-an-emit-page? (fn [^TemporalMetadata tm]
-                                           (let [page-vt (TemporalDimension. (.getMinValidFrom tm) (.getMaxValidTo tm))]
-                                             (some (fn [^Segment$PageMeta emit-page]
-                                                     (let [emit-tm (.getTemporalMetadata emit-page)]
-                                                       (and (<= (.getMinSystemFrom emit-tm) (.getMaxSystemFrom tm))
-                                                            (.intersects page-vt (.getMinValidFrom emit-tm) (.getMaxValidTo emit-tm)))))
-                                                   emit-pages)))]
-            (doseq [^Segment$PageMeta page non-emit-candidates
-                    :let [tm (.getTemporalMetadata page)
-                          page-recency (.getRecency page)]
-                    :when (and
-                            ;; if the max system-from of the candidate is before the min system-from of the emit set,
-                            ;; none of the rows in that file can affect the rows in the emit set.
-                            (<= smallest-system-from (.getMaxSystemFrom tm))
-
-                            (or
-                             (may-hold-erase? tm)
-
-                             (if (and projects-temporal-cols? (not clamp-valid-time?))
-                               ;; covers both supersede and constrain — the latter feed `_valid_from` etc.
-                               (and (or (>= page-recency smallest-valid-from)
-                                        (>= page-recency smallest-system-from))
-                                    (may-affect-an-emit-page? tm))
-
-                               ;; keep only candidates that vt-intersect the query itself
-                               ;; (supersede only; constrain-only contribution is wasted I/O —
-                               ;; either nobody reads vt cols, or their contribution would be clamped away)
-                               (temporal-intersects? page))))]
-
-              (.add leaves page)))
-
-          (vec leaves))))))
 
 (defn- <-MemoryHashTrieNode [^MemoryHashTrie$Node node]
   (when node
