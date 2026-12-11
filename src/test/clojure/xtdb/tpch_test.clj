@@ -10,6 +10,7 @@
             [xtdb.operator.join :as join]
             [xtdb.sql :as sql]
             xtdb.sql-test
+            [xtdb.table :as table]
             [xtdb.test-util :as tu]
             [xtdb.util :as util])
   (:import (java.nio.file Path)
@@ -129,14 +130,16 @@
     (t/run-test test-01-xtql)))
 
 (def tpch-table-info
-  {#xt/table customer #{"_id" "c_name" "c_address" "c_nationkey" "c_phone" "c_acctbal" "c_mktsegment" "c_comment"}
-   #xt/table lineitem #{"_id" "l_orderkey" "l_partkey" "l_suppkey" "l_linenumber" "l_quantity" "l_extendedprice" "l_discount" "l_tax" "l_returnflag" "l_linestatus" "l_shipdate" "l_commitdate" "l_receiptdate" "l_shipinstruct" "l_shipmode" "l_comment"}
-   #xt/table nation #{"_id" "n_name" "n_regionkey" "n_comment"}
-   #xt/table orders #{"_id" "o_custkey" "o_orderstatus" "o_totalprice" "o_orderdate" "o_orderpriority" "o_clerk" "o_shippriority" "o_comment"}
-   #xt/table part #{"_id" "p_name" "p_mfgr" "p_brand" "p_type" "p_size" "p_container" "p_retailprice" "p_comment"}
-   #xt/table partsupp #{"_id" "ps_partkey" "ps_suppkey" "ps_availqty" "ps_supplycost" "ps_comment"}
-   #xt/table region #{"_id" "r_name" "r_comment"}
-   #xt/table supplier #{"_id" "s_name" "s_address" "s_nationkey" "s_phone" "s_acctbal" "s_comment"}})
+  (update-keys
+   '{customer #{"_id" "c_name" "c_address" "c_nationkey" "c_phone" "c_acctbal" "c_mktsegment" "c_comment"}
+     lineitem #{"_id" "l_orderkey" "l_partkey" "l_suppkey" "l_linenumber" "l_quantity" "l_extendedprice" "l_discount" "l_tax" "l_returnflag" "l_linestatus" "l_shipdate" "l_commitdate" "l_receiptdate" "l_shipinstruct" "l_shipmode" "l_comment"}
+     nation #{"_id" "n_name" "n_regionkey" "n_comment"}
+     orders #{"_id" "o_custkey" "o_orderstatus" "o_totalprice" "o_orderdate" "o_orderpriority" "o_clerk" "o_shippriority" "o_comment"}
+     part #{"_id" "p_name" "p_mfgr" "p_brand" "p_type" "p_size" "p_container" "p_retailprice" "p_comment"}
+     partsupp #{"_id" "ps_partkey" "ps_suppkey" "ps_availqty" "ps_supplycost" "ps_comment"}
+     region #{"_id" "r_name" "r_comment"}
+     supplier #{"_id" "s_name" "s_address" "s_nationkey" "s_phone" "s_acctbal" "s_comment"}}
+   table/->ref))
 
 (t/deftest test-sql-plans
   (dotimes [n 22]
