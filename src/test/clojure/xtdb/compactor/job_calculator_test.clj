@@ -2,6 +2,7 @@
   (:require [clojure.math :as math]
             [clojure.test :as t]
             [xtdb.compactor.job-calculator :as jc]
+            xtdb.mirrors.time-literals
             [xtdb.trie :as trie]
             [xtdb.trie-catalog :as cat]))
 
