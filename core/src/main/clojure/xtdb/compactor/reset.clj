@@ -38,7 +38,7 @@
    Meta is the completion marker (deleted last by GC), so we list it first; data-file-size
    comes from the paired data file. Skips meta files whose data file is missing — those are
    half-written tries that the GC's data-then-meta deletion order leaves transiently visible.
-   `:trie-metadata` is left absent — the post-reset `CatalogEntry.getTemporalMetadata` fallback
+   `:trie-metadata` is left absent — the post-reset fallback in `CatalogEntry`'s bounds
    handles that until the next compaction re-derives it."
   [^BufferPool bp ^TableSlug slug]
   (let [data-sizes (list-data-file-sizes bp slug)]

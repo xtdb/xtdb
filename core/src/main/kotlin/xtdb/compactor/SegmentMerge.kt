@@ -16,7 +16,6 @@ import xtdb.compactor.OutWriter.OutWriters
 import xtdb.compactor.OutWriter.OutWriters.RecencyColumn
 import xtdb.compactor.RecencyPartition.WEEK
 import xtdb.metadata.PageMetadata
-import xtdb.metadata.UNBOUND_TEMPORAL_METADATA
 import xtdb.segment.MergePlan
 import xtdb.segment.MergeWalk
 import xtdb.segment.Segment
@@ -30,11 +29,9 @@ import xtdb.trie.LeafHeap
 import xtdb.trie.LeafPointer
 import xtdb.trie.Trie
 import xtdb.trie.Trie.dataRelSchema
-import xtdb.trie.RecencyMicros
 import xtdb.trie.TrieKey
 import xtdb.arrow.withName
 import xtdb.util.*
-import xtdb.time.LocalDateTimeUtil.asMicros
 import java.nio.file.Path
 import java.time.LocalDate
 import java.util.*
@@ -297,18 +294,14 @@ private class LocalSegment(
     private val dataFile = dir.resolve(slug.dataFilePath(trieKey))
     private val metaFile = dir.resolve(slug.metaFilePath(trieKey))
     private val parsedTrieKey = Trie.parseKey(trieKey)
-    private val recency: RecencyMicros = parsedTrieKey.recency?.atStartOfDay()?.asMicros ?: Long.MAX_VALUE
 
-    inner class Metadata : Segment.Metadata<ArrowHashTrie.Leaf> {
+    inner class Metadata : Segment.Metadata<ArrowHashTrie.Leaf, Segment.PageMeta<ArrowHashTrie.Leaf>> {
         private val pageMetadata = PageMetadata.open(al, metaFile)
         override val trie get() = pageMetadata.trie
 
         // in the utility, we keep the Segments open throughout,
         // so can be excused for the dataLoader being used 'outside its lifetime'
-        override fun page(leaf: ArrowHashTrie.Leaf) =
-            pageMeta(Page(leaf.path, leaf.dataPageIndex), this, leaf, UNBOUND_TEMPORAL_METADATA, recency)
-
-        override fun testPage(leaf: ArrowHashTrie.Leaf) = true
+        override fun page(leaf: ArrowHashTrie.Leaf) = pageMeta(Page(leaf.path, leaf.dataPageIndex))
 
         override fun close() = pageMetadata.close()
     }

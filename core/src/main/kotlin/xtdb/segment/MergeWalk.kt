@@ -11,12 +11,10 @@ import java.util.function.Predicate
  * Its state [S] is opened at the first task that reads the page, and closed, then the page, when the walk leaves the leaf's path.
  */
 class MergePage<S : AutoCloseable> internal constructor(
-    pageMeta: () -> Segment.PageMeta<*>,
+    private val pageOf: () -> Segment.Page<*>,
     private val openState: suspend (Segment.Page<*>) -> S,
 ) : AutoCloseable {
-    internal val pageMeta by lazy(LazyThreadSafetyMode.NONE, pageMeta)
-
-    val page: Segment.Page<*> get() = pageMeta.page
+    val page: Segment.Page<*> get() = pageOf()
 
     var state: S? = null
         private set
@@ -36,14 +34,29 @@ class MergePage<S : AutoCloseable> internal constructor(
     }
 }
 
+internal interface TaskSelection<in M> {
+    fun <P> select(pages: List<P>, metaOf: (P) -> M): List<P>
+
+    companion object {
+        val ALL = object : TaskSelection<Any?> {
+            override fun <P> select(pages: List<P>, metaOf: (P) -> Any?) = pages
+        }
+
+        fun scan(pageSelection: PageSelection) = object : TaskSelection<Segment.ScanPage<*>> {
+            override fun <P> select(pages: List<P>, metaOf: (P) -> Segment.ScanPage<*>) =
+                pageSelection.select(pages, metaOf) { metaOf(it).pageClass }
+        }
+    }
+}
+
 /**
  * Walks a [MergePlan]'s tries in lockstep, depth first, in IID-path order, one [next] at a time.
  * A subtree is planned only as the walk reaches it, so a walk closed part-way plans nothing beyond where it got.
  */
-class MergeWalk<S : AutoCloseable> internal constructor(
-    segMetas: List<Segment.Metadata<*>>,
+class MergeWalk<M : Segment.PageMeta<*>, S : AutoCloseable> internal constructor(
+    segMetas: List<Segment.Metadata<*, M>>,
     private val pathPred: Predicate<ByteArray>?,
-    private val pageSelection: PageSelection?,
+    private val selection: TaskSelection<M>,
     private val openState: suspend (Segment.Page<*>) -> S,
 ) : AutoCloseable {
 
@@ -66,12 +79,16 @@ class MergeWalk<S : AutoCloseable> internal constructor(
         }
     }
 
-    private sealed interface Input<S : AutoCloseable> {
-        class Branch<S : AutoCloseable>(val children: () -> List<List<Input<S>>>) : Input<S>
-        class Leaf<S : AutoCloseable>(val page: MergePage<S>) : Input<S>
+    private sealed interface Input<M, S : AutoCloseable> {
+        class Branch<M, S : AutoCloseable>(val children: () -> List<List<Input<M, S>>>) : Input<M, S>
+
+        class Leaf<M : Segment.PageMeta<*>, S : AutoCloseable>(pageMeta: () -> M, openState: suspend (Segment.Page<*>) -> S) : Input<M, S> {
+            val pageMeta by lazy(LazyThreadSafetyMode.NONE, pageMeta)
+            val page = MergePage({ this.pageMeta.page }, openState)
+        }
     }
 
-    private fun <L> inputs(segMeta: Segment.Metadata<L>, node: HashTrie.Node<L>): List<Input<S>> =
+    private fun <L> inputs(segMeta: Segment.Metadata<L, M>, node: HashTrie.Node<L>): List<Input<M, S>> =
         when (node) {
             is HashTrie.IidBranch ->
                 listOf(Input.Branch { node.hashChildren.map { child -> child?.let { inputs(segMeta, it) }.orEmpty() } })
@@ -80,13 +97,13 @@ class MergeWalk<S : AutoCloseable> internal constructor(
 
             is HashTrie.Leaf ->
                 @Suppress("UNCHECKED_CAST")
-                listOf(Input.Leaf(MergePage({ segMeta.page(node as L) }, openState)))
+                listOf(Input.Leaf({ segMeta.page(node as L) }, openState))
         }
 
-    private fun <L> Segment.Metadata<L>.rootInputs() = trie.rootNode?.let { inputs(this, it) }.orEmpty()
+    private fun <L> Segment.Metadata<L, M>.rootInputs() = trie.rootNode?.let { inputs(this, it) }.orEmpty()
 
-    private inner class Frame(val path: ByteArray, val inputs: List<Input<S>>, val pagesAtPath: List<MergePage<S>>) {
-        private val taskPages = inputs.mapNotNull { (it as? Input.Leaf)?.page }.takeIf { it.size == inputs.size }
+    private inner class Frame(val path: ByteArray, val inputs: List<Input<M, S>>, val pagesAtPath: List<MergePage<S>>) {
+        private val taskLeaves = inputs.mapNotNull { it as? Input.Leaf }.takeIf { it.size == inputs.size }
 
         private val children by lazy(LazyThreadSafetyMode.NONE) { inputs.map { (it as? Input.Branch)?.children?.invoke() } }
 
@@ -95,15 +112,15 @@ class MergeWalk<S : AutoCloseable> internal constructor(
         val isExhausted get() = visited == DEFAULT_LEVEL_WIDTH
 
         fun task(): Step.Task<S>? {
-            val pages = taskPages ?: return null
+            val leaves = taskLeaves ?: return null
             visited = DEFAULT_LEVEL_WIDTH
-            val selected = pageSelection?.select(pages) { it.pageMeta } ?: pages
-            return Step.Task(path, selected, pages.size - selected.size)
+            val selected = selection.select(leaves) { it.pageMeta }
+            return Step.Task(path, selected.map { it.page }, leaves.size - selected.size)
         }
 
         fun nextChild(): Frame? {
             val bucket = visited++
-            val childInputs = mutableListOf<Input<S>>()
+            val childInputs = mutableListOf<Input<M, S>>()
             val childPages = mutableListOf<MergePage<S>>()
 
             for ((input, inputChildren) in inputs.zip(children)) {

@@ -228,7 +228,7 @@
 
         (let [live-segments (for [^TableSnapshot live-table-snap (.table snapshot table)]
                               (.getSegment live-table-snap))]
-          (util/with-close-on-catch [merge-plan (MergePlan/openSync (into (vec !segments) live-segments) (->path-pred iid-set) page-selection)]
+          (util/with-close-on-catch [merge-plan (MergePlan/openScanSync (into (vec !segments) live-segments) (->path-pred iid-set) page-selection)]
             (ScanCursor. allocator (vec col-names) col-preds
                          temporal-bounds (boolean (:clamp-valid-time? scan-opts))
                          !segments merge-plan

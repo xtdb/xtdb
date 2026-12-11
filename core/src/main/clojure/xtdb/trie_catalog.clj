@@ -8,7 +8,7 @@
   (:import [clojure.lang MapEntry]
            [java.time Instant LocalDate ZoneOffset]
            (xtdb.log.proto TemporalMetadata TrieDetails TrieMetadata)
-           (xtdb.segment PageSelection Segment$PageMeta)
+           (xtdb.segment PageBounds PageSelection)
            (xtdb.trie TrieCatalog TrieCatalog$State)))
 
 (s/def ::level int?)
@@ -338,26 +338,28 @@
       (.setMaxSystemFrom Long/MAX_VALUE)
       (.build)))
 
-(defrecord CatalogEntry [^LocalDate recency ^TrieMetadata trie-metadata]
-  Segment$PageMeta
-  ;; `testMetadata` is the content predicate; trie-level catalogue entries don't carry one,
-  ;; so this is always true. Recency is enforced by `PageSelection` via `getRecency`.
-  (testMetadata [_] true)
+(defn- entry-temporal-metadata ^TemporalMetadata [^TrieMetadata trie-metadata]
+  ;; if we reset compaction, we may not have temporal metadata until the next compaction
+  ;; so we need to treat the file as if it contains _anything_
+  (or (some-> trie-metadata .getTemporalMetadata)
+      no-temporal-metadata))
 
+(defrecord CatalogEntry [^LocalDate recency ^TrieMetadata trie-metadata]
+  PageBounds
   (getRecency [_]
     ;; the recency of a trie is exclusive — no row in that file has a recency equal to it
     (if recency
       (time/instant->micros (time/->instant recency {:default-tz ZoneOffset/UTC}))
       Long/MAX_VALUE))
 
-  (getTemporalMetadata [_]
-    ;; if we reset compaction, we may not have temporal metadata until the next compaction
-    ;; so we need to treat the file as if it contains _anything_
-    (or (some-> trie-metadata .getTemporalMetadata)
-        no-temporal-metadata)))
+  (getMinValidFrom [_] (.getMinValidFrom (entry-temporal-metadata trie-metadata)))
+  (getMaxValidTo [_] (.getMaxValidTo (entry-temporal-metadata trie-metadata)))
+  (getMinSystemFrom [_] (.getMinSystemFrom (entry-temporal-metadata trie-metadata)))
+  (getMaxSystemFrom [_] (.getMaxSystemFrom (entry-temporal-metadata trie-metadata))))
 
 (defn filter-tries [tries ^PageSelection page-selection]
-  (.select page-selection (mapv map->CatalogEntry tries)))
+  ;; trie-level catalogue entries carry no content predicate
+  (.select page-selection (mapv map->CatalogEntry tries) (fn [_] true)))
 
 (defn <-trie-metadata [^TrieMetadata trie-metadata]
   (when (and trie-metadata (.hasTemporalMetadata trie-metadata))

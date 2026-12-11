@@ -21,20 +21,8 @@ import xtdb.util.openChildAllocator
 import java.nio.file.Path
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.Long.Companion.MAX_VALUE as MAX_LONG
-import kotlin.Long.Companion.MIN_VALUE as MIN_LONG
 
 private typealias PageIdxsMap = ObjectIntMap<PageMetadata.PageIndexKey>
-
-internal val UNBOUND_TEMPORAL_METADATA =
-    TemporalMetadata.newBuilder()
-        .setMinValidFrom(MIN_LONG)
-        .setMaxValidFrom(MAX_LONG)
-        .setMinValidTo(MIN_LONG)
-        .setMaxValidTo(MAX_LONG)
-        .setMinSystemFrom(MIN_LONG)
-        .setMaxSystemFrom(MAX_LONG)
-        .build()
 
 class PageMetadata private constructor(private val rel: Relation, private val pageIdxs: PageIdxsMap) : AutoCloseable {
 

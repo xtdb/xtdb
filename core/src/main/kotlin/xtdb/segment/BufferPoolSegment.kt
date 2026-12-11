@@ -10,7 +10,7 @@ import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
 import xtdb.metadata.MetadataPredicate
 import xtdb.metadata.PageMetadata
-import xtdb.segment.Segment.PageMeta
+import xtdb.log.proto.TemporalMetadata
 import xtdb.segment.Segment.PageMeta.Companion.pageMeta
 import xtdb.storage.BufferPool
 import xtdb.table.TableSlug
@@ -21,12 +21,14 @@ import xtdb.trie.TrieKey
 import xtdb.time.LocalDateTimeUtil.asMicros
 import xtdb.util.closeAll
 import xtdb.util.closeOnCatch
+import java.util.function.BooleanSupplier
+import java.util.function.Predicate
 
 class BufferPoolSegment private constructor(
     private val al: BufferAllocator, private val bp: BufferPool, private val mm: PageMetadata.Factory,
     val slug: TableSlug, val trieKey: TrieKey, val metadataPredicate: MetadataPredicate?,
     private val footer: ArrowFooter,
-) : Segment<ArrowHashTrie.Leaf> {
+) : Segment.Scannable<ArrowHashTrie.Leaf> {
     val dataFilePath = slug.dataFilePath(trieKey)
     private val parsedTrieKey = Trie.parseKey(trieKey)
     private val recency: RecencyMicros = parsedTrieKey.recency?.atStartOfDay()?.asMicros ?: Long.MAX_VALUE
@@ -84,31 +86,67 @@ class BufferPoolSegment private constructor(
         dataPages[leaf.dataPageIndex]
             ?: DataPage(leaf.path, leaf.dataPageIndex, leaf.recencyCell).also { dataPages[leaf.dataPageIndex] = it }
 
-    inner class Metadata(private val pageMetadata: PageMetadata) : Segment.Metadata<ArrowHashTrie.Leaf> {
-
-        override val trie get() = pageMetadata.trie
-
-        private val pageIdxPredicate = metadataPredicate?.build(pageMetadata)
-
-        private val pages = arrayOfNulls<PageMeta<ArrowHashTrie.Leaf>>(pageMetadata.pageCount)
-
-        override fun page(leaf: ArrowHashTrie.Leaf): PageMeta<ArrowHashTrie.Leaf> {
-            val dataPageIndex = leaf.dataPageIndex
-
-            return pages[dataPageIndex]
-                ?: pageMeta(
-                    dataPage(leaf), this, leaf,
-                    pageMetadata.temporalMetadata(dataPageIndex),
-                    minOf(recency, pageMetadata.maxRecency(dataPageIndex) ?: Long.MAX_VALUE)
-                ).also { pages[dataPageIndex] = it }
-        }
-
-        override fun testPage(leaf: ArrowHashTrie.Leaf) = pageIdxPredicate?.test(leaf.dataPageIndex) ?: true
-
-        override fun close() = pageMetadata.close()
+    private inner class TrieMetadata(override val trie: ArrowHashTrie) : Segment.Metadata<ArrowHashTrie.Leaf, Segment.PageMeta<ArrowHashTrie.Leaf>> {
+        override fun page(leaf: ArrowHashTrie.Leaf) = pageMeta(dataPage(leaf))
+        override fun close() = trie.close()
     }
 
-    override suspend fun openMetadata(): Metadata = Metadata(mm.openPageMetadata(slug.metaFilePath(trieKey)))
+    private inner class ScanMetadata(override val trie: ArrowHashTrie, pageCount: Int) : Segment.Metadata<ArrowHashTrie.Leaf, Segment.ScanPage<ArrowHashTrie.Leaf>> {
+        private val minValidFroms = LongArray(pageCount)
+        private val maxValidTos = LongArray(pageCount)
+        private val minSystemFroms = LongArray(pageCount)
+        private val maxSystemFroms = LongArray(pageCount)
+        private val recencies = LongArray(pageCount)
+        private val pageClasses = arrayOfNulls<PageClass>(pageCount)
+
+        private inner class ScanPage(private val leaf: ArrowHashTrie.Leaf) : Segment.ScanPage<ArrowHashTrie.Leaf> {
+            private val idx get() = leaf.dataPageIndex
+
+            override val page get() = dataPage(leaf)
+            override val minValidFrom get() = minValidFroms[idx]
+            override val maxValidTo get() = maxValidTos[idx]
+            override val minSystemFrom get() = minSystemFroms[idx]
+            override val maxSystemFrom get() = maxSystemFroms[idx]
+            override val recency get() = recencies[idx]
+            override val pageClass get() = pageClasses[idx]!!
+        }
+
+        fun classify(leaf: ArrowHashTrie.Leaf, tm: TemporalMetadata, recency: RecencyMicros, pageSelection: PageSelection, matchesContent: BooleanSupplier) {
+            val idx = leaf.dataPageIndex
+            minValidFroms[idx] = tm.minValidFrom
+            maxValidTos[idx] = tm.maxValidTo
+            minSystemFroms[idx] = tm.minSystemFrom
+            maxSystemFroms[idx] = tm.maxSystemFrom
+            recencies[idx] = recency
+            pageClasses[idx] = pageSelection.classify(ScanPage(leaf), matchesContent)
+        }
+
+        override fun page(leaf: ArrowHashTrie.Leaf): Segment.ScanPage<ArrowHashTrie.Leaf> = ScanPage(leaf)
+
+        override fun close() = trie.close()
+    }
+
+    override suspend fun openMetadata(): Segment.Metadata<ArrowHashTrie.Leaf, Segment.PageMeta<ArrowHashTrie.Leaf>> =
+        mm.openPageMetadata(slug.metaFilePath(trieKey)).use { pageMetadata ->
+            TrieMetadata(pageMetadata.trie.openCopy(al))
+        }
+
+    override suspend fun openScanMetadata(pathPred: Predicate<ByteArray>?, pageSelection: PageSelection): Segment.Metadata<ArrowHashTrie.Leaf, Segment.ScanPage<ArrowHashTrie.Leaf>> =
+        mm.openPageMetadata(slug.metaFilePath(trieKey)).use { pageMetadata ->
+            pageMetadata.trie.openCopy(al).closeOnCatch { trie ->
+                val matchesContent = metadataPredicate?.build(pageMetadata)
+
+                ScanMetadata(trie, pageMetadata.pageCount).also { scanMeta ->
+                    for (leaf in trie.leaves(pathPred)) {
+                        val pageIdx = leaf.dataPageIndex
+                        scanMeta.classify(
+                            leaf, pageMetadata.temporalMetadata(pageIdx), minOf(recency, pageMetadata.maxRecency(pageIdx) ?: Long.MAX_VALUE),
+                            pageSelection,
+                        ) { matchesContent?.test(pageIdx) ?: true }
+                    }
+                }
+            }
+        }
 
     override fun close() {
         relPool.closeAll()

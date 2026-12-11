@@ -4,10 +4,8 @@ import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.Schema
 import xtdb.arrow.RelationReader
-import xtdb.log.proto.TemporalMetadata
-import xtdb.segment.Segment.Page.Companion.page
 import xtdb.trie.HashTrie
-import xtdb.trie.RecencyMicros
+import java.util.function.Predicate
 
 interface Segment<L> : AutoCloseable {
     val part: ByteArray?
@@ -20,14 +18,32 @@ interface Segment<L> : AutoCloseable {
      */
     val sameSystemTimeResolved: Boolean
 
-    fun openMetadataSync(): Metadata<L> = runBlocking { openMetadata() }
-    suspend fun openMetadata(): Metadata<L>
+    fun openMetadataSync(): Metadata<L, PageMeta<L>> = runBlocking { openMetadata() }
 
-    interface Metadata<L> : AutoCloseable {
+    suspend fun openMetadata(): Metadata<L, PageMeta<L>>
+
+    /**
+     * A segment a query can scan: its metadata can classify each page against the query.
+     */
+    interface Scannable<L> : Segment<L> {
+        fun openScanMetadataSync(pathPred: Predicate<ByteArray>?, pageSelection: PageSelection): Metadata<L, ScanPage<L>> =
+            runBlocking { openScanMetadata(pathPred, pageSelection) }
+
+        /**
+         * As [openMetadata], with each page classified against [pageSelection]'s query.
+         *
+         * @param pathPred the IID paths the caller walks; null for all of them. [Metadata.page] need answer only for leaves on those paths.
+         */
+        suspend fun openScanMetadata(pathPred: Predicate<ByteArray>?, pageSelection: PageSelection): Metadata<L, ScanPage<L>>
+    }
+
+    /**
+     * @param P what the caller reads of each leaf's page.
+     */
+    interface Metadata<L, out P> : AutoCloseable {
         val trie: HashTrie<L>
 
-        fun page(leaf: L): PageMeta<L>
-        fun testPage(leaf: L): Boolean
+        fun page(leaf: L): P
     }
 
     interface Page<L> : AutoCloseable {
@@ -70,23 +86,33 @@ interface Segment<L> : AutoCloseable {
          * a [MergeWalk] closes a page when it leaves the path of the page's leaf.
          */
         val page: Page<L>
-        val temporalMetadata: TemporalMetadata
-        val recency: RecencyMicros
-
-        fun testMetadata(): Boolean
 
         companion object {
-            fun <L> pageMeta(page: Page<L>, meta: Metadata<L>, leaf: L, temporalMetadata: TemporalMetadata, recency: RecencyMicros) =
-                object : PageMeta<L> {
-                    override val page get() = page
-                    override val temporalMetadata get() = temporalMetadata
-                    override val recency get() = recency
+            fun <L> pageMeta(page: Page<L>) = object : PageMeta<L> {
+                override val page = page
+            }
+        }
+    }
 
-                    private var testMetadata: Boolean? = null
+    /**
+     * A page of metadata opened by [Scannable.openScanMetadata], classified against its query.
+     */
+    interface ScanPage<L> : PageMeta<L>, PageBounds {
+        val pageClass: PageClass
 
-                    override fun testMetadata() =
-                        testMetadata ?: meta.testPage(leaf).also { testMetadata = it }
-                }
+        companion object {
+            /**
+             * A page with no metadata of its own: unbounded in time and recency, with no content predicate.
+             */
+            fun <L> unboundedScanPage(page: Page<L>, pageSelection: PageSelection) = object : ScanPage<L> {
+                override val page = page
+                override val minValidFrom = Long.MIN_VALUE
+                override val maxValidTo = Long.MAX_VALUE
+                override val minSystemFrom = Long.MIN_VALUE
+                override val maxSystemFrom = Long.MAX_VALUE
+                override val recency = Long.MAX_VALUE
+                override val pageClass = pageSelection.classify(this) { true }
+            }
         }
     }
 }

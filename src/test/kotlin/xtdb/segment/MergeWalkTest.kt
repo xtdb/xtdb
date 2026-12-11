@@ -19,7 +19,7 @@ class MergeWalkTest {
 
     private fun ByteArray.rendered() = joinToString(prefix = "[", postfix = "]")
 
-    private suspend fun MergePlan.steps(openTask: (ByteArray) -> Boolean = { true }): List<String> =
+    private suspend fun MergePlan<*>.steps(openTask: (ByteArray) -> Boolean = { true }): List<String> =
         walk { page -> OpenedPage(page as TestSegment.Page) }.use { walk ->
             buildList {
                 while (true) {
@@ -40,7 +40,7 @@ class MergeWalkTest {
     private suspend fun plan(vararg segments: Segment<*>, pathPred: Predicate<ByteArray>? = null) =
         MergePlan.open(segments.toList(), pathPred)
 
-    private suspend fun MergePlan.tasks() = use { plan -> plan.steps { false } }
+    private suspend fun MergePlan<*>.tasks() = use { plan -> plan.steps { false } }
 
     @Test
     fun `test merge plan with null nodes #2700`() = runTest {

@@ -27,7 +27,7 @@ class ScanCursor(
     private val temporalBounds: TemporalBounds, private val clampValidTime: Boolean,
 
     private val ownedSegments: List<Segment<*>>,
-    private val mergePlan: MergePlan,
+    private val mergePlan: MergePlan<Segment.ScanPage<*>>,
 
     private val metrics: ScanMetrics
 ) : ICursor {

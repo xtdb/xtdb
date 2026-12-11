@@ -1,6 +1,7 @@
 package xtdb.trie
 
 import xtdb.trie.HashTrie.Node
+import java.util.function.Predicate
 import java.util.stream.Stream
 
 internal fun conjPath(path: ByteArray, idx: Byte): ByteArray {
@@ -20,11 +21,28 @@ private fun <L> Node<L>.leafStream(): Stream<L> =
         is HashTrie.Leaf -> Stream.of(this as L)
     }
 
+@Suppress("UNCHECKED_CAST")
+private fun <L> Node<L>.addLeaves(pathPred: Predicate<ByteArray>, out: MutableList<L>) {
+    if (!pathPred.test(path)) return
+    when (this) {
+        is HashTrie.IidBranch -> hashChildren.forEach { it?.addLeaves(pathPred, out) }
+        is HashTrie.RecencyBranch -> buckets.forEach { it.node.addLeaves(pathPred, out) }
+        is HashTrie.Leaf -> out += this as L
+    }
+}
 
 interface HashTrie<L> {
     val rootNode: Node<L>?
 
     val leaves get() = rootNode?.leaves ?: emptyList()
+
+    /**
+     * The leaves a walk reaches that descends only into the paths [pathPred] accepts, in the walk's order.
+     * Null accepts every path.
+     */
+    fun leaves(pathPred: Predicate<ByteArray>?): List<L> =
+        if (pathPred == null) leaves
+        else mutableListOf<L>().also { out -> rootNode?.addLeaves(pathPred, out) }
 
     sealed interface Node<L> {
         val path: ByteArray
