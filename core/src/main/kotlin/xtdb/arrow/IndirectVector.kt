@@ -6,6 +6,7 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import org.apache.arrow.vector.types.pojo.Field
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.VectorIndirection.Selected
 import xtdb.arrow.agg.GroupMapping
 import xtdb.util.Hasher
 import java.nio.ByteBuffer
@@ -59,7 +60,12 @@ class IndirectVector(internal val inner: Vector, internal val indirection: Vecto
     override fun openSlice(al: BufferAllocator) = IndirectVector(inner.openSlice(al), indirection)
 
     override fun select(idxs: IntArray): VectorReader =
-        inner.select(indirection.select(idxs))
+        IndirectVector(inner, indirection.select(Selected(idxs, valueCount)))
+
+    override fun select(idxs: IntArray, footprint: Mask): VectorReader {
+        require(footprint.rowCount == valueCount) { "footprint over ${footprint.rowCount} rows, vector has $valueCount" }
+        return IndirectVector(inner, indirection.select(Selected(idxs, footprint)))
+    }
 
     override fun select(mask: Mask): VectorReader = IndirectVector(inner, indirection.select(mask))
 

@@ -15,7 +15,7 @@
            (java.util LinkedList List Map Spliterator)
            (org.apache.arrow.memory BufferAllocator)
            (xtdb.api ICursor)
-           (xtdb.arrow IntVector LongVector RelationReader Relation Vector VectorReader)
+           (xtdb.arrow IntVector LongVector RelationReader Relation Vector VectorIndirection$Mask VectorReader)
            (xtdb.arrow.agg GroupMapper)))
 
 (s/def ::window-name symbol?)
@@ -198,7 +198,7 @@
                                                     (into [[window-groups]] order-specs))]
              (util/with-open [window-cols (->> window-specs
                                                (mapv #(.aggregate ^IWindowFnSpec % group-mapping sort-mapping out-rel)))]
-               (let [out-rel (vr/assoc-cols (.select out-rel sort-mapping) (map vector window-col-names window-cols) (alength sort-mapping))]
+               (let [out-rel (vr/assoc-cols (.select out-rel sort-mapping (VectorIndirection$Mask/all (alength sort-mapping))) (map vector window-col-names window-cols) (alength sort-mapping))]
                  (if (pos? (.getRowCount out-rel))
                    (do
                      (.accept c out-rel)

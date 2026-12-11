@@ -137,7 +137,12 @@ sealed class Vector : VectorReader, VectorWriter {
     abstract override fun openSlice(al: BufferAllocator): Vector
     override fun openDirectSlice(al: BufferAllocator) = openSlice(al)
 
-    override fun select(idxs: IntArray): VectorReader = IndirectVector(this, Selected(idxs))
+    override fun select(idxs: IntArray): VectorReader = IndirectVector(this, Selected(idxs, valueCount))
+
+    override fun select(idxs: IntArray, footprint: Mask): VectorReader {
+        require(footprint.rowCount == valueCount) { "footprint over ${footprint.rowCount} rows, vector has $valueCount" }
+        return IndirectVector(this, Selected(idxs, footprint))
+    }
 
     override fun select(mask: Mask): VectorReader = IndirectVector(this, Masked(mask))
 

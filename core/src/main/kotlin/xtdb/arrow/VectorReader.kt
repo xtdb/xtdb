@@ -142,6 +142,14 @@ sealed interface VectorReader : AutoCloseable {
 
     fun select(idxs: IntArray): VectorReader
 
+    /**
+     * [select], for a caller that already has [idxs]' footprint, so it isn't built from [idxs].
+     *
+     * @param footprint over this reader's [valueCount] rows. It MUST set every row [idxs] names, and MAY set others.
+     * @throws IllegalArgumentException if [footprint] is over some other number of rows.
+     */
+    fun select(idxs: IntArray, footprint: Mask): VectorReader
+
     fun select(mask: Mask): VectorReader
 
     val asList get() = toList { it }

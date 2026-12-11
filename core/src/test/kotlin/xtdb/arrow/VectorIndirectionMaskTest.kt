@@ -95,7 +95,7 @@ class VectorIndirectionMaskTest {
         val refined = mask.andThen(refinement)
 
         refined.rowCount shouldBe mask.rowCount
-        refined.toSelection().toList() shouldBe Selected(mask.toSelection()).select(refinement.toSelection()).toList()
+        refined.toSelection().toList() shouldBe Selected(mask.toSelection(), mask.rowCount).select(refinement.toSelection()).toList()
     }
 
     private fun checkRefines(rowCount: Int, outer: (Int) -> Boolean, refinement: (Int) -> Boolean) {

@@ -31,7 +31,7 @@ class IndirectRelation internal constructor(
 
     override fun vectorForOrNull(name: String) = cols[name]
 
-    override fun select(idxs: IntArray): RelationReader = IndirectRelation(inner, Selected(indirection.select(idxs)))
+    override fun select(idxs: IntArray): RelationReader = IndirectRelation(inner, indirection.select(Selected(idxs, rowCount)))
 
     override fun select(mask: Mask): RelationReader = IndirectRelation(inner, indirection.select(mask))
 
