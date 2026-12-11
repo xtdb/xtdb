@@ -85,7 +85,7 @@
                                  [::tu/pages [[{:a 1}, {:a 2}] [{:a 3}, {:a 4}]]]
                                  [:join {:conditions [{a b}]}
                                   [:relation {:cte-id Foo :col-names [a]}]
-                                  [:rename {:columns {a b}}
+                                  [:project {:projections [{b a}]}
                                    [:relation {:cte-id Foo :col-names [a]}]]]])))
           "self-join of a spilled CTE")
 

@@ -574,7 +574,7 @@
 (t/deftest test-distinct-over-renamed-column
   (t/is (= [{:cnt-distinct 2}]
            (tu/query-ra '[:group-by {:columns [{cnt-distinct (count-distinct v)}]}
-                          [:rename {:columns {a v}}
+                          [:project {:projections [{v a}]}
                            [::tu/pages
                             [[{:a 10} {:a 12} {:a 10}]]]]]))))
 

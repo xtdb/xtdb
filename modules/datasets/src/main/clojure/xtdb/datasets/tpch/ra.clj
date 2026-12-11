@@ -36,9 +36,12 @@
         [:join {:conditions [{s_suppkey ps_suppkey}]}
          [:join {:conditions [{n_nationkey s_nationkey}]}
           [:join {:conditions [{n_regionkey r_regionkey}]}
-           [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name n_regionkey]}]]
-           [:rename {:columns {_id r_regionkey}} [:scan {:db-name "xtdb", :table #xt/table region, :columns [_id {r_name (== r_name ?region)}]}]]]
-          [:rename {:columns {_id s_suppkey}} [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey s_acctbal s_name s_address s_phone s_comment]}]]]
+           [:project {:projections [{n_nationkey _id} n_name n_regionkey]}
+            [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name n_regionkey]}]]
+           [:project {:projections [{r_regionkey _id} r_name]}
+            [:scan {:db-name "xtdb", :table #xt/table region, :columns [_id {r_name (== r_name ?region)}]}]]]
+          [:project {:projections [{s_suppkey _id} s_nationkey s_acctbal s_name s_address s_phone s_comment]}
+           [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey s_acctbal s_name s_address s_phone s_comment]}]]]
          [:scan {:db-name "xtdb", :table #xt/table partsupp, :columns [ps_suppkey ps_partkey ps_supplycost]}]]
         [:sort {:limit 100}
          [:sort {:order-specs [[s_acctbal {:direction :desc}] [n_name] [s_name] [p_partkey]]}
@@ -46,7 +49,8 @@
            [:join {:conditions [{ps_partkey ps_partkey} {ps_supplycost min_ps_supplycost}]}
             [:join {:conditions [{ps_partkey p_partkey}]}
              [:relation {:cte-id PartSupp :col-names [ps_partkey ps_supplycost]}]
-             [:rename {:columns {_id p_partkey}} [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id p_mfgr {p_size (== p_size ?size)} {p_type (like p_type "%BRASS")}]}]]]
+             [:project {:projections [{p_partkey _id} p_mfgr p_size p_type]}
+              [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id p_mfgr {p_size (== p_size ?size)} {p_type (like p_type "%BRASS")}]}]]]
             [:group-by {:columns [ps_partkey {min_ps_supplycost (min ps_supplycost)}]}
              [:relation {:cte-id PartSupp :col-names [ps_partkey ps_supplycost]}]]]]]]]
       (with-args {:region "EUROPE"
@@ -64,8 +68,10 @@
                                     {disc_price (* l_extendedprice (- 1 l_discount))}]}
            [:join {:conditions [{o_orderkey l_orderkey}]}
             [:join {:conditions [{c_custkey o_custkey}]}
-             [:rename {:columns {_id c_custkey}} [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id {c_mktsegment (== c_mktsegment ?segment)}]}]]
-             [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey o_shippriority
+             [:project {:projections [{c_custkey _id} c_mktsegment]}
+              [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id {c_mktsegment (== c_mktsegment ?segment)}]}]]
+             [:project {:projections [{o_orderkey _id} o_custkey o_shippriority o_orderdate]}
+              [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey o_shippriority
                 {o_orderdate (< o_orderdate ?date)}]}]]]
             [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_extendedprice l_discount
               {l_shipdate (> l_shipdate ?date)}]}]]]]]]
@@ -76,7 +82,8 @@
   (-> '[:sort {:order-specs [[o_orderpriority]]}
         [:group-by {:columns [o_orderpriority {order_count (row-count)}]}
          [:semi-join {:conditions [{o_orderkey l_orderkey}]}
-          [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [o_orderpriority _id
+          [:project {:projections [o_orderpriority {o_orderkey _id} o_orderdate]}
+           [:scan {:db-name "xtdb", :table #xt/table orders, :columns [o_orderpriority _id
              {o_orderdate (and (>= o_orderdate ?start_date)
                                (< o_orderdate ?end_date))}]}]]
           [:select {:conjuncts [(< l_commitdate l_receiptdate)]}
@@ -90,15 +97,20 @@
         [:group-by {:columns [n_name {revenue (sum disc_price)}]}
          [:project {:projections [n_name {disc_price (* l_extendedprice (- 1 l_discount))}]}
           [:join {:conditions [{s_suppkey l_suppkey} {s_nationkey c_nationkey}]}
-           [:rename {:columns {_id s_suppkey}} [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey]}]]
+           [:project {:projections [{s_suppkey _id} s_nationkey]}
+            [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey]}]]
            [:join {:conditions [{o_orderkey l_orderkey}]}
             [:join {:conditions [{c_custkey o_custkey}]}
              [:join {:conditions [{n_nationkey c_nationkey}]}
               [:join {:conditions [{r_regionkey n_regionkey}]}
-               [:rename {:columns {_id r_regionkey}} [:scan {:db-name "xtdb", :table #xt/table region, :columns [_id {r_name (== r_name "ASIA")}]}]]
-               [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name n_regionkey]}]]]
-              [:rename {:columns {_id c_custkey}} [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_nationkey]}]]]
-             [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey
+               [:project {:projections [{r_regionkey _id} r_name]}
+                [:scan {:db-name "xtdb", :table #xt/table region, :columns [_id {r_name (== r_name "ASIA")}]}]]
+               [:project {:projections [{n_nationkey _id} n_name n_regionkey]}
+                [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name n_regionkey]}]]]
+              [:project {:projections [{c_custkey _id} c_nationkey]}
+               [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_nationkey]}]]]
+             [:project {:projections [{o_orderkey _id} o_custkey o_orderdate]}
+              [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey
                 {o_orderdate (and (>= o_orderdate ?start_date)
                                   (< o_orderdate ?end_date))}]}]]]
             [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_extendedprice l_discount l_suppkey]}]]]]]]
@@ -123,27 +135,33 @@
 (def q7-volume-shipping
   (-> '[:sort {:order-specs [[supp_nation] [cust_nation] [l_year]]}
         [:group-by {:columns [supp_nation cust_nation l_year {revenue (sum volume)}]}
-         [:project {:projections [supp_nation cust_nation
+         [:project {:projections [{supp_nation n1/n_name} {cust_nation n2/n_name}
                                    {l_year (extract "YEAR" l_shipdate)}
                                    {volume (* l_extendedprice (- 1 l_discount))}]}
-          [:rename {:columns {n1/n_name supp_nation, n2/n_name cust_nation}}
-           [:join {:conditions [{o_orderkey l_orderkey}
+          [:join {:conditions [{o_orderkey l_orderkey}
                                 (or (and (== n1/n_name ?nation1)
                                          (== n2/n_name ?nation2))
                                     (and (== n1/n_name ?nation2)
                                          (== n2/n_name ?nation1)))]}
             [:join {:conditions [{c_custkey o_custkey}]}
              [:join {:conditions [{n2/n_nationkey c_nationkey}]}
-              [:rename {:prefix n2} [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id {n_name (or (== n_name ?nation1) (== n_name ?nation2))}]}]]]
-              [:rename {:columns {_id c_custkey}} [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_nationkey]}]]]
-             [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey]}]]]
+              [:rename {:prefix n2}
+               [:project {:projections [{n_nationkey _id} n_name]}
+                [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id {n_name (or (== n_name ?nation1) (== n_name ?nation2))}]}]]]
+              [:project {:projections [{c_custkey _id} c_nationkey]}
+               [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_nationkey]}]]]
+             [:project {:projections [{o_orderkey _id} o_custkey]}
+              [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey]}]]]
             [:join {:conditions [{s_suppkey l_suppkey}]}
              [:join {:conditions [{n1/n_nationkey s_nationkey}]}
-              [:rename {:prefix n1} [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id {n_name (or (== n_name ?nation1) (== n_name ?nation2))}]}]]]
-              [:rename {:columns {_id s_suppkey}} [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey]}]]]
+              [:rename {:prefix n1}
+               [:project {:projections [{n_nationkey _id} n_name]}
+                [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id {n_name (or (== n_name ?nation1) (== n_name ?nation2))}]}]]]
+              [:project {:projections [{s_suppkey _id} s_nationkey]}
+               [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey]}]]]
              [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_extendedprice l_discount l_suppkey
                {l_shipdate (and (>= l_shipdate ?start_date)
-                                (<= l_shipdate ?end_date))}]}]]]]]]]
+                                (<= l_shipdate ?end_date))}]}]]]]]]
       (with-args {:nation1 "FRANCE"
                   :nation2 "GERMANY"
                   :start-date (LocalDate/parse "1995-01-01")
@@ -155,28 +173,37 @@
         [:project {:projections [o_year {mkt_share (/ brazil_revenue revenue)}]}
          [:group-by {:columns [o_year {brazil_revenue (sum brazil_volume)} {revenue (sum volume)}]}
           [:project {:projections [{o_year (extract "YEAR" o_orderdate)}
-                                   {brazil_volume (if (== nation ?nation)
+                                   {brazil_volume (if (== n2/n_name ?nation)
                                                     (* l_extendedprice (- 1 l_discount))
                                                     0.0)}
                                    {volume (* l_extendedprice (- 1 l_discount))}
-                                   nation]}
-           [:rename {:columns {n2/n_name nation}} [:join {:conditions [{s_nationkey n2/n_nationkey}]}
+                                   {nation n2/n_name}]}
+           [:join {:conditions [{s_nationkey n2/n_nationkey}]}
              [:join {:conditions [{c_nationkey n1/n_nationkey}]}
               [:join {:conditions [{o_custkey c_custkey}]}
                [:join {:conditions [{l_orderkey o_orderkey}]}
                 [:join {:conditions [{l_suppkey s_suppkey}]}
                  [:join {:conditions [{p_partkey l_partkey}]}
-                  [:rename {:columns {_id p_partkey}} [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id {p_type (== p_type ?type)}]}]]
+                  [:project {:projections [{p_partkey _id} p_type]}
+                   [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id {p_type (== p_type ?type)}]}]]
                   [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_extendedprice l_discount l_suppkey l_partkey]}]]
-                 [:rename {:columns {_id s_suppkey}} [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey]}]]]
-                [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey
+                 [:project {:projections [{s_suppkey _id} s_nationkey]}
+                  [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey]}]]]
+                [:project {:projections [{o_orderkey _id} o_custkey o_orderdate]}
+                 [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey
                    {o_orderdate (and (>= o_orderdate ?start_date)
                                      (<= o_orderdate ?end_date))}]}]]]
-               [:rename {:columns {_id c_custkey}} [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_nationkey]}]]]
+               [:project {:projections [{c_custkey _id} c_nationkey]}
+                [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_nationkey]}]]]
               [:join {:conditions [{r_regionkey n1/n_regionkey}]}
-               [:rename {:columns {_id r_regionkey}} [:scan {:db-name "xtdb", :table #xt/table region, :columns [_id {r_name (== r_name ?region)}]}]]
-               [:rename {:prefix n1} [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name n_regionkey]}]]]]]
-             [:rename {:prefix n2} [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name]}]]]]]]]]]
+               [:project {:projections [{r_regionkey _id} r_name]}
+                [:scan {:db-name "xtdb", :table #xt/table region, :columns [_id {r_name (== r_name ?region)}]}]]
+               [:rename {:prefix n1}
+                [:project {:projections [{n_nationkey _id} n_name n_regionkey]}
+                 [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name n_regionkey]}]]]]]
+             [:rename {:prefix n2}
+              [:project {:projections [{n_nationkey _id} n_name]}
+               [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name]}]]]]]]]]
       (with-args {:nation "BRAZIL"
                   :region "AMERICA"
                   :type "ECONOMY ANODIZED STEEL"
@@ -186,21 +213,25 @@
 (def q9-product-type-profit-measure
   (-> '[:sort {:order-specs [[nation] [o_year {:direction :desc}]]}
         [:group-by {:columns [nation o_year {sum_profit (sum amount)}]}
-         [:rename {:columns {n_name nation}} [:project {:projections [n_name
-                                    {o_year (extract "YEAR" o_orderdate)}
-                                    {amount (- (* l_extendedprice (- 1 l_discount))
-                                               (* ps_supplycost l_quantity))}]}
+         [:project {:projections [{nation n_name}
+                                  {o_year (extract "YEAR" o_orderdate)}
+                                  {amount (- (* l_extendedprice (- 1 l_discount))
+                                             (* ps_supplycost l_quantity))}]}
            [:join {:conditions [{s_nationkey n_nationkey}]}
             [:join {:conditions [{l_orderkey o_orderkey}]}
              [:join {:conditions [{l_suppkey s_suppkey}]}
               [:join {:conditions [{l_partkey ps_partkey} {l_suppkey ps_suppkey}]}
                [:join {:conditions [{p_partkey l_partkey}]}
-                [:rename {:columns {_id p_partkey}} [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id {p_name (like p_name "%green%")}]}]]
+                [:project {:projections [{p_partkey _id} p_name]}
+                 [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id {p_name (like p_name "%green%")}]}]]
                 [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_extendedprice l_discount l_suppkey l_partkey l_quantity]}]]
                [:scan {:db-name "xtdb", :table #xt/table partsupp, :columns [ps_partkey ps_suppkey ps_supplycost]}]]
-              [:rename {:columns {_id s_suppkey}} [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey]}]]]
-             [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_orderdate]}]]]
-            [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name]}]]]]]]]
+              [:project {:projections [{s_suppkey _id} s_nationkey]}
+               [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey]}]]]
+             [:project {:projections [{o_orderkey _id} o_orderdate]}
+              [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_orderdate]}]]]
+            [:project {:projections [{n_nationkey _id} n_name]}
+             [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name]}]]]]]]
       #_(with-params {:color "green"})))
 
 (def q10-returned-item-reporting
@@ -213,12 +244,15 @@
            [:join {:conditions [{c_nationkey n_nationkey}]}
             [:join {:conditions [{o_orderkey l_orderkey}]}
              [:join {:conditions [{c_custkey o_custkey}]}
-              [:rename {:columns {_id c_custkey}} [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_name c_acctbal c_address c_phone c_comment c_nationkey]}]]
-              [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey
+              [:project {:projections [{c_custkey _id} c_name c_acctbal c_address c_phone c_comment c_nationkey]}
+               [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_name c_acctbal c_address c_phone c_comment c_nationkey]}]]
+              [:project {:projections [{o_orderkey _id} o_custkey o_orderdate]}
+               [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey
                  {o_orderdate (and (>= o_orderdate ?start_date)
                                    (< o_orderdate ?end_date))}]}]]]
              [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey {l_returnflag (== l_returnflag "R")} l_extendedprice l_discount]}]]
-            [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name]}]]]]]]]
+            [:project {:projections [{n_nationkey _id} n_name]}
+             [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id n_name]}]]]]]]]
       (with-args {:start-date (LocalDate/parse "1993-10-01")
                   :end-date (LocalDate/parse "1994-01-01")})))
 
@@ -227,8 +261,10 @@
         [:project {:projections [ps_partkey {value (* ps_supplycost ps_availqty)}]}
          [:join {:conditions [{s_suppkey ps_suppkey}]}
           [:join {:conditions [{n_nationkey s_nationkey}]}
-           [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id {n_name (== n_name ?nation)}]}]]
-           [:rename {:columns {_id s_suppkey}} [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey]}]]]
+           [:project {:projections [{n_nationkey _id} n_name]}
+            [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id {n_name (== n_name ?nation)}]}]]
+           [:project {:projections [{s_suppkey _id} s_nationkey]}
+            [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_nationkey]}]]]
           [:scan {:db-name "xtdb", :table #xt/table partsupp, :columns [ps_partkey ps_suppkey ps_supplycost ps_availqty]}]]]
         [:sort {:order-specs [[value {:direction :desc}]]}
          [:project {:projections [ps_partkey value]}
@@ -256,7 +292,8 @@
                                                1
                                                0)}]}
           [:join {:conditions [{o_orderkey l_orderkey}]}
-           [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_orderpriority]}]]
+           [:project {:projections [{o_orderkey _id} o_orderpriority]}
+            [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_orderpriority]}]]
            [:select {:conjuncts [(< l_commitdate l_receiptdate)
                                  (< l_shipdate l_commitdate)]}
             [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_commitdate l_shipdate
@@ -274,8 +311,10 @@
         [:group-by {:columns [c_count {custdist (row-count)}]}
          [:group-by {:columns [c_custkey {c_count (count o_comment)}]}
           [:left-outer-join {:conditions [{c_custkey o_custkey}]}
-           [:rename {:columns {_id c_custkey}} [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id]}]]
-           [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id {o_comment (not (like o_comment "%special%requests%"))} o_custkey]}]]]]]]
+           [:project {:projections [{c_custkey _id}]}
+            [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id]}]]
+           [:project {:projections [{o_orderkey _id} o_comment o_custkey]}
+            [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id {o_comment (not (like o_comment "%special%requests%"))} o_custkey]}]]]]]]
       #_(with-params {:word1 "special"
                       :word2 "requests"})))
 
@@ -288,7 +327,8 @@
                                                       0.0)}
                                   {disc_price (* l_extendedprice (- 1 l_discount))}]}
           [:join {:conditions [{p_partkey l_partkey}]}
-           [:rename {:columns {_id p_partkey}} [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id p_type]}]]
+           [:project {:projections [{p_partkey _id} p_type]}
+            [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id p_type]}]]
            [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_partkey l_extendedprice l_discount
              {l_shipdate (and (>= l_shipdate ?start_date)
                               (< l_shipdate ?end_date))}]}]]]]]
@@ -298,15 +338,16 @@
 (def q15-top-supplier
   (-> '[:let {:binding-sym Revenue}
         [:group-by {:columns [supplier_no {total_revenue (sum disc_price)}]}
-         [:rename {:columns {l_suppkey supplier_no}} [:project {:projections [l_suppkey {disc_price (* l_extendedprice (- 1 l_discount))}]}
+         [:project {:projections [{supplier_no l_suppkey} {disc_price (* l_extendedprice (- 1 l_discount))}]}
            [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_suppkey l_extendedprice l_discount
              {l_shipdate (and (>= l_shipdate ?start_date)
-                              (< l_shipdate ?end_date))}]}]]]]
+                              (< l_shipdate ?end_date))}]}]]]
         [:project {:projections [s_suppkey s_name s_address s_phone total_revenue]}
          [:join {:conditions [{total_revenue max_total_revenue}]}
           [:join {:conditions [{supplier_no s_suppkey}]}
            [:relation {:cte-id Revenue :col-names [supplier_no total_revenue]}]
-           [:rename {:columns {_id s_suppkey}} [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_name s_address s_phone]}]]]
+           [:project {:projections [{s_suppkey _id} s_name s_address s_phone]}
+            [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_name s_address s_phone]}]]]
           [:group-by {:columns [{max_total_revenue (max total_revenue)}]}
            [:relation {:cte-id Revenue :col-names [supplier_no total_revenue]}]]]]]
       (with-args {:start-date (LocalDate/parse "1996-01-01")
@@ -319,11 +360,13 @@
           [:project {:projections [p_brand p_type p_size ps_suppkey]}
            [:join {:conditions [{p_partkey ps_partkey}]}
             [:semi-join {:conditions [{p_size p_size}]}
-             [:rename {:columns {_id p_partkey}} [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id {p_brand (<> p_brand ?brand)} {p_type (not (like p_type "MEDIUM POLISHED%"))} p_size]}]]
+             [:project {:projections [{p_partkey _id} p_brand p_type p_size]}
+              [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id {p_brand (<> p_brand ?brand)} {p_type (not (like p_type "MEDIUM POLISHED%"))} p_size]}]]
              [:table {:param ?sizes}]]
             [:anti-join {:conditions [{ps_suppkey s_suppkey}]}
              [:scan {:db-name "xtdb", :table #xt/table partsupp, :columns [ps_partkey ps_suppkey]}]
-             [:rename {:columns {_id s_suppkey}} [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id {s_comment (like s_comment "%Customer%Complaints%")}]}]]]]]]]]
+             [:project {:projections [{s_suppkey _id} s_comment]}
+              [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id {s_comment (like s_comment "%Customer%Complaints%")}]}]]]]]]]]
       (with-args {:brand "Brand#45"
                   ;; :type "MEDIUM POLISHED%"
 
@@ -340,7 +383,8 @@
   (-> '[:project {:projections [{avg_yearly (/ sum_extendedprice 7)}]}
         [:group-by {:columns [{sum_extendedprice (sum l_extendedprice)}]}
          [:join {:conditions [{p_partkey l_partkey} (< l_quantity small_avg_qty)]}
-          [:rename {:columns {_id p_partkey}} [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id {p_brand (== p_brand ?brand)} {p_container (== p_container ?container)}]}]]
+          [:project {:projections [{p_partkey _id} p_brand p_container]}
+           [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id {p_brand (== p_brand ?brand)} {p_container (== p_container ?container)}]}]]
           [:join {:conditions [{l_partkey l_partkey}]}
            [:project {:projections [l_partkey {small_avg_qty (* 0.2 avg_qty)}]}
             [:group-by {:columns [l_partkey {avg_qty (avg l_quantity)}]}
@@ -356,11 +400,13 @@
           [:join {:conditions [{o_orderkey l_orderkey}]}
            [:join {:conditions [{o_custkey c_custkey}]}
             [:semi-join {:conditions [{o_orderkey l_orderkey}]}
-             [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey o_orderdate o_totalprice]}]]
+             [:project {:projections [{o_orderkey _id} o_custkey o_orderdate o_totalprice]}
+              [:scan {:db-name "xtdb", :table #xt/table orders, :columns [_id o_custkey o_orderdate o_totalprice]}]]
              [:select {:conjuncts [(> sum_qty ?qty)]}
               [:group-by {:columns [l_orderkey {sum_qty (sum l_quantity)}]}
                [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_quantity]}]]]]
-            [:rename {:columns {_id c_custkey}} [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_name]}]]]
+            [:project {:projections [{c_custkey _id} c_name]}
+             [:scan {:db-name "xtdb", :table #xt/table customer, :columns [_id c_name]}]]]
            [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_orderkey l_quantity]}]]]]]
       (with-args {:qty 300})))
 
@@ -395,7 +441,8 @@
                                         (>= p_size 1)
                                         (<= p_size 15)))]}
           [:join {:conditions [{p_partkey l_partkey}]}
-           [:rename {:columns {_id p_partkey}} [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id p_brand p_container p_size]}]]
+           [:project {:projections [{p_partkey _id} p_brand p_container p_size]}
+            [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id p_brand p_container p_size]}]]
            [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_partkey l_extendedprice l_discount l_quantity
              {l_shipmode (or (== l_shipmode "AIR") (== l_shipmode "AIR REG"))}
              {l_shipinstruct (== l_shipinstruct "DELIVER IN PERSON")}]}]]]]]
@@ -407,12 +454,15 @@
         [:project {:projections [s_name s_address]}
          [:semi-join {:conditions [{s_suppkey ps_suppkey}]}
           [:join {:conditions [{n_nationkey s_nationkey}]}
-           [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id {n_name (== n_name ?nation)}]}]]
-           [:rename {:columns {_id s_suppkey}} [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_name s_address s_nationkey]}]]]
+           [:project {:projections [{n_nationkey _id} n_name]}
+            [:scan {:db-name "xtdb", :table #xt/table nation, :columns [_id {n_name (== n_name ?nation)}]}]]
+           [:project {:projections [{s_suppkey _id} s_name s_address s_nationkey]}
+            [:scan {:db-name "xtdb", :table #xt/table supplier, :columns [_id s_name s_address s_nationkey]}]]]
           [:join {:conditions [{ps_partkey l_partkey} {ps_suppkey l_suppkey} (> ps_availqty sum_qty)]}
            [:semi-join {:conditions [{ps_partkey p_partkey}]}
             [:scan {:db-name "xtdb", :table #xt/table partsupp, :columns [ps_suppkey ps_partkey ps_availqty]}]
-            [:rename {:columns {_id p_partkey}} [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id {p_name (like p_name "forest%")}]}]]]
+            [:project {:projections [{p_partkey _id} p_name]}
+             [:scan {:db-name "xtdb", :table #xt/table part, :columns [_id {p_name (like p_name "forest%")}]}]]]
            [:project {:projections [l_partkey l_suppkey {sum_qty (* 0.5 sum_qty)}]}
             [:group-by {:columns [l_partkey l_suppkey {sum_qty (sum l_quantity)}]}
              [:scan {:db-name "xtdb", :table #xt/table lineitem, :columns [l_partkey l_suppkey l_quantity
@@ -430,10 +480,13 @@
           [:join {:conditions [{l1/l_orderkey o_orderkey}]}
            [:rename {:prefix l1} [:select {:conjuncts [(> l_receiptdate l_commitdate)]}
              [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table lineitem, :columns [l_orderkey l_suppkey l_receiptdate l_commitdate]}]]]
-           [:rename {:columns {_id o_orderkey}} [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table orders, :columns [_id {o_orderstatus (== o_orderstatus "F")}]}]]]
+           [:project {:projections [{o_orderkey _id} o_orderstatus]}
+            [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table orders, :columns [_id {o_orderstatus (== o_orderstatus "F")}]}]]]
           [:semi-join {:conditions [{s_nationkey n_nationkey}]}
-           [:rename {:columns {_id s_suppkey}} [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table supplier, :columns [_id s_nationkey s_name]}]]
-           [:rename {:columns {_id n_nationkey}} [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table nation, :columns [_id {n_name (== n_name ?nation)}]}]]]]
+           [:project {:projections [{s_suppkey _id} s_nationkey s_name]}
+            [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table supplier, :columns [_id s_nationkey s_name]}]]
+           [:project {:projections [{n_nationkey _id} n_name]}
+            [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table nation, :columns [_id {n_name (== n_name ?nation)}]}]]]]
          [:rename {:prefix l2} [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table lineitem, :columns [l_orderkey l_suppkey]}]]]
         [:sort {:limit 100}
          [:sort {:order-specs [[numwait {:direction :desc}] [s_name]]}
@@ -452,7 +505,8 @@
   (-> '[:let {:binding-sym Customer}
         [:semi-join {:conditions [{cntrycode cntrycode}]}
          [:project {:projections [c_custkey {cntrycode (substring c_phone 1 2)} c_acctbal]}
-          [:rename {:columns {_id c_custkey}} [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table customer, :columns [_id c_phone c_acctbal]}]]]
+          [:project {:projections [{c_custkey _id} c_phone c_acctbal]}
+           [:scan {:db-name "xtdb", :for-valid-time [:at :now], :table #xt/table customer, :columns [_id c_phone c_acctbal]}]]]
          [:table {:param ?cntrycodes}]]
         [:sort {:order-specs [[cntrycode]]}
          [:group-by {:columns [cntrycode {numcust (row-count)} {totacctbal (sum c_acctbal)}]}
