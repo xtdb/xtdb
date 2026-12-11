@@ -8,7 +8,7 @@
   (:import [clojure.lang MapEntry]
            [java.time Instant LocalDate ZoneOffset]
            (xtdb.log.proto TemporalMetadata TrieDetails TrieMetadata)
-           (xtdb.segment Segment$PageMeta)
+           (xtdb.segment PageSelection Segment$PageMeta)
            (xtdb.trie TrieCatalog TrieCatalog$State)))
 
 (s/def ::level int?)
@@ -341,7 +341,7 @@
 (defrecord CatalogEntry [^LocalDate recency ^TrieMetadata trie-metadata]
   Segment$PageMeta
   ;; `testMetadata` is the content predicate; trie-level catalogue entries don't carry one,
-  ;; so this is always true. Recency is enforced by `filter-pages` via `getRecency`.
+  ;; so this is always true. Recency is enforced by `PageSelection` via `getRecency`.
   (testMetadata [_] true)
 
   (getRecency [_]
@@ -356,9 +356,8 @@
     (or (some-> trie-metadata .getTemporalMetadata)
         no-temporal-metadata)))
 
-(defn filter-tries [tries opts]
-  (-> (map map->CatalogEntry tries)
-      (trie/filter-pages opts)))
+(defn filter-tries [tries ^PageSelection page-selection]
+  (.select page-selection (mapv map->CatalogEntry tries)))
 
 (defn <-trie-metadata [^TrieMetadata trie-metadata]
   (when (and trie-metadata (.hasTemporalMetadata trie-metadata))

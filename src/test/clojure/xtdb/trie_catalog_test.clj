@@ -21,6 +21,7 @@
            (xtdb.table TableSlug)
            (xtdb.catalog TableCatalog)
            (xtdb.database DatabasePartition PartitionState PartitionValue)
+           (xtdb.segment PageSelection)
            (xtdb.trie TrieCatalog$State)
            (xtdb.api TableRef)))
 
@@ -83,9 +84,9 @@
                                                       (.build))})))
        trie-keys))
 
-(defn- filter-tries [trie-keys opts]
+(defn- filter-tries [trie-keys {:keys [query-bounds projects-temporal-cols? clamp-valid-time?]}]
   (-> (apply apply-filter-msgs trie-keys)
-      (cat/filter-tries opts)
+      (cat/filter-tries (PageSelection. query-bounds (boolean projects-temporal-cols?) (boolean clamp-valid-time?)))
       (->> (into #{} (map :trie-key)))))
 
 (t/deftest earilier-recency-files-can-effect-splitting-in-later-buckets-4097

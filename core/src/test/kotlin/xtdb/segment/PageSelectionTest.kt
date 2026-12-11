@@ -1,0 +1,364 @@
+package xtdb.segment
+
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+import xtdb.log.proto.TemporalMetadata
+import xtdb.time.InstantUtil.asMicros
+import xtdb.util.TemporalBounds
+import xtdb.util.TemporalDimension
+import java.time.Instant
+
+class PageSelectionTest {
+
+    private class TestPage(
+        val id: Int,
+        private val contentMatches: Boolean,
+        minValidFrom: Long, maxValidTo: Long,
+        minSystemFrom: Long = minValidFrom, maxSystemFrom: Long = minSystemFrom,
+        override val recency: Long = Long.MAX_VALUE,
+    ) : Segment.PageMeta<Unit> {
+        override val page get() = error("no data page")
+
+        override val temporalMetadata: TemporalMetadata =
+            TemporalMetadata.newBuilder()
+                .setMinValidFrom(minValidFrom).setMaxValidTo(maxValidTo)
+                .setMinSystemFrom(minSystemFrom).setMaxSystemFrom(maxSystemFrom)
+                .build()
+
+        override fun testMetadata() = contentMatches
+    }
+
+    private fun bounds(vfMin: Long, vtMax: Long, sfMin: Long = vfMin, stMax: Long = Long.MAX_VALUE) =
+        TemporalBounds(TemporalDimension(vfMin, vtMax), TemporalDimension(sfMin, stMax))
+
+    private fun select(
+        pages: List<TestPage>, queryBounds: TemporalBounds,
+        projectsTemporalCols: Boolean, clampValidTime: Boolean = false,
+    ) = PageSelection(queryBounds, projectsTemporalCols, clampValidTime).select(pages).map { it.id }
+
+    private val sf1 = 20200L
+    private val sf2 = 20210L
+    private val sf3 = 20220L
+
+    private val vt0 = 20200L
+    private val vt1 = 20210L
+    private val vt2 = 20220L
+    private val vt3 = 20230L
+
+    private val unboundedQuery = bounds(vt0, Long.MAX_VALUE, sf1)
+
+    @Test
+    fun `an older non-matching page is taken only where it overlaps the emit page`() {
+        assertEquals(
+            setOf(1),
+            select(
+                listOf(TestPage(0, false, vt0, vt3, sf1, sf2 - 1), TestPage(1, true, vt1, vt2, sf2, sf2)),
+                unboundedQuery, projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1. Page 0 system from strictly before page 1."
+        )
+
+        assertEquals(
+            setOf(0, 1),
+            select(
+                listOf(TestPage(0, false, vt0, vt1 + 1, sf1, sf2), TestPage(1, true, vt1, vt2, sf2, sf2)),
+                unboundedQuery, projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1. Page 0 system from overlaps."
+        )
+
+        assertEquals(
+            setOf(1),
+            select(
+                listOf(TestPage(0, false, vt0, vt1, sf1, sf2 + 1), TestPage(1, true, vt1, vt2, sf2, sf2)),
+                unboundedQuery, projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1. Page 0 valid-time strictly before page 1."
+        )
+
+        assertEquals(
+            setOf(0, 1),
+            select(
+                listOf(TestPage(0, false, vt0, vt1 + 1, sf1, sf2 + 1), TestPage(1, true, vt1, vt2, sf2, sf2)),
+                unboundedQuery, projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1. Page 0 valid-time overlaps."
+        )
+    }
+
+    @Test
+    fun `an older page overlapping the emit page is taken even where the query's bounds don't touch it`() {
+        assertEquals(
+            setOf(0, 1),
+            select(
+                listOf(TestPage(0, false, vt0, vt2, sf1, sf2), TestPage(1, true, vt1, vt2, sf2, sf2)),
+                bounds(vt0, Long.MAX_VALUE, sf2 + 1), projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1. Page 0 system from overlaps. Query system-time bounds don't touch page 0"
+        )
+
+        assertEquals(
+            setOf(0, 1),
+            select(
+                listOf(TestPage(0, false, vt0, vt1, sf1, sf2 + 1), TestPage(1, true, vt1 - 1, vt2, sf2, sf2)),
+                bounds(vt1 + 1, Long.MAX_VALUE, sf1), projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1. Page 0 valid-time overlaps. Query valid-time bounds don't touch page 0"
+        )
+    }
+
+    @Test
+    fun `a newer non-matching page is taken where it overlaps the emit page and the query doesn't bound system time`() {
+        assertEquals(
+            setOf(1),
+            select(
+                listOf(TestPage(1, true, vt1, vt2, sf2, sf2), TestPage(2, false, vt2, vt3, sf3, sf3)),
+                unboundedQuery, projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1. Page 2 doesn't overlap in valid-time"
+        )
+
+        assertEquals(
+            setOf(1, 2),
+            select(
+                listOf(TestPage(1, true, vt1, vt2 + 1, sf2, sf2), TestPage(2, false, vt2, vt3, sf3, sf3)),
+                unboundedQuery, projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1. Page 2 overlaps in valid-time"
+        )
+
+        assertEquals(
+            setOf(1, 2),
+            select(
+                listOf(TestPage(1, true, vt1, vt2 + 1, sf2, sf2), TestPage(2, false, vt2, vt3 + 1, sf3, sf3)),
+                unboundedQuery, projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1. Page 2 can bound page 1 and we can't filter newer pages (no constraints on query system-time)."
+        )
+    }
+
+    @Test
+    fun `a newer non-matching page is dropped by the query's bounds or by what it projects`() {
+        assertEquals(
+            setOf(1, 2),
+            select(
+                listOf(TestPage(1, true, vt1, vt2 + 1, sf2, sf2), TestPage(2, false, vt2, vt3, sf3, sf3)),
+                bounds(vt1, vt2 - 1, sf1), projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1 and page 2. Page 2 is constrain-only — kept because the query projects temporal cols."
+        )
+
+        assertEquals(
+            setOf(1),
+            select(
+                listOf(TestPage(1, true, vt1, vt2 + 1, sf2, sf2), TestPage(2, false, vt2, vt3, sf3, sf3)),
+                bounds(vt1, vt2 - 1, sf1), projectsTemporalCols = false
+            ).toSet(),
+            "Take page 1 only. Page 2 is constrain-only — dropped because the query projects no temporal col."
+        )
+
+        assertEquals(
+            setOf(1),
+            select(
+                listOf(TestPage(1, true, vt1, vt2 + 1, sf2, sf3), TestPage(2, false, vt2, vt3 + 1, sf3, sf3)),
+                bounds(vt0, Long.MAX_VALUE, sf1, sf3), projectsTemporalCols = true
+            ).toSet(),
+            "Take page 1. Page 2 can bound page 1 and we can filter newer pages because of query system-time constraints."
+        )
+    }
+
+    @Test
+    fun `every page is taken where later pages bound the emit page's valid time`() {
+        assertEquals(
+            setOf(0, 1, 2),
+            select(
+                listOf(
+                    TestPage(0, true, vt0, Long.MAX_VALUE, sf1, sf1),
+                    TestPage(1, false, vt1, vt2, sf2, sf2),
+                    TestPage(2, false, vt2, vt3, sf3, sf3),
+                ),
+                TemporalBounds(), projectsTemporalCols = true
+            ).toSet()
+        )
+    }
+
+    private fun micros(date: String) = Instant.parse("${date}T00:00:00Z").asMicros
+
+    private val micros2018 = micros("2018-01-01")
+    private val micros2019 = micros("2019-01-01")
+    private val micros2020 = micros("2020-01-01")
+    private val micros2021 = micros("2021-01-01")
+    private val micros2022 = micros("2022-01-01")
+    private val micros2023 = micros("2023-01-01")
+
+    private fun selectByValidTime(validTimes: List<Pair<Long, Long>>, queryBounds: TemporalBounds) =
+        select(
+            validTimes.mapIndexed { id, (minVf, maxVt) -> TestPage(id, true, minVf, maxVt) },
+            queryBounds, projectsTemporalCols = true
+        )
+
+    @Test
+    fun `pages disjoint in valid time are selected by the query's valid time`() {
+        val pages = listOf(
+            2018L to micros2019,
+            micros2019 to micros2020,
+            micros2020 to micros2021,
+            micros2021 to micros2022,
+            micros2022 to Long.MAX_VALUE,
+        )
+
+        assertEquals(listOf(2), selectByValidTime(pages, bounds(micros2020, micros2021, micros2020, micros2020 + 1)), "only 2020")
+
+        assertEquals(
+            listOf(1, 2), selectByValidTime(pages, bounds(micros2020 - 1, micros2021, micros2020, micros2020 + 1)),
+            "end of 2019 + 2020"
+        )
+
+        assertEquals(
+            listOf(2), selectByValidTime(pages, bounds(micros2020, micros2021 + 1, micros2020, micros2020 + 1)),
+            "2020 + start of 2021 + system time bounds"
+        )
+
+        assertEquals(
+            listOf(1, 2, 3),
+            selectByValidTime(pages, TemporalBounds(TemporalDimension(micros2020 - 1, micros2021 + 1), TemporalDimension())),
+            "end of 2019 + 2020 + start of 2021 + no system time bounds"
+        )
+
+        assertEquals(listOf(0, 1, 2, 3, 4), selectByValidTime(pages, TemporalBounds()), "no bounds")
+    }
+
+    @Test
+    fun `a retrospective update to the current page is selected with it`() {
+        val pages = listOf(
+            micros2018 to micros2019,
+            micros2019 to micros2020,
+            micros2020 to micros2021,
+            micros2021 to micros2022,
+            micros2020 to Long.MAX_VALUE,
+        )
+
+        assertEquals(listOf(2, 4), selectByValidTime(pages, bounds(micros2020, micros2021, micros2020, micros2020 + 1)), "only 2020")
+
+        assertEquals(
+            listOf(1, 2, 4), selectByValidTime(pages, bounds(micros2020 - 1, micros2021, micros2020, micros2020 + 1)),
+            "end of 2019 + 2020"
+        )
+
+        assertEquals(
+            listOf(1, 2, 3, 4),
+            selectByValidTime(pages, TemporalBounds(TemporalDimension(micros2020 - 1, micros2021 + 1), TemporalDimension())),
+            "end of 2019 + 2020 + start of 2021 + no system time bounds"
+        )
+
+        assertEquals(
+            listOf(2, 4), selectByValidTime(pages, bounds(micros2020, micros2021 + 1, micros2020, micros2020 + 1)),
+            "2020 + start of 2021 + system time bounds"
+        )
+
+        assertEquals(listOf(0, 1, 2, 3, 4), selectByValidTime(pages, TemporalBounds()), "no bounds")
+    }
+
+    @Test
+    fun `an emit page unbounded in valid time is selected with every later page that can bound it`() {
+        val pages = listOf(
+            micros2018 to micros2019,
+            micros2019 to micros2020,
+            micros2020 to Long.MAX_VALUE,
+            micros2021 to micros2022,
+            micros2022 to Long.MAX_VALUE,
+        )
+
+        assertEquals(
+            listOf(2, 3, 4), selectByValidTime(pages, bounds(micros2020, micros2021, micros2023, micros2023 + 1)),
+            "2020, but page 3 and 4 can bound page 2"
+        )
+    }
+
+    @Test
+    fun `an emit page is selected with only the later pages that can bound it`() {
+        val pages = listOf(
+            micros2018 to micros2019,
+            micros2019 to micros2020,
+            micros2020 to micros2022,
+            micros2021 to micros2022,
+            micros2022 to Long.MAX_VALUE,
+        )
+
+        assertEquals(
+            listOf(2, 3), selectByValidTime(pages, bounds(micros2020, micros2021, micros2023, micros2023 + 1)),
+            "2020, but only 3 can bound page 2 in 2020"
+        )
+    }
+
+    @Test
+    fun `a page is filtered by its recency`() {
+        assertEquals(
+            listOf(1),
+            select(
+                listOf(
+                    TestPage(1, true, 20251205, Long.MAX_VALUE),
+                    TestPage(2, false, 20250706, Long.MAX_VALUE, 20250707, 20251208, recency = 20250707),
+                ),
+                bounds(20251212, Long.MAX_VALUE), projectsTemporalCols = true
+            )
+        )
+    }
+
+    @Test
+    fun `a page no newer than the query's earliest bound isn't emitted`() {
+        assertEquals(
+            emptyList<Int>(),
+            select(
+                listOf(TestPage(0, true, 20200101, Long.MAX_VALUE, recency = 20250101)),
+                bounds(20260101, 20260101 + 1, 20260101, 20260101 + 1), projectsTemporalCols = true
+            ),
+            "page recency 20250101 fails `min(query.lower) < page.recency` (20260101 ≮ 20250101)"
+        )
+    }
+
+    @Test
+    fun `a constrain-only page is taken only where the query projects the temporal columns, unclamped`() {
+        val pages = listOf(
+            TestPage(0, true, 0, 30, 0, 0),
+            TestPage(1, false, 0, 30, 0, 0),
+            TestPage(2, true, 15, 25, 0, 0),
+        )
+        val queryBounds = bounds(0, 10)
+
+        assertEquals(
+            setOf(0, 1, 2), select(pages, queryBounds, projectsTemporalCols = true).toSet(),
+            "projecting the temporal cols: emit, supersede, and constrain-only all kept"
+        )
+
+        assertEquals(
+            setOf(0, 1), select(pages, queryBounds, projectsTemporalCols = false).toSet(),
+            "projecting no temporal col: emit and supersede kept; constrain-only dropped"
+        )
+
+        assertEquals(
+            setOf(0, 1), select(pages, queryBounds, projectsTemporalCols = true, clampValidTime = true).toSet(),
+            "clamping valid time: constrain-only dropped even though temporal cols are projected — its only contribution would be clamped away"
+        )
+    }
+
+    @Test
+    fun `candidates are kept only for an emit page they can affect`() {
+        val kept = select(
+            listOf(
+                TestPage(0, true, 0, 10, 0, 0),
+                TestPage(1, true, 20, 30, 10, 10),
+                TestPage(2, false, 10, 20, 5, 5),
+                TestPage(3, false, 25, 40, 15, 15),
+                TestPage(4, false, 22, 24, 5, 5),
+                TestPage(5, false, Long.MIN_VALUE, Long.MAX_VALUE, 25, 25),
+            ),
+            bounds(0, 30, 0, 20), projectsTemporalCols = true
+        ).toSet()
+
+        assertFalse(2 in kept, "page 2 lies within the emit pages' envelope, but only touches each emit page")
+        assertTrue(3 in kept, "page 3 overlaps emit page 1 and is newer")
+        assertFalse(4 in kept, "page 4 overlaps emit page 1 but is older than it")
+        assertTrue(5 in kept, "page 5 may hold an erase, after the query's system-time window")
+    }
+}
