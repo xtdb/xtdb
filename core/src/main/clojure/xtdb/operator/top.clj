@@ -1,7 +1,6 @@
 (ns xtdb.operator.top
-  (:import java.util.stream.IntStream
-           (xtdb.api ICursor)
-           xtdb.arrow.RelationReader))
+  (:import (xtdb.api ICursor)
+           (xtdb.arrow RelationReader VectorIndirection$Mask)))
 
 (set! *unchecked-math* :warn-on-boxed)
 
@@ -34,7 +33,7 @@
                                    (set! (.-idx this) (+ old-idx row-count))
 
                                    (when-let [[^long rel-offset, ^long rel-length] (offset+length skip limit old-idx row-count)]
-                                     (.accept c (.select in-rel (.toArray (IntStream/range rel-offset (+ rel-offset rel-length)))))
+                                     (.accept c (.select in-rel (VectorIndirection$Mask/range row-count rel-offset (+ rel-offset rel-length))))
                                      (aset advanced? 0 true)))))))
       (aget advanced? 0)))
 

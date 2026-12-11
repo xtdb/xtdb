@@ -353,4 +353,23 @@ class VectorIndirectionMaskTest {
             mask.toSelection().toList() shouldBe (0 until n).toList()
         }
     }
+
+    @Test
+    fun `range sets exactly its rows, for every start and end either side of each word boundary`() {
+        for (n in listOf(0, 1, 63, 64, 65, 130)) {
+            for (start in 0..n) for (end in start..n) {
+                val mask = Mask.range(n, start, end)
+                mask.rowCount shouldBe n
+                mask.cardinality shouldBe end - start
+                mask.toSelection().toList() shouldBe (start until end).toList()
+            }
+        }
+    }
+
+    @Test
+    fun `range rejects rows outside rowCount, or an end before its start`() {
+        shouldThrow<IllegalArgumentException> { Mask.range(10, -1, 5) }
+        shouldThrow<IllegalArgumentException> { Mask.range(10, 5, 11) }
+        shouldThrow<IllegalArgumentException> { Mask.range(10, 6, 5) }
+    }
 }

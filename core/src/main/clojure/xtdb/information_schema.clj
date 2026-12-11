@@ -662,7 +662,7 @@
           ;;TODO reuse relation selector code from trie cursor
           (InformationSchemaCursor. (util/with-open [col-preds (util/safe-update-vals col-preds #(.open ^SelectionSpec$Factory % allocator schema params))]
                                       (reduce (fn [^RelationReader rel ^SelectionSpec col-pred]
-                                                (.select rel (.toSelection (.select col-pred rel))))
+                                                (.select rel (.select col-pred rel)))
                                               (-> out-rel
                                                   (vr/select-cols (set col-names))
                                                   (vr/with-absent-cols allocator col-names))

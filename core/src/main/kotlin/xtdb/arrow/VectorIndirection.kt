@@ -306,6 +306,25 @@ sealed class VectorIndirection {
             }
 
             /**
+             * The mask over [rowCount] rows that sets rows `start until end`.
+             * @throws IllegalArgumentException unless `0 <= start <= end <= rowCount`.
+             */
+            @JvmStatic
+            fun range(rowCount: Int, start: Int, end: Int): Mask {
+                require(start in 0..end && end <= rowCount) { "rows $start until $end outside 0 until $rowCount" }
+
+                val words = LongArray((rowCount + 63) ushr 6)
+                if (start < end) {
+                    val first = start ushr 6
+                    val last = (end - 1) ushr 6
+                    words.fill(-1L, first, last + 1)
+                    words[first] = words[first] and (-1L shl (start and 63))
+                    words[last] = words[last] and (-1L ushr (63 - ((end - 1) and 63)))
+                }
+                return Mask(words, rowCount)
+            }
+
+            /**
              * Wraps [words] without copying: the caller MUST NOT write to them afterwards.
              *
              * @param words row `i` is bit `i % 64` of word `i / 64`, one word per 64 rows (or part thereof).

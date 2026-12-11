@@ -2757,7 +2757,7 @@
                   (cond
                     (zero? selected) mask
                     (== selected (.getRowCount in-rel)) (select-all in-rel)
-                    :else (.andThen mask (select-all (.select in-rel (.toSelection mask)))))))
+                    :else (.andThen mask (select-all (.select in-rel mask))))))
 
               (close [_]))))))))
 

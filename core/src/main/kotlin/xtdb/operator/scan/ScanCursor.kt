@@ -46,8 +46,8 @@ class ScanCursor(
     private fun RelationReader.maybeSelect(iidPred: SelectionSpec?, path: ByteArray) =
         when (iidPred) {
             null -> this
-            is MultiIidSelector -> select(iidPred.select(al, this, path).toSelection())
-            else -> select(iidPred.select(this).toSelection())
+            is MultiIidSelector -> select(iidPred.select(al, this, path))
+            else -> select(iidPred.select(this))
         }
 
     private val bufferedRels: Queue<RelationReader> = LinkedList()

@@ -217,7 +217,7 @@
   (util/with-open [out-rel (Relation. allocator ^Map (update-keys derived-table-schema str))]
     (.writeRows out-rel (into-array java.util.Map rows))
     (let [out-rel-view (reduce (fn [^RelationReader rel ^SelectionSpec col-pred]
-                                 (.select rel (.toSelection (.select col-pred rel))))
+                                 (.select rel (.select col-pred rel)))
                                (-> out-rel
                                    (vr/select-cols (set col-names))
                                    (vr/with-absent-cols allocator col-names))
