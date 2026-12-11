@@ -168,7 +168,7 @@ class IndirectVectorTest {
             val mask = rowMask(inner.valueCount) { it % 3 != 0 }
             val masked = inner.select(mask) as IndirectVector
 
-            assertEquals(outer.andThen(mask).toSelection().toList(), (masked.sel as Masked).mask.toSelection().toList())
+            assertEquals(outer.andThen(mask).toSelection().toList(), (masked.indirection as Masked).mask.toSelection().toList())
             checkAgrees(al, masked, vec.select(outer.toSelection()).select(mask.toSelection()), "mask over mask")
         }
     }
@@ -181,7 +181,7 @@ class IndirectVectorTest {
             val mask = rowMask(inner.valueCount) { it % 3 != 0 }
             val masked = inner.select(mask) as IndirectVector
 
-            assertEquals(Selected(idxs.filterIndexed { k, _ -> k % 3 != 0 }.toIntArray()), masked.sel)
+            assertEquals(Selected(idxs.filterIndexed { k, _ -> k % 3 != 0 }.toIntArray()), masked.indirection)
             checkAgrees(al, masked, vec.select(idxs).select(mask.toSelection()), "mask over selection")
         }
     }
