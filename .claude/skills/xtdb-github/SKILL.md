@@ -249,6 +249,7 @@ The chalk skills do both of these for you — see [Using chalk](#using-chalk).
 ## When the work lands
 
 When a change reaches `main` — whether you landed it, or you're told it has landed — you MUST run this checklist over the card that carries it.
+With `a-star`, this checklist is XTDB's instructions for a-star's `landed` column: a session running a-star runs it when the card moves there, and any other session when told.
 Landing is usually a human's move, cherry-picking or merging outside your session, so being told is the common trigger, and the checklist runs then rather than waiting for a cleanup you may never be asked to do.
 A card closed without it is what a release audit has to dig out afterwards, as a fix missing from the release notes or a refactor cluttering them.
 
