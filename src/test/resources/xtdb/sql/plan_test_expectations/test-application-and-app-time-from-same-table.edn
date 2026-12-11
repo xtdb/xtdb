@@ -1,5 +1,0 @@
-[:rename {:columns {x1 name}} [:project
-  {:projections [x1]}
-  [:rename {:columns {name x1, _valid_from x2, _valid_to x3}} [:select
-    {:conjuncts [(and (< _valid_from _valid_to) (> _valid_to _valid_from))]}
-    [:scan {:db-name "xtdb", :table foo, :columns [name _valid_from _valid_to]}]]]]]

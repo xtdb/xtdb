@@ -1,3 +1,0 @@
-[:rename {:columns {x3 _column_1}} [:project
-  {:projections [{x3 1}]}
-  [:rename {:columns {bar x1}} [:scan {:db-name "xtdb", :table foo, :for-system-time :all-time, :columns [bar]}]]]]
