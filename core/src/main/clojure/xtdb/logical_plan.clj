@@ -969,6 +969,9 @@
        (filter (comp (partial parameters-referenced-in-relation? dependent-relation) hash-set val))
        (into {})))
 
+(defn- columns-disjoint? [independent-relation dependent-columns]
+  (not-any? (set (relation-columns independent-relation)) dependent-columns))
+
 (def ^:dynamic *gensym* gensym)
 
 (defn gen-row-number []
@@ -976,37 +979,40 @@
 
 (defn- decorrelate-group-by-apply [post-group-by-projection group-by-columns
                                    apply-mode columns independent-relation dependent-relation]
-  (let [independent-projection (relation-columns independent-relation)
-        smap (set/map-invert columns)
-        row-number-sym (gen-row-number)
-        columns (remove-unused-correlated-columns columns dependent-relation)
-        post-group-by-projection (remove symbol? post-group-by-projection)
-        row-count? #(and (seq? %) (= 'row-count (first %)))
-        count-star? (seq (filter (comp row-count? val first) group-by-columns))
-        dep-countable-sym (symbol (str "_" (*gensym* "dep_countable")))]
-    (cond->> [:group-by {:columns (vec
-                                   (concat
-                                    independent-projection
-                                    [row-number-sym]
-                                    (w/postwalk-replace smap
-                                                        (if count-star?
-                                                          (map #(let [[col agg] (first %)]
-                                                                  (if (row-count? agg)
-                                                                    {col (list* 'count dep-countable-sym (rest agg))}
-                                                                    %))
-                                                               group-by-columns)
-                                                          group-by-columns))))}
-              [:apply (->apply-opts {:mode apply-mode, :columns columns})
-               [:map {:projections [{row-number-sym '(row-number)}]}
-                independent-relation]
-               (if count-star?
-                 [:map {:projections [{dep-countable-sym 1}]}
-                  dependent-relation]
-                 dependent-relation)]]
-      (not-empty post-group-by-projection)
-      (conj [:map {:projections (vec (w/postwalk-replace
-                                          smap
-                                          post-group-by-projection))}]))))
+  (when (columns-disjoint? independent-relation
+                           (concat (relation-columns dependent-relation)
+                                   (map ->projected-column group-by-columns)))
+    (let [independent-projection (relation-columns independent-relation)
+          smap (set/map-invert columns)
+          row-number-sym (gen-row-number)
+          columns (remove-unused-correlated-columns columns dependent-relation)
+          post-group-by-projection (remove symbol? post-group-by-projection)
+          row-count? #(and (seq? %) (= 'row-count (first %)))
+          count-star? (seq (filter (comp row-count? val first) group-by-columns))
+          dep-countable-sym (symbol (str "_" (*gensym* "dep_countable")))]
+      (cond->> [:group-by {:columns (vec
+                                     (concat
+                                      independent-projection
+                                      [row-number-sym]
+                                      (w/postwalk-replace smap
+                                                          (if count-star?
+                                                            (map #(let [[col agg] (first %)]
+                                                                    (if (row-count? agg)
+                                                                      {col (list* 'count dep-countable-sym (rest agg))}
+                                                                      %))
+                                                                 group-by-columns)
+                                                            group-by-columns))))}
+                [:apply (->apply-opts {:mode apply-mode, :columns columns})
+                 [:map {:projections [{row-number-sym '(row-number)}]}
+                  independent-relation]
+                 (if count-star?
+                   [:map {:projections [{dep-countable-sym 1}]}
+                    dependent-relation]
+                   dependent-relation)]]
+        (not-empty post-group-by-projection)
+        (conj [:map {:projections (vec (w/postwalk-replace
+                                            smap
+                                            post-group-by-projection))}])))))
 
 (defn- decorrelate-apply-rule-1
   "R A⊗ E = R ⊗true E
@@ -1097,7 +1103,8 @@
     (let [{:keys [conjuncts]} select-opts
           {:keys [mode columns mark-join-projection]} opts
           [correlated stay] (split-conjuncts correlated? conjuncts)]
-      (when (seq correlated)
+      (when (and (seq correlated)
+                 (columns-disjoint? independent-relation (relation-columns dependent-relation)))
         (when-not (parameters-referenced-in-relation?
                     dependent-relation
                     (vals columns))
@@ -1117,7 +1124,8 @@
     ;;=>
     (let [{:keys [conjuncts]} select-opts
           {:keys [mode columns]} opts]
-      (when (= mode :cross-join)
+      (when (and (= mode :cross-join)
+                 (columns-disjoint? independent-relation (relation-columns dependent-relation)))
         (let [[correlated stay] (split-conjuncts correlated? conjuncts)]
           (when (seq correlated)
             (->select (w/postwalk-replace (set/map-invert columns) correlated)
@@ -1133,7 +1141,8 @@
     ;;=>
     (let [{:keys [mode columns]} opts
           {:keys [projections]} project-opts]
-      (when (= mode :cross-join)
+      (when (and (= mode :cross-join)
+                 (columns-disjoint? independent-relation (relation-columns dependent-relation)))
         [:project {:projections (vec (concat (relation-columns independent-relation)
                                              (w/postwalk-replace (set/map-invert columns) projections)))}
          (let [columns (remove-unused-correlated-columns columns dependent-relation)]
