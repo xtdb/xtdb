@@ -10,7 +10,7 @@ import xtdb.arrow.RelationReader
 import xtdb.operator.SelectionSpec
 import xtdb.operator.scan.BitemporalConsumer.RelBuilder
 import xtdb.segment.MergePlan
-import xtdb.segment.MergeTask
+import xtdb.segment.MergeWalk
 import xtdb.segment.Segment
 import xtdb.trie.ColumnName
 import xtdb.trie.EventRowPointer
@@ -27,12 +27,10 @@ class ScanCursor(
     private val temporalBounds: TemporalBounds, private val clampValidTime: Boolean,
 
     private val ownedSegments: List<Segment<*>>,
-    mergePlan: MergePlan?,
+    private val mergePlan: MergePlan,
 
     private val metrics: ScanMetrics
 ) : ICursor {
-
-    private val mergeTasks = mergePlan?.tasks() ?: Collections.emptyIterator()
 
     override val cursorType get() = "scan"
     override val childCursors get() = emptyList<ICursor>()
@@ -67,20 +65,9 @@ class ScanCursor(
         }
     }
 
-    private val openPages = IdentityHashMap<Segment.Page<*>, OpenPage>()
-
-    private fun open(pages: List<Segment.Page<*>>): List<OpenPage> {
-        val unopened = pages.filterNot { it in openPages }
-
-        // we're not in coroutine land here, so it's a good boundary for runBlocking
-        val loaded = runBlocking { unopened.map { async { it.loadDataPage(al) } }.awaitAll() }
-
-        for ((page, rel) in unopened.zip(loaded)) {
-            val selected = rel.maybeSelect(colPreds["_iid"], page.path)
-            openPages[page] = OpenPage(rel.rowCount, selected)
-        }
-
-        return pages.map { openPages.getValue(it) }
+    private val walk = mergePlan.walk { page ->
+        val rel = page.loadDataPage(al)
+        OpenPage(rel.rowCount, rel.maybeSelect(colPreds["_iid"], page.path))
     }
 
     private fun emitPage(page: OpenPage) {
@@ -89,51 +76,47 @@ class ScanCursor(
             ?.let { bufferedRels.add(it.openSlice(al)) }
     }
 
-    private fun bufferTask(task: MergeTask) {
-        task.use {
-            val resolver = openResolver()
-            val pages = open(task.pages)
+    private fun bufferTask(task: MergeWalk.Step.Task<OpenPage>) {
+        metrics.addPages(task.skippedPageCount.toLong(), task.pages.size.toLong())
 
-            // rows physically read off the pages we loaded — the scan's throughput denominator,
-            // before iid-selection and bitemporal resolution whittle them down to the emitted rows
-            metrics.addRowsRead(pages.sumOf { it.loadedRowCount.toLong() })
+        if (task.pages.isEmpty()) return
 
-            val pointers = pages.mapIndexedNotNull { idx, page ->
-                EventRowPointer(page.rel, task.path).takeIf { it.isValid() }?.let { LeafPointer(it, idx) }
-            }
+        val resolver = openResolver()
 
-            val merge = EntityMerge(pointers)
-            val out = BitemporalConsumer(pages.map { it.out })
+        // we're not in coroutine land here, so it's a good boundary for runBlocking
+        val pages = runBlocking { task.pages.map { async { it.open() } }.awaitAll() }
 
-            while (merge.nextEntity())
-                resolver.resolveEntity(merge, out)
+        // rows physically read off the pages we loaded — the scan's throughput denominator,
+        // before iid-selection and bitemporal resolution whittle them down to the emitted rows
+        metrics.addRowsRead(pages.sumOf { it.loadedRowCount.toLong() })
 
-            for (page in task.lastUsedPages)
-                openPages.remove(page)!!.use { emitPage(it) }
+        val pointers = pages.mapIndexedNotNull { idx, page ->
+            EventRowPointer(page.rel, task.path).takeIf { it.isValid() }?.let { LeafPointer(it, idx) }
         }
+
+        val merge = EntityMerge(pointers)
+        val out = BitemporalConsumer(pages.map { it.out })
+
+        while (merge.nextEntity())
+            resolver.resolveEntity(merge, out)
     }
 
     override fun tryAdvance(c: Consumer<in RelationReader>): Boolean {
-        bufferedRels.poll()?.use {
-            c.accept(it)
-            return true
-        }
-
-        while (mergeTasks.hasNext()) {
-            bufferTask(mergeTasks.next())
-
+        while (true) {
             bufferedRels.poll()?.use {
                 c.accept(it)
                 return true
             }
-        }
 
-        return false
+            when (val step = walk.next() ?: return false) {
+                is MergeWalk.Step.Task -> bufferTask(step)
+                is MergeWalk.Step.Release -> step.use { it.states.forEach(::emitPage) }
+            }
+        }
     }
 
     override fun close() {
-        (bufferedRels + openPages.values + ownedSegments + colPreds.values).closeAll()
+        (bufferedRels + listOf(walk, mergePlan) + ownedSegments + colPreds.values).closeAll()
         bufferedRels.clear()
-        openPages.clear()
     }
 }

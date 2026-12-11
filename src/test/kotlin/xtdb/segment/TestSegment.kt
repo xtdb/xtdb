@@ -22,13 +22,22 @@ class TestSegment(val name: String, val trie: TestTrie, private val closeLog: Mu
 
     private val pages = HashMap<Int, Page>()
 
-    override suspend fun openMetadata() = object : Segment.Metadata<TestTrie.Leaf> {
-        override val trie = this@TestSegment.trie
+    var openMetadataCount = 0
+        private set
 
-        override fun page(leaf: TestTrie.Leaf) = pages.getOrPut(leaf.pageIdx) { Page(name, leaf.pageIdx) }
+    override suspend fun openMetadata(): Segment.Metadata<TestTrie.Leaf> {
+        openMetadataCount++
 
-        override fun testPage(leaf: TestTrie.Leaf) = error("testPage")
-        override fun close() = Unit
+        return object : Segment.Metadata<TestTrie.Leaf> {
+            override val trie = this@TestSegment.trie
+
+            override fun page(leaf: TestTrie.Leaf) = pages.getOrPut(leaf.pageIdx) { Page(name, leaf.pageIdx) }
+
+            override fun testPage(leaf: TestTrie.Leaf) = error("testPage")
+            override fun close() {
+                openMetadataCount--
+            }
+        }
     }
 
     override fun close() = Unit

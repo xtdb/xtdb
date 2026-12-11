@@ -1,36 +1,49 @@
 package xtdb.segment
 
+import kotlinx.coroutines.runBlocking
+import xtdb.util.closeAll
+import xtdb.util.safeMap
+import java.util.function.Predicate
+
 /**
- * The merge tasks for a set of segments, as the tree of IID path prefixes the planner split on.
- * Its [MergeTask] leaves MUST be consumed in [tasks] order — the order [MergeTask.lastUsedPages] is computed for.
+ * The segments' opened metadata, for a [MergeWalk] to walk.
+ * Owns the metadata, so has to be closed once its walks are done, whether or not they reached the end.
  */
-sealed interface MergePlan {
-    class Branch(val children: List<MergePlan>) : MergePlan {
-        init {
-            require(children.isNotEmpty()) { "a merge-plan branch needs at least one child" }
-        }
-    }
+class MergePlan private constructor(
+    private val segMetas: List<Segment.Metadata<*>>,
+    private val pathPred: Predicate<ByteArray>?,
+    private val pageSelection: PageSelection?,
+) : AutoCloseable {
 
     /**
-     * The [MergeTask] leaves, depth first, children in order.
+     * @param openState what a page becomes at the first task that reads it - closed, with the page, when the walk leaves the page's leaf.
      */
-    fun tasks(): Iterator<MergeTask> = object : AbstractIterator<MergeTask>() {
-        private val walk = ArrayDeque<Iterator<MergePlan>>().apply { addLast(listOf(this@MergePlan).iterator()) }
+    fun <S : AutoCloseable> walk(openState: suspend (Segment.Page<*>) -> S) =
+        MergeWalk(segMetas, pathPred, pageSelection, openState)
 
-        override fun computeNext() {
-            while (true) {
-                val siblings = walk.lastOrNull() ?: return done()
+    override fun close() = segMetas.closeAll()
 
-                if (!siblings.hasNext()) {
-                    walk.removeLast()
-                    continue
-                }
+    companion object {
+        @JvmStatic
+        fun openSync(segments: List<Segment<*>>, pathPred: Predicate<ByteArray>?, pageSelection: PageSelection?) =
+            runBlocking { open(segments, pathPred, pageSelection) }
 
-                when (val node = siblings.next()) {
-                    is Branch -> walk.addLast(node.children.iterator())
-                    is MergeTask -> return setNext(node)
-                }
-            }
-        }
+        /**
+         * @param pathPred the IID paths a walk visits; null visits every path.
+         * @param pageSelection which of each task's pages it reads; null reads them all.
+         */
+        suspend fun open(
+            segments: List<Segment<*>>, pathPred: Predicate<ByteArray>?, pageSelection: PageSelection? = null,
+        ): MergePlan =
+            MergePlan(
+                segments
+                    .filter {
+                        val part = it.part
+                        if (part == null || pathPred == null) true
+                        else pathPred.test(part)
+                    }
+                    .safeMap { it.openMetadata() },
+                pathPred, pageSelection,
+            )
     }
 }

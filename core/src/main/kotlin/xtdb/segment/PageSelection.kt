@@ -22,16 +22,23 @@ class PageSelection(
      * The emit pages, in their given order, then the other pages that may affect them, in theirs.
      * Empty if no page is an emit page.
      */
-    fun <P : PageMeta<*>> select(pages: List<P>): List<P> {
+    fun <P : PageMeta<*>> select(pages: List<P>): List<P> = select(pages) { it }
+
+    /**
+     * As [select], over pages that each carry a [PageMeta].
+     */
+    fun <P> select(pages: List<P>, metaOf: (P) -> PageMeta<*>): List<P> {
         val emitPages = mutableListOf<P>()
         val candidates = mutableListOf<Pair<P, PageClass>>()
         var smallestValidFrom = Long.MAX_VALUE
         var smallestSystemFrom = Long.MAX_VALUE
 
         for (page in pages) {
-            when (val pageClass = PageClass.classify(page, queryBounds)) {
+            val meta = metaOf(page)
+
+            when (val pageClass = PageClass.classify(meta, queryBounds)) {
                 EMIT -> {
-                    val tm = page.temporalMetadata
+                    val tm = meta.temporalMetadata
                     emitPages += page
                     smallestValidFrom = minOf(smallestValidFrom, tm.minValidFrom)
                     smallestSystemFrom = minOf(smallestSystemFrom, tm.minSystemFrom)
@@ -48,19 +55,20 @@ class PageSelection(
         fun mayAffectAnEmitPage(tm: TemporalMetadata): Boolean {
             val pageVt = TemporalDimension(tm.minValidFrom, tm.maxValidTo)
             return emitPages.any {
-                val emitTm = it.temporalMetadata
+                val emitTm = metaOf(it).temporalMetadata
                 emitTm.minSystemFrom <= tm.maxSystemFrom && pageVt.intersects(emitTm.minValidFrom, emitTm.maxValidTo)
             }
         }
 
         return emitPages + candidates.mapNotNull { (page, pageClass) ->
-            val tm = page.temporalMetadata
+            val meta = metaOf(page)
+            val tm = meta.temporalMetadata
 
             page.takeIf {
                 smallestSystemFrom <= tm.maxSystemFrom
                         && (tm.mayHoldErase
                         || if (projectsTemporalCols && !clampValidTime)
-                            (page.recency >= smallestValidFrom || page.recency >= smallestSystemFrom) && mayAffectAnEmitPage(tm)
+                            (meta.recency >= smallestValidFrom || meta.recency >= smallestSystemFrom) && mayAffectAnEmitPage(tm)
                         else
                             pageClass == SUPERSEDE)
             }

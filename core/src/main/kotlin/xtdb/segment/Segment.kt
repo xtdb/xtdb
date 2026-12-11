@@ -45,7 +45,7 @@ interface Segment<L> : AutoCloseable {
         suspend fun loadDataPage(al: BufferAllocator): RelationReader
 
         /**
-         * Called once the last [MergeTask] that includes this page has finished with it;
+         * Called once a [MergeWalk] leaves the path of this page's leaf, and only if a task loaded the page;
          * the relation [loadDataPage] returned mustn't be used afterwards.
          */
         override fun close()
@@ -67,7 +67,7 @@ interface Segment<L> : AutoCloseable {
     interface PageMeta<L> {
         /**
          * The same page for the same leaf, for the lifetime of the segment —
-         * the merge planner closes a page after the last task that includes it.
+         * a [MergeWalk] closes a page when it leaves the path of the page's leaf.
          */
         val page: Page<L>
         val temporalMetadata: TemporalMetadata
