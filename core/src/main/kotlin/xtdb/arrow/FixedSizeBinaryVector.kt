@@ -5,6 +5,7 @@ import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.metadata.DoubleMinMax
 import xtdb.hash.rawBytesHashes
 import xtdb.util.Hasher
 import java.lang.Long.reverseBytes
@@ -65,6 +66,9 @@ class FixedSizeBinaryVector private constructor(
 
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         this.rawBytesHashes(out, sel, mask, hasher)
+
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("hashDoublesTo")
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax): Unit = unsupported("metaMinMax")
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isBytes) equiBytes(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = if (other is VarBinaryVector || other is FixedSizeBinaryVector) compareBytes(this, other) else null

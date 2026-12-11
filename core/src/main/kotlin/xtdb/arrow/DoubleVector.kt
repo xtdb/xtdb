@@ -5,7 +5,10 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.hash.doubleHashes
+import xtdb.arrow.metadata.DoubleMinMax
+import xtdb.hash.copyRowsTo
+import xtdb.hash.doublesTo
+import xtdb.hash.hashViaDoubles
 import xtdb.util.Hasher
 
 class DoubleVector private constructor(
@@ -20,6 +23,14 @@ class DoubleVector private constructor(
     override val byteWidth = Double.SIZE_BYTES
     override val arrowType: ArrowType = F64_TYPE
 
+    internal inline fun writeDoubles(n: Int, write: (data: ExtensibleBuffer, validity: BitBuffer, start: Int) -> Unit) {
+        nullable = true
+        val start = valueCount
+        ensureCapacity(start + n)
+        write(dataBuffer, checkNotNull(validityBuffer), start)
+        valueCount = start + n
+    }
+
     override fun getDouble(idx: Int) = getDouble0(idx)
     override fun writeDouble(v: Double) = writeDouble0(v)
     override fun setDouble(idx: Int, v: Double) = setDouble0(idx, v)
@@ -33,8 +44,6 @@ class DoubleVector private constructor(
             else -> super.sumInto(outVec, groupMapping, sel, mask)
         }
     }
-
-    override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getDouble(it) }
 
     fun increment(idx: Int, v: Double) {
         setDouble(idx, if (isNull(idx)) v else getDouble(idx) + v)
@@ -96,6 +105,14 @@ class DoubleVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         DoubleVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
+    override fun asDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) = hashDoublesTo(out, al, sel, mask)
+
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        if (sel == null) out.writeDoubles(valueCount) { data, validity, start -> copyRowsTo(data, validity, start, mask) }
+        else this.doublesTo(out, sel, mask) { dataBuffer.getDouble(it) }
+
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { dataBuffer.getDouble(it) }
+
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
-        this.doubleHashes(out, sel, mask, hasher) { dataBuffer.getDouble(it) }
+        hashViaDoubles(out, al, hasher, sel, mask)
 }

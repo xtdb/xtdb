@@ -40,7 +40,7 @@ class ScalarPredicateTest {
         Bound.Unknown("x"),
     )
 
-    private fun checkMaskedAgreesWithSelection(vec: Vector, bounds: List<Bound>) {
+    private fun checkMaskedAgreesWithSelection(al: BufferAllocator, vec: Vector, bounds: List<Bound>) {
         val rel = RelationReader.from(mapOf("x" to vec), ROWS)
 
         masks.forEach { (maskLabel, set) ->
@@ -55,9 +55,9 @@ class ScalarPredicateTest {
                 "no rows" to rowMask(n) { false },
             )) {
                 for (bound in bounds) {
-                    val expected = bound.select(selected, input)
+                    val expected = bound.select(al, selected, input)
                     assertEquals(true, expected != null, "$bound, $maskLabel, $inputLabel: the selection answers")
-                    assertEquals(expected.rows(), bound.select(masked, input).rows(), "$bound, $maskLabel, $inputLabel")
+                    assertEquals(expected.rows(), bound.select(al, masked, input).rows(), "$bound, $maskLabel, $inputLabel")
                 }
             }
         }
@@ -66,7 +66,7 @@ class ScalarPredicateTest {
     @Test
     fun `comparisons through a mask agree with the selection of the mask's rows`(al: BufferAllocator) {
         Vector.fromList(al, List(ROWS) { if (it % 7 == 3) null else it * 10L }).use { vec ->
-            checkMaskedAgreesWithSelection(vec, i64Bounds)
+            checkMaskedAgreesWithSelection(al, vec, i64Bounds)
         }
     }
 
@@ -74,6 +74,7 @@ class ScalarPredicateTest {
     fun `byte comparisons through a mask agree with the selection of the mask's rows`(al: BufferAllocator) {
         Vector.fromList(al, List(ROWS) { if (it % 5 == 1) null else "s$it" }).use { vec ->
             checkMaskedAgreesWithSelection(
+                al,
                 vec,
                 listOf(
                     Bound.Compare("x", CmpOp.EQ, Literal.Bytes("s30".toByteArray()), false),
@@ -90,12 +91,12 @@ class ScalarPredicateTest {
         Vector.fromList(al, List(ROWS) { if (it % 7 == 3) null else it * 10L }).use { vec ->
             val nested = IndirectVector(IndirectVector(vec, VectorIndirection.selection(IntArray(ROWS) { it })), rowMask(ROWS) { it % 3 == 0 })
             val nestedRel = RelationReader.from(mapOf("x" to nested))
-            for (bound in i64Bounds) assertEquals(null, bound.select(nestedRel, Mask.all(nestedRel.rowCount)), "$bound, nested view")
+            for (bound in i64Bounds) assertEquals(null, bound.select(al, nestedRel, Mask.all(nestedRel.rowCount)), "$bound, nested view")
         }
 
         Vector.fromList(al, List(ROWS) { if (it % 6 == 0) null else listOf(it, it + 1) }).use { vec ->
             val masked = RelationReader.from(mapOf("x" to vec), ROWS).select(rowMask(ROWS) { it % 3 == 0 })
-            for (bound in i64Bounds) assertEquals(null, bound.select(masked, Mask.all(masked.rowCount)), "$bound, masked list")
+            for (bound in i64Bounds) assertEquals(null, bound.select(al, masked, Mask.all(masked.rowCount)), "$bound, masked list")
         }
     }
 }

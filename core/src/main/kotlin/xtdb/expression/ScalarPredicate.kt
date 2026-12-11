@@ -9,6 +9,8 @@ import xtdb.arrow.RelationReader
 import xtdb.arrow.Vector
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorReader
+import xtdb.arrow.compare
+import xtdb.arrow.notNull
 import xtdb.operator.SelectionSpec
 import java.time.LocalDate
 
@@ -31,24 +33,24 @@ sealed interface ScalarPredicate {
         data object Null : Literal
 
         sealed interface Value : Literal {
-            fun compare(vec: Vector, op: CmpOp, sel: IntArray?, mask: Mask): Mask?
+            fun compare(vec: Vector, al: BufferAllocator, op: CmpOp, sel: IntArray?, mask: Mask): Mask?
         }
 
         data class Int64(val value: Long) : Value {
-            override fun compare(vec: Vector, op: CmpOp, sel: IntArray?, mask: Mask) = vec.compare(op, value, sel, mask)
+            override fun compare(vec: Vector, al: BufferAllocator, op: CmpOp, sel: IntArray?, mask: Mask) = compare(vec, al, op, value, sel, mask)
         }
 
         data class Float64(val value: Double) : Value {
-            override fun compare(vec: Vector, op: CmpOp, sel: IntArray?, mask: Mask) = vec.compare(op, value, sel, mask)
+            override fun compare(vec: Vector, al: BufferAllocator, op: CmpOp, sel: IntArray?, mask: Mask) = compare(vec, al, op, value, sel, mask)
         }
 
         data class Date(val value: LocalDate) : Value {
-            override fun compare(vec: Vector, op: CmpOp, sel: IntArray?, mask: Mask) = vec.compare(op, value, sel, mask)
+            override fun compare(vec: Vector, al: BufferAllocator, op: CmpOp, sel: IntArray?, mask: Mask) = compare(vec, al, op, value, sel, mask)
         }
 
         /** A string, as its UTF-8 encoding, or a byte string: only `==`/`<>` compare with it. */
         class Bytes(val value: ByteArray) : Value {
-            override fun compare(vec: Vector, op: CmpOp, sel: IntArray?, mask: Mask) = vec.compare(op, value, sel, mask)
+            override fun compare(vec: Vector, al: BufferAllocator, op: CmpOp, sel: IntArray?, mask: Mask) = compare(vec, op, value, sel, mask)
 
             override fun equals(other: Any?) = other is Bytes && value.contentEquals(other.value)
             override fun hashCode() = value.contentHashCode()
@@ -103,40 +105,40 @@ sealed interface ScalarPredicate {
          * The rows of [mask] for which this is true.
          * Null where a column of [rel] can't answer it, or is absent.
          */
-        fun select(rel: RelationReader, mask: Mask): Mask?
+        fun select(al: BufferAllocator, rel: RelationReader, mask: Mask): Mask?
 
         data class Compare(val col: String, val op: CmpOp, val value: Literal.Value, val negated: Boolean) : Bound {
-            override fun select(rel: RelationReader, mask: Mask): Mask? =
+            override fun select(al: BufferAllocator, rel: RelationReader, mask: Mask): Mask? =
                 rel.vectorForOrNull(col)?.onVector(mask) { vec, sel, m ->
-                    val cmp = value.compare(vec, op, sel, m) ?: return@onVector null
+                    val cmp = value.compare(vec, al, op, sel, m) ?: return@onVector null
 
                     // not `op`'s complement: against NaN, `x < NaN` and `x >= NaN` are both false
-                    if (negated) vec.notNull(sel, m)?.andNot(cmp) else cmp
+                    if (negated) notNull(vec, sel, m)?.andNot(cmp) else cmp
                 }
         }
 
         /** A comparison with NULL: unknown on every row, so neither it nor its negation selects any. */
         data class Unknown(val col: String) : Bound {
-            override fun select(rel: RelationReader, mask: Mask): Mask? =
+            override fun select(al: BufferAllocator, rel: RelationReader, mask: Mask): Mask? =
                 rel.vectorForOrNull(col)?.onVector(mask) { vec, sel, m ->
-                    vec.notNull(sel, m)?.let { Mask.ofWords(LongArray(m.wordCount), m.rowCount) }
+                    notNull(vec, sel, m)?.let { Mask.ofWords(LongArray(m.wordCount), m.rowCount) }
                 }
         }
 
         data class And(val children: List<Bound>) : Bound {
-            override fun select(rel: RelationReader, mask: Mask): Mask? {
+            override fun select(al: BufferAllocator, rel: RelationReader, mask: Mask): Mask? {
                 var acc = mask
                 for (child in children) {
                     if (acc.cardinality == 0) break
-                    acc = child.select(rel, acc) ?: return null
+                    acc = child.select(al, rel, acc) ?: return null
                 }
                 return acc
             }
         }
 
         data class Or(val children: List<Bound>) : Bound {
-            override fun select(rel: RelationReader, mask: Mask): Mask? =
-                children.map { it.select(rel, mask) ?: return null }.reduce(Mask::or)
+            override fun select(al: BufferAllocator, rel: RelationReader, mask: Mask): Mask? =
+                children.map { it.select(al, rel, mask) ?: return null }.reduce(Mask::or)
         }
     }
 }
@@ -171,7 +173,7 @@ class ScalarPredicateSelection(
             private var fallback: SelectionSpec? = null
 
             override fun select(readRelation: RelationReader, mask: Mask): Mask =
-                bound.select(readRelation, mask)
+                bound.select(al, readRelation, mask)
                     ?: (fallback ?: generated.open(al, schema, args).also { fallback = it }).select(readRelation, mask)
 
             override fun close() {

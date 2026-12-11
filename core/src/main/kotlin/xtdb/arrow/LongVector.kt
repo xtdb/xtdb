@@ -6,7 +6,10 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.hash.doubleHashes
+import xtdb.arrow.metadata.DoubleMinMax
+import xtdb.hash.copyRowsTo
+import xtdb.hash.doublesTo
+import xtdb.hash.hashViaDoubles
 import xtdb.util.Hasher
 
 class LongVector private constructor(
@@ -20,6 +23,14 @@ class LongVector private constructor(
 
     override val arrowType: ArrowType = MinorType.BIGINT.type
     override val byteWidth = Long.SIZE_BYTES
+
+    internal inline fun writeLongs(n: Int, write: (data: ExtensibleBuffer, validity: BitBuffer, start: Int) -> Unit) {
+        nullable = true
+        val start = valueCount
+        ensureCapacity(start + n)
+        write(dataBuffer, checkNotNull(validityBuffer), start)
+        valueCount = start + n
+    }
 
     override fun getLong(idx: Int) = getLong0(idx)
     override fun writeLong(v: Long) = writeLong0(v)
@@ -37,9 +48,6 @@ class LongVector private constructor(
             else -> super.sumInto(outVec, groupMapping, sel, mask)
         }
     }
-
-    override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask) = cmpLongs(op, rhs, sel, mask) { dataBuffer.getLong(it) }
-    override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getLong(it).toDouble() }
 
     fun increment(idx: Int, v: Long) {
         setLong(idx, if (isNull(idx)) v else getLong(idx) + v)
@@ -65,6 +73,15 @@ class LongVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         LongVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
+    override fun asLongsTo(out: LongVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        if (sel == null) out.writeLongs(valueCount) { data, validity, start -> copyRowsTo(data, validity, start, mask) }
+        else this.longsTo(out, sel, mask) { dataBuffer.getLong(it) }
+
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.doublesTo(out, sel, mask) { dataBuffer.getLong(it).toDouble() }
+
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { dataBuffer.getLong(it).toDouble() }
+
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
-        this.doubleHashes(out, sel, mask, hasher) { dataBuffer.getLong(it).toDouble() }
+        hashViaDoubles(out, al, hasher, sel, mask)
 }

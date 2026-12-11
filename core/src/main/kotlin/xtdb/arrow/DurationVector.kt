@@ -8,7 +8,9 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.hash.doubleHashes
+import xtdb.arrow.metadata.DoubleMinMax
+import xtdb.hash.doublesTo
+import xtdb.hash.hashViaDoubles
 import xtdb.time.MICRO_HZ
 import xtdb.time.MILLI_HZ
 import xtdb.time.NANO_HZ
@@ -98,8 +100,13 @@ class DurationVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         DurationVector(al, valueCount, unit, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.doublesTo(out, sel, mask) { getMetaDouble(it) }
+
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { getMetaDouble(it) }
+
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
-        this.doubleHashes(out, sel, mask, hasher) { getMetaDouble(it) }
+        hashViaDoubles(out, al, hasher, sel, mask)
 
     override fun equiRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)?.asEqui()
     override fun compareRows(other: Vector, zone: ZoneId) = compareTimeRows(this, other)

@@ -13,6 +13,7 @@ import xtdb.time.MILLI_HZ
 import xtdb.time.NANO_HZ
 import xtdb.util.Hasher
 import xtdb.arrow.extensions.IntervalMDMType
+import xtdb.arrow.metadata.DoubleMinMax
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
@@ -53,6 +54,9 @@ class IntervalYearMonthVector private constructor(
 
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         this.rawBytesHashes(out, sel, mask, hasher)
+
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("hashDoublesTo")
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax): Unit = unsupported("metaMinMax")
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = compareIntervals(this, other)
@@ -113,6 +117,9 @@ class IntervalDayTimeVector private constructor(
 
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         this.rawBytesHashes(out, sel, mask, hasher)
+
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("hashDoublesTo")
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax): Unit = unsupported("metaMinMax")
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = compareIntervals(this, other)
@@ -182,6 +189,9 @@ class IntervalMonthDayNanoVector private constructor(
 
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
         this.rawBytesHashes(out, sel, mask, hasher)
+
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?): Unit = unsupported("hashDoublesTo")
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax): Unit = unsupported("metaMinMax")
 
     override fun equiRows(other: Vector, zone: ZoneId) = if (other.isInterval) equiObjects(this, other) else null
     override fun compareRows(other: Vector, zone: ZoneId) = compareIntervals(this, other)

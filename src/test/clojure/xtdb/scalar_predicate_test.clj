@@ -42,7 +42,7 @@
 
 (defn- kernel-answers?
   [form rel args]
-  (some? (some-> (bind form rel args) (.select rel (VectorIndirection$Mask/all (.getRowCount ^RelationReader rel))))))
+  (some? (some-> (bind form rel args) (.select tu/*allocator* rel (VectorIndirection$Mask/all (.getRowCount ^RelationReader rel))))))
 
 (defn- check-form [form rel args]
   (let [input-types (input-types rel args)

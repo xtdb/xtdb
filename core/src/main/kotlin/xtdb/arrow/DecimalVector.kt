@@ -8,7 +8,9 @@ import xtdb.api.query.IKeyFn.KeyFn.KEBAB_CASE_KEYWORD
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
 import xtdb.api.error.Unsupported
-import xtdb.hash.doubleHashes
+import xtdb.arrow.metadata.DoubleMinMax
+import xtdb.hash.doublesTo
+import xtdb.hash.hashViaDoubles
 import xtdb.util.Hasher
 import java.math.BigDecimal
 
@@ -44,10 +46,6 @@ class DecimalVector private constructor(
 
     override fun getAsFloat(idx: Int): Float = getDecimal(idx).toFloat()
     override fun getAsDouble(idx: Int): Double = getDecimal(idx).toDouble()
-
-    // a decimal compares exactly, which comparing its double wouldn't
-    override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask): Mask? = null
-    override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask): Mask? = null
 
     override fun setBigDecimal(idx: Int, v: BigDecimal) {
         setNotNull(idx)
@@ -90,8 +88,13 @@ class DecimalVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         DecimalVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al), decimalType)
 
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.doublesTo(out, sel, mask) { getDecimal(it).toDouble() }
+
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { getDecimal(it).toDouble() }
+
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
-        this.doubleHashes(out, sel, mask, hasher) { getDecimal(it).toDouble() }
+        hashViaDoubles(out, al, hasher, sel, mask)
 
     override fun getAsBigDecimal(idx: Int): BigDecimal = getDecimal(idx)
 }

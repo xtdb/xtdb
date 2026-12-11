@@ -5,7 +5,9 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.agg.GroupMapping
-import xtdb.hash.doubleHashes
+import xtdb.arrow.metadata.DoubleMinMax
+import xtdb.hash.doublesTo
+import xtdb.hash.hashViaDoubles
 import xtdb.util.Hasher
 import xtdb.util.closeOnCatch
 
@@ -67,9 +69,6 @@ class IntVector private constructor(
         }
     }
 
-    override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask) = cmpLongs(op, rhs, sel, mask) { dataBuffer.getInt(it).toLong() }
-    override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getInt(it).toDouble() }
-
     fun increment(idx: Int, v: Int) {
         setInt(idx, if (isNull(idx)) v else getInt(idx) + v)
     }
@@ -100,6 +99,14 @@ class IntVector private constructor(
             }
         }
 
+    override fun asLongsTo(out: LongVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.longsTo(out, sel, mask) { dataBuffer.getInt(it).toLong() }
+
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.doublesTo(out, sel, mask) { dataBuffer.getInt(it).toDouble() }
+
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { dataBuffer.getInt(it).toDouble() }
+
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
-        this.doubleHashes(out, sel, mask, hasher) { dataBuffer.getInt(it).toDouble() }
+        hashViaDoubles(out, al, hasher, sel, mask)
 }

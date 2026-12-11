@@ -4,7 +4,9 @@ import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.hash.doubleHashes
+import xtdb.arrow.metadata.DoubleMinMax
+import xtdb.hash.doublesTo
+import xtdb.hash.hashViaDoubles
 import xtdb.util.Hasher
 
 class ByteVector private constructor(
@@ -29,9 +31,6 @@ class ByteVector private constructor(
     override fun getAsFloat(idx: Int) = getByte(idx).toFloat()
     override fun getAsDouble(idx: Int) = getByte(idx).toDouble()
 
-    override fun compare(op: CmpOp, rhs: Long, sel: IntArray?, mask: Mask) = cmpLongs(op, rhs, sel, mask) { dataBuffer.getByte(it).toLong() }
-    override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getByte(it).toDouble() }
-
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>) = getByte(idx)
 
     override fun writeObject0(value: Any) {
@@ -48,6 +47,14 @@ class ByteVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         ByteVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
+    override fun asLongsTo(out: LongVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.longsTo(out, sel, mask) { dataBuffer.getByte(it).toLong() }
+
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.doublesTo(out, sel, mask) { dataBuffer.getByte(it).toDouble() }
+
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { dataBuffer.getByte(it).toDouble() }
+
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
-        this.doubleHashes(out, sel, mask, hasher) { dataBuffer.getByte(it).toDouble() }
+        hashViaDoubles(out, al, hasher, sel, mask)
 }
