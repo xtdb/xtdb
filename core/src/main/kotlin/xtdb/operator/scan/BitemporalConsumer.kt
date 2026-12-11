@@ -60,8 +60,8 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
         }
 
         fun build(colPreds: List<SelectionSpec>): RelationReader {
-            val accepted = contentSel.toArray()
-            val all = build(accepted) { it }
+            val (accepted, acceptedFootprint) = selection(contentSel.size(), rel.rowCount) { contentSel[it] }
+            val all = build(accepted, acceptedFootprint) { it }
 
             val matching = colPreds.fold(Mask.all(all.rowCount)) { acc, colPred ->
                 if (acc.cardinality == 0) acc else colPred.select(all, acc)
@@ -70,10 +70,24 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
             if (matching.cardinality == all.rowCount) return all
 
             val kept = matching.idxs
-            return build(IntArray(kept.size) { accepted[kept[it]] }) { it.select(matching) }
+            val (keptSel, keptFootprint) = selection(kept.size, rel.rowCount) { accepted[kept[it]] }
+            return build(keptSel, keptFootprint) { it.select(matching) }
         }
 
-        private inline fun build(selArray: IntArray, temporal: (VectorReader) -> VectorReader): RelationReader {
+        private inline fun selection(size: Int, rowCount: Int, idx: (Int) -> Int): Pair<IntArray, Mask> {
+            val sel = IntArray(size)
+            val words = LongArray((rowCount + 63) ushr 6)
+            for (i in 0 until size) {
+                val row = idx(i)
+                sel[i] = row
+                words[row ushr 6] = words[row ushr 6] or (1L shl (row and 63))
+            }
+            return sel to Mask.ofWords(words, rowCount)
+        }
+
+        private inline fun build(
+            selArray: IntArray, footprint: Mask, temporal: (RelationReader) -> RelationReader
+        ): RelationReader {
             val opRdr = rel["op"]
             val putReader =
                 // an erase-only leaf writes `put` as an empty struct (see #4577) — treat that as
@@ -82,19 +96,25 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
                 // every table mandates an `_id`, and the two predicates agree for every one that does.
                 opRdr.legForOrNull("put")?.vector
                     ?.takeIf { putVec -> !putVec.fieldNames.isNullOrEmpty() }
-                    ?.select(IntArray(selArray.size) { opRdr.getLegOffset(selArray[it]) })
+                    ?.let { putVec ->
+                        val (legSel, legFootprint) =
+                            selection(selArray.size, putVec.valueCount) { opRdr.getLegOffset(selArray[it]) }
+                        putVec.select(legSel, legFootprint)
+                    }
 
             val cols = linkedMapOf<String, VectorReader>()
 
             for (colName in contentColNames)
                 cols[colName] =
-                    if (colName == "_iid") rel["_iid"].select(selArray)
+                    if (colName == "_iid") rel["_iid"].select(selArray, footprint)
                     else putReader?.fieldVectorOrNull(colName) ?: NullVector(true, selArray.size)
 
-            validFromVec?.let { cols["_valid_from"] = temporal(it) }
-            validToVec?.let { cols["_valid_to"] = temporal(it) }
-            systemFromVec?.let { cols["_system_from"] = temporal(it) }
-            systemToVec?.let { cols["_system_to"] = temporal(it) }
+            val temporalCols = linkedMapOf<String, VectorReader>()
+            validFromVec?.let { temporalCols["_valid_from"] = it }
+            validToVec?.let { temporalCols["_valid_to"] = it }
+            systemFromVec?.let { temporalCols["_system_from"] = it }
+            systemToVec?.let { temporalCols["_system_to"] = it }
+            cols.putAll(temporal(RelationReader.from(temporalCols, contentSel.size())).cols)
 
             return RelationReader.from(cols, selArray.size)
         }

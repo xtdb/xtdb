@@ -208,20 +208,20 @@ sealed class VariableWidthVector : MonoVector() {
         valueCount = 0
     }
 
-    override fun compare(op: CmpOp, rhs: ByteArray, sel: IntArray?, mask: Mask): Mask? {
+    override fun compare(op: CmpOp, rhs: ByteArray, mask: Mask): Mask? {
         fun eq(idx: Int): Boolean {
             val start = offsetBuffer.getInt(idx)
             return dataBuffer.bytesEqual(start, offsetBuffer.getInt(idx + 1) - start, rhs)
         }
 
         return when (op) {
-            CmpOp.EQ -> evalWords(validityBuffer, valueCount, sel, mask) { eq(it) }
-            CmpOp.NEQ -> evalWords(validityBuffer, valueCount, sel, mask) { !eq(it) }
+            CmpOp.EQ -> evalWords(validityBuffer, valueCount, mask) { eq(it) }
+            CmpOp.NEQ -> evalWords(validityBuffer, valueCount, mask) { !eq(it) }
             CmpOp.LT, CmpOp.LTE, CmpOp.GT, CmpOp.GTE -> null
         }
     }
 
-    override fun notNull(sel: IntArray?, mask: Mask) = notNullBits(validityBuffer, valueCount, sel, mask)
+    override fun notNull(mask: Mask) = notNullBits(validityBuffer, valueCount, mask)
 
     override fun close() {
         validityBuffer?.close()

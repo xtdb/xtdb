@@ -34,7 +34,7 @@ class DoubleVector private constructor(
         }
     }
 
-    override fun compare(op: CmpOp, rhs: Double, sel: IntArray?, mask: Mask) = cmpDoubles(op, rhs, sel, mask) { dataBuffer.getDouble(it) }
+    override fun compare(op: CmpOp, rhs: Double, mask: Mask) = cmpDoubles(op, rhs, mask) { dataBuffer.getDouble(it) }
 
     fun increment(idx: Int, v: Double) {
         setDouble(idx, if (isNull(idx)) v else getDouble(idx) + v)

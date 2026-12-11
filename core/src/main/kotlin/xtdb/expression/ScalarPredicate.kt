@@ -12,6 +12,7 @@ import xtdb.arrow.VectorIndirection.Masked
 import xtdb.arrow.VectorIndirection.Selected
 import xtdb.arrow.VectorReader
 import xtdb.operator.SelectionSpec
+import java.lang.Long.numberOfTrailingZeros
 import java.time.LocalDate
 
 /**
@@ -33,24 +34,24 @@ sealed interface ScalarPredicate {
         data object Null : Literal
 
         sealed interface Value : Literal {
-            fun compare(vec: Vector, op: CmpOp, sel: IntArray?, mask: Mask): Mask?
+            fun compare(vec: Vector, op: CmpOp, mask: Mask): Mask?
         }
 
         data class Int64(val value: Long) : Value {
-            override fun compare(vec: Vector, op: CmpOp, sel: IntArray?, mask: Mask) = vec.compare(op, value, sel, mask)
+            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, mask)
         }
 
         data class Float64(val value: Double) : Value {
-            override fun compare(vec: Vector, op: CmpOp, sel: IntArray?, mask: Mask) = vec.compare(op, value, sel, mask)
+            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, mask)
         }
 
         data class Date(val value: LocalDate) : Value {
-            override fun compare(vec: Vector, op: CmpOp, sel: IntArray?, mask: Mask) = vec.compare(op, value, sel, mask)
+            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, mask)
         }
 
         /** A string, as its UTF-8 encoding, or a byte string: only `==`/`<>` compare with it. */
         class Bytes(val value: ByteArray) : Value {
-            override fun compare(vec: Vector, op: CmpOp, sel: IntArray?, mask: Mask) = vec.compare(op, value, sel, mask)
+            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, mask)
 
             override fun equals(other: Any?) = other is Bytes && value.contentEquals(other.value)
             override fun hashCode() = value.contentHashCode()
@@ -109,19 +110,19 @@ sealed interface ScalarPredicate {
 
         data class Compare(val col: String, val op: CmpOp, val value: Literal.Value, val negated: Boolean) : Bound {
             override fun select(rel: RelationReader, mask: Mask): Mask? =
-                rel.vectorForOrNull(col)?.onVector(mask) { vec, sel, m ->
-                    val cmp = value.compare(vec, op, sel, m) ?: return@onVector null
+                rel.vectorForOrNull(col)?.onVector(mask) { vec, m ->
+                    val cmp = value.compare(vec, op, m) ?: return@onVector null
 
                     // not `op`'s complement: against NaN, `x < NaN` and `x >= NaN` are both false
-                    if (negated) vec.notNull(sel, m)?.andNot(cmp) else cmp
+                    if (negated) vec.notNull(m)?.andNot(cmp) else cmp
                 }
         }
 
         /** A comparison with NULL: unknown on every row, so neither it nor its negation selects any. */
         data class Unknown(val col: String) : Bound {
             override fun select(rel: RelationReader, mask: Mask): Mask? =
-                rel.vectorForOrNull(col)?.onVector(mask) { vec, sel, m ->
-                    vec.notNull(sel, m)?.let { Mask.ofWords(LongArray(m.wordCount), m.rowCount) }
+                rel.vectorForOrNull(col)?.onVector(mask) { vec, m ->
+                    vec.notNull(m)?.let { Mask.ofWords(LongArray(m.wordCount), m.rowCount) }
                 }
         }
 
@@ -143,15 +144,37 @@ sealed interface ScalarPredicate {
     }
 }
 
-private inline fun VectorReader.onVector(mask: Mask, f: (Vector, IntArray?, Mask) -> Mask?): Mask? =
-    when (this) {
-        is Vector -> f(this, null, mask)
+/**
+ * The rows of [mask] for which [f] holds, where [f] is given a direct vector and a mask over that vector's rows, and answers with the rows of that mask it holds for.
+ *
+ * Through a selection, [f] runs over every row of the indirection's footprint, which may set rows no slot names, so [f] MUST NOT fail on any row of the mask it's given.
+ */
+private inline fun VectorReader.onVector(mask: Mask, f: (Vector, Mask) -> Mask?): Mask? {
+    if (mask.cardinality == 0) return mask
+
+    return when (this) {
+        is Vector -> f(this, mask)
 
         is IndirectVector -> when (val ind = indirection) {
-            is Masked -> f(inner, null, ind.mask.andThen(mask))?.let(ind.mask::extract)
-            is Selected -> f(inner, ind.sel, mask)
+            is Masked -> f(inner, ind.mask.andThen(mask))?.let(ind.mask::extract)
+            is Selected -> f(inner, ind.footprint)?.let { mask.keepingSlots(ind.sel, it) }
         }
     }
+}
+
+private fun Mask.keepingSlots(sel: IntArray, innerRows: Mask): Mask {
+    val out = LongArray(wordCount)
+    for (w in out.indices) {
+        var word = word(w)
+        val base = w shl 6
+        while (word != 0L) {
+            val bit = numberOfTrailingZeros(word)
+            if (innerRows.isSet(sel[base + bit])) out[w] = out[w] or (1L shl bit)
+            word = word and (word - 1)
+        }
+    }
+    return Mask.ofWords(out, rowCount)
+}
 
 /**
  * Selects with [predicate] wherever the vectors can answer it, and otherwise with [generated]:

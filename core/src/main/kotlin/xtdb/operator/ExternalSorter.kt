@@ -5,6 +5,7 @@ import xtdb.api.ICursor
 import xtdb.api.error.Fault
 import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorTypes
 import xtdb.util.closeAll
 import xtdb.util.closeOnCatch
@@ -48,9 +49,10 @@ class ExternalSorter(
     private var spill: Spill? = null
     private var out: ICursor? = null
 
-    private fun topIdxs(rel: RelationReader): IntArray {
+    private fun top(rel: RelationReader): RelationReader {
         val idxs = rel.sortedIdxs(orderSpecs, zone)
-        return if (rowLimit < idxs.size) idxs.copyOf(rowLimit.toInt()) else idxs
+        return if (rowLimit < idxs.size) rel.select(idxs.copyOf(rowLimit.toInt()))
+        else rel.select(idxs, Mask.all(rel.rowCount))
     }
 
     private fun sortFile(dir: Path, batchIdx: Int, fileIdx: Int): Path =
@@ -58,7 +60,7 @@ class ExternalSorter(
 
     private fun writeRun(spill: Spill) {
         val run = sortFile(spill.dir, 0, spill.runs.size)
-        accRel.select(topIdxs(accRel)).openDirectSlice(allocator).use { rel ->
+        top(accRel).openDirectSlice(allocator).use { rel ->
             rel.startUnload(run).use { unl ->
                 unl.writePage()
                 unl.end()
@@ -71,7 +73,7 @@ class ExternalSorter(
         accRel.append(rel)
 
         if (rowLimit <= blockSize / 2 && blockSize < accRel.rowCount) {
-            accRel.select(topIdxs(accRel)).openDirectSlice(allocator).use { topRel ->
+            top(accRel).openDirectSlice(allocator).use { topRel ->
                 accRel.clear()
                 accRel.append(topRel)
             }
@@ -191,7 +193,7 @@ class ExternalSorter(
         val spill = spill
         val cursor =
             if (spill == null) {
-                InMemoryCursor(if (accRel.rowCount > 0) accRel.select(topIdxs(accRel)) else null)
+                InMemoryCursor(if (accRel.rowCount > 0) top(accRel) else null)
             } else {
                 if (accRel.rowCount > 0) writeRun(spill)
                 val sortedFile = mergeRuns(spill.dir, spill.runs.toList())

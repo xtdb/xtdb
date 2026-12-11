@@ -34,10 +34,16 @@ sealed class VectorIndirection {
     abstract fun select(mask: Mask): VectorIndirection
 
     /**
-     * [vec]'s rows through this indirection: logical row `i` is [vec]'s row `this[i]`.
-     * Goes through [vec]'s own `select`, so an indirection [vec] already has composes with this one rather than nesting.
+     * The rows of this indirection that [outer] picks, as one indirection over the same inner rows: slot `i` is this indirection's slot `outer[i]`.
+     * [outer] is over this indirection's logical rows, so a [Masked] one's [Mask.rowCount] MUST be [valueCount].
+     *
+     * Where both are [Masked], the two masks compose to one.
+     * Otherwise the result is [Selected], and its [Selected.footprint] is this indirection's: a [Masked] one's mask, or a [Selected] one's footprint.
      */
-    abstract fun selectFrom(vec: VectorReader): VectorReader
+    fun select(outer: VectorIndirection): VectorIndirection = when (outer) {
+        is Masked -> select(outer.mask)
+        is Selected -> Selected.keepingFootprint(this, select(outer.sel))
+    }
 
     abstract class Iterator : IntIterator() {
         /**
@@ -58,23 +64,36 @@ sealed class VectorIndirection {
 
         override fun select(mask: Mask): VectorIndirection = Masked(this.mask.andThen(mask))
 
-        override fun selectFrom(vec: VectorReader) = vec.select(mask)
-
         override fun iterator() = mask.iterator()
     }
 
     /**
      * Slot `i` reads inner row `sel[i]`, in any order and possibly repeated.
+     * [footprint] sets every inner row a slot names, and may also set rows no slot names.
      */
-    class Selected(val sel: IntArray) : VectorIndirection() {
+    class Selected private constructor(private val footprintRef: Lazy<Mask>, val sel: IntArray) : VectorIndirection() {
+
+        /**
+         * @param innerRowCount the row count of the vector or relation [sel] indexes into, which [footprint] is over.
+         *   Every entry of [sel] MUST be below it.
+         */
+        constructor(sel: IntArray, innerRowCount: Int) :
+                this(lazy(LazyThreadSafetyMode.PUBLICATION) { footprintOf(sel, innerRowCount) }, sel)
+
+        /**
+         * For a creator that already has the footprint, so it isn't built from [sel].
+         *
+         * @param footprint over the vector or relation [sel] indexes into. It MUST set every row [sel] names, and MAY set others.
+         */
+        constructor(sel: IntArray, footprint: Mask) : this(lazyOf(footprint), sel)
+
+        val footprint: Mask by footprintRef
 
         override fun valueCount() = sel.size
 
         override val idxs: IntArray get() = sel
 
-        override fun select(mask: Mask): VectorIndirection = Selected(select(mask.idxs))
-
-        override fun selectFrom(vec: VectorReader) = vec.select(sel)
+        override fun select(mask: Mask): VectorIndirection = Selected(footprintRef, select(mask.idxs))
 
         override fun iterator(): VectorIndirection.Iterator =
             object : VectorIndirection.Iterator() {
@@ -96,6 +115,26 @@ sealed class VectorIndirection {
         }
 
         override fun hashCode() = sel.contentHashCode()
+
+        companion object {
+            /**
+             * [sel] over [ind]'s inner rows, keeping [ind]'s footprint.
+             * Every row [sel] names MUST be one of [ind]'s slots.
+             */
+            internal fun keepingFootprint(ind: VectorIndirection, sel: IntArray) = Selected(
+                when (ind) {
+                    is Masked -> lazyOf(ind.mask)
+                    is Selected -> ind.footprintRef
+                },
+                sel
+            )
+
+            private fun footprintOf(sel: IntArray, innerRowCount: Int): Mask {
+                val words = LongArray((innerRowCount + 63) ushr 6)
+                for (row in sel) words[row ushr 6] = words[row ushr 6] or (1L shl (row and 63))
+                return Mask.ofWords(words, innerRowCount)
+            }
+        }
     }
 
     /**

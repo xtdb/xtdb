@@ -110,6 +110,25 @@ class IndirectVectorTest {
     }
 
     @Test
+    fun `a selection given its footprint reads that one over a vector, and keeps the inner one over a selection`(al: BufferAllocator) {
+        vectors.getValue("nullable i64").open(al).use { vec ->
+            val idxs = intArrayOf(ROWS - 1, 0, 64, 64)
+            val footprint = rowMask(ROWS) { it in idxs }
+
+            val selected = vec.select(idxs, footprint) as IndirectVector
+            assertSame(footprint, (selected.indirection as Selected).footprint)
+            assertEquals(vec.select(idxs).asList, selected.asList)
+
+            val reselected = selected.select(intArrayOf(2, 1), rowMask(idxs.size) { it in 1..2 }) as IndirectVector
+            assertSame(footprint, (reselected.indirection as Selected).footprint)
+            assertEquals(listOf(640L, 0L), reselected.asList)
+
+            assertThrows<IllegalArgumentException> { vec.select(idxs, Mask.all(ROWS - 1)) }
+            assertThrows<IllegalArgumentException> { selected.select(intArrayOf(0), Mask.all(ROWS)) }
+        }
+    }
+
+    @Test
     fun `a struct's children are masked by the same rows`(al: BufferAllocator) {
         vectors.getValue("struct").open(al).use { vec ->
             val mask = rowMask(ROWS) { it % 3 != 1 }
@@ -181,7 +200,7 @@ class IndirectVectorTest {
             val mask = rowMask(inner.valueCount) { it % 3 != 0 }
             val masked = inner.select(mask) as IndirectVector
 
-            assertEquals(Selected(idxs.filterIndexed { k, _ -> k % 3 != 0 }.toIntArray()), masked.indirection)
+            assertEquals(Selected(idxs.filterIndexed { k, _ -> k % 3 != 0 }.toIntArray(), ROWS), masked.indirection)
             checkAgrees(al, masked, vec.select(idxs).select(mask.toSelection()), "mask over selection")
         }
     }

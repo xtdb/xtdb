@@ -37,7 +37,7 @@ class ApplyCursor(
                 }
 
                 val sel = idxs.toArray()
-                val cols = inRel.cols.mapValues { it.value.select(sel) } + depOutWriter.cols
+                val cols = inRel.select(sel).cols + depOutWriter.cols
                 c.accept(RelationReader.from(cols, sel.size))
             }
         }

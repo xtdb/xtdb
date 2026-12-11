@@ -290,7 +290,7 @@ class VectorHashesTest {
                 val n = vec.valueCount
                 if (n > 0) {
                     val idxs = IntArray(n + 1) { (n - it).coerceAtMost(n - 1) }
-                    assertHashesEveryRowAs(IndirectVector(vec, Selected(idxs)), al, "$label selection") { hasher ->
+                    assertHashesEveryRowAs(IndirectVector(vec, Selected(idxs, n)), al, "$label selection") { hasher ->
                         idxs.map { everyRow.getValue(hasher)[it] }
                     }
                 }

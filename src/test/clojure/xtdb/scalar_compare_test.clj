@@ -31,18 +31,18 @@
 
 (def ^:private cmp-ops {'< CmpOp/LT, '<= CmpOp/LTE, '> CmpOp/GT, '>= CmpOp/GTE, '== CmpOp/EQ, '<> CmpOp/NEQ})
 
-(defn- compare-scalar ^VectorIndirection$Mask [^Vector v op scalar ^ints sel ^VectorIndirection$Mask m]
+(defn- compare-scalar ^VectorIndirection$Mask [^Vector v op scalar ^VectorIndirection$Mask m]
   (let [^CmpOp op (cmp-ops op)]
     (cond
-      (instance? LocalDate scalar) (.compare v op ^LocalDate scalar sel m)
-      (instance? Double scalar) (.compare v op (double scalar) sel m)
-      :else (.compare v op (long scalar) sel m))))
+      (instance? LocalDate scalar) (.compare v op ^LocalDate scalar m)
+      (instance? Double scalar) (.compare v op (double scalar) m)
+      :else (.compare v op (long scalar) m))))
 
-(defn- vector-select [^Vector v ^ints sel row-count op scalar negated?]
-  (let [all (VectorIndirection$Mask/all row-count)
-        [n cmp-rows] (mask-rows (compare-scalar v op scalar sel all))]
+(defn- vector-select [^Vector v op scalar negated?]
+  (let [all (VectorIndirection$Mask/all (.getValueCount v))
+        [n cmp-rows] (mask-rows (compare-scalar v op scalar all))]
     (if negated?
-      (let [[_ not-null-rows] (mask-rows (.notNull v sel all))]
+      (let [[_ not-null-rows] (mask-rows (.notNull v all))]
         [n (vec (remove (set cmp-rows) not-null-rows))])
       [n cmp-rows])))
 
@@ -64,21 +64,11 @@
 (defn- covered? [col scalar]
   (if (= col 'd) (instance? LocalDate scalar) (not (instance? LocalDate scalar))))
 
-(defn- cases [^RelationReader base]
-  (let [n (.getRowCount base)]
-    (for [[label idxs] [["vector" nil]
-                        ["sel: even rows" (filter even? (range n))]
-                        ["sel: reversed" (reverse (range n))]
-                        ["sel: each row twice, out of order" (concat (reverse (range n)) (range n))]]
-          :let [^ints sel (some-> idxs int-array)]]
-      {:label label, :rel (if sel (.select base sel) base), :sel sel})))
-
 (t/deftest scalar-comparisons-equal-generated-code
-  (with-open [^RelationReader base (open-rel col-specs)
+  (with-open [^RelationReader rel (open-rel col-specs)
               args (tu/open-args {})]
     (let [checked (volatile! 0)]
-      (doseq [{:keys [label ^RelationReader rel sel]} (cases base)
-              [col _ _] col-specs
+      (doseq [[col _ _] col-specs
               op '[< <= > >= == <>]
               scalar scalars
               :when (covered? col scalar)
@@ -86,46 +76,44 @@
               :let [form (if negated? (list 'not (list op col scalar)) (list op col scalar))]]
         (vswap! checked inc)
         (t/is (= (generated-select form rel args)
-                 (vector-select (.vectorFor base (name col)) sel (.getRowCount rel) op scalar negated?))
-              (pr-str label form)))
+                 (vector-select (.vectorFor rel (name col)) op scalar negated?))
+              (pr-str form)))
       (t/is (pos? @checked)))))
 
-(t/deftest whole-validity-words-agree-with-gathered-validity
+(t/deftest validity-across-mask-words-equals-generated-code
   (let [n 150]
-    (with-open [^RelationReader rel (open-rel [['x (types/->type '[:? :i64]) (for [i (range n)] (when-not (= 3 (mod i 7)) (* 10 i)))]])]
-      (let [v (.vectorFor rel "x")
-            identity-sel (int-array (range n))]
-        (doseq [op '[< >= <>]
-                negated? [false true]]
-          (t/is (= (vector-select v identity-sel n op 640 negated?)
-                   (vector-select v nil n op 640 negated?))
-                (pr-str op negated?)))))))
+    (with-open [^RelationReader rel (open-rel [['x (types/->type '[:? :i64]) (for [i (range n)] (when-not (= 3 (mod i 7)) (* 10 i)))]])
+                args (tu/open-args {})]
+      (doseq [op '[< >= <>]
+              negated? [false true]
+              :let [form (if negated? (list 'not (list op 'x 640)) (list op 'x 640))]]
+        (t/is (= (generated-select form rel args)
+                 (vector-select (.vectorFor rel "x") op 640 negated?))
+              (pr-str form))))))
 
 (t/deftest uncovered-pairs-answer-nil
   (with-open [^RelationReader base (open-rel (conj col-specs ['dec (types/->type '[:? :decimal 32 2 128]) (repeat (count int-vals) 1.25M)]))]
     (let [all (VectorIndirection$Mask/all (.getRowCount base))]
-      (t/is (nil? (compare-scalar (.vectorFor base "d") '< 5 nil all)))
-      (t/is (nil? (compare-scalar (.vectorFor base "i64") '< (LocalDate/ofEpochDay 1) nil all)))
-      (t/is (nil? (compare-scalar (.vectorFor base "dec") '< 5 nil all)))
-      (t/is (nil? (compare-scalar (.vectorFor base "dec") '< 2.5 nil all))))))
+      (t/is (nil? (compare-scalar (.vectorFor base "d") '< 5 all)))
+      (t/is (nil? (compare-scalar (.vectorFor base "i64") '< (LocalDate/ofEpochDay 1) all)))
+      (t/is (nil? (compare-scalar (.vectorFor base "dec") '< 5 all)))
+      (t/is (nil? (compare-scalar (.vectorFor base "dec") '< 2.5 all))))))
 
 (t/deftest comparisons-refuse-a-mask-longer-than-the-vector
   (with-open [^RelationReader base (open-rel col-specs)]
-    (let [n (.getRowCount base)]
+    (let [m (VectorIndirection$Mask/all (inc (.getRowCount base)))]
       (doseq [[col _ _] col-specs
-              :let [scalar (if (= col 'd) (LocalDate/ofEpochDay 0) 0)]
-              [label ^Vector v ^VectorIndirection$Mask m sel] [["vector" (.vectorFor base (name col)) (VectorIndirection$Mask/all (inc n)) nil]
-                                                                ["selection" (.vectorFor base (name col)) (VectorIndirection$Mask/all 3) (int-array [0 1])]]]
-        (t/is (thrown? Fault (compare-scalar v '>= scalar sel m)) (str col " compare, " label))
-        (t/is (thrown? Fault (.notNull v sel m)) (str col " notNull, " label))))))
+              :let [scalar (if (= col 'd) (LocalDate/ofEpochDay 0) 0)
+                    ^Vector v (.vectorFor base (name col))]]
+        (t/is (thrown? Fault (compare-scalar v '>= scalar m)) (str col " compare"))
+        (t/is (thrown? Fault (.notNull v m)) (str col " notNull"))))))
 
 (t/deftest byte-comparisons-refuse-a-mask-longer-than-the-vector
   (with-open [^RelationReader base (open-rel [['s (types/->type :utf8) ["a" "" "bc" "" "d" "e" "f"]]
                                         ['b (types/->type :varbinary) (map #(.getBytes ^String %) ["a" "" "bc" "" "d" "e" "f"])]])]
-    (let [n (.getRowCount base)
+    (let [m (VectorIndirection$Mask/all (inc (.getRowCount base)))
           empty-bytes (byte-array 0)]
       (doseq [col ["s" "b"]
-              [label ^Vector v ^VectorIndirection$Mask m ^ints sel] [["vector" (.vectorFor base col) (VectorIndirection$Mask/all (inc n)) nil]
-                                                                     ["selection" (.vectorFor base col) (VectorIndirection$Mask/all 3) (int-array [0 1])]]]
-        (t/is (thrown? Fault (.compare v CmpOp/EQ empty-bytes sel m)) (str col " eq, " label))
-        (t/is (thrown? Fault (.notNull v sel m)) (str col " notNull, " label))))))
+              :let [^Vector v (.vectorFor base col)]]
+        (t/is (thrown? Fault (.compare v CmpOp/EQ empty-bytes m)) (str col " eq"))
+        (t/is (thrown? Fault (.notNull v m)) (str col " notNull"))))))

@@ -69,7 +69,18 @@ interface RelationReader : ILookup, Seqable, Counted, AutoCloseable {
         cols.safeMapValues { _, v -> v.openDirectSlice(al) }
             .closeAllOnCatch { slices -> Relation(al, LinkedHashMap(slices), rowCount) }
 
-    fun select(idxs: IntArray): RelationReader = IndirectRelation(this, Selected(idxs))
+    fun select(idxs: IntArray): RelationReader = IndirectRelation(this, Selected(idxs, rowCount))
+
+    /**
+     * [select], for a caller that already has [idxs]' footprint, so it isn't built from [idxs].
+     *
+     * @param footprint over this relation's [rowCount] rows. It MUST set every row [idxs] names, and MAY set others.
+     * @throws IllegalArgumentException if [footprint] is over some other number of rows.
+     */
+    fun select(idxs: IntArray, footprint: Mask): RelationReader {
+        require(footprint.rowCount == rowCount) { "footprint over ${footprint.rowCount} rows, relation has $rowCount" }
+        return IndirectRelation(this, Selected(idxs, footprint))
+    }
 
     fun select(mask: Mask): RelationReader = IndirectRelation(this, Masked(mask))
 

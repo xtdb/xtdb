@@ -84,11 +84,11 @@
 
                                        (let [idxs (.toArray (.build idxs))]
                                          (when (pos? (alength idxs))
-                                           (doseq [[^String in-name ^VectorReader in-col] (.getCols in-rel)]
+                                           (doseq [[^String in-name ^VectorReader in-col] (.getCols (.select in-rel idxs))]
                                              (when (= from-column-name in-name)
                                                (.put out-cols to-col-name out-vec))
 
-                                             (.put out-cols in-name (.select in-col idxs)))
+                                             (.put out-cols in-name in-col))
 
                                            (.accept c (vr/keyed-rel-reader out-cols (alength idxs)))
                                            (aset advanced? 0 true))))))))

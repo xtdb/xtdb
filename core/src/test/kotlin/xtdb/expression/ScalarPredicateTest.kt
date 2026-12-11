@@ -7,6 +7,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.arrow.CmpOp
 import xtdb.arrow.RelationReader
 import xtdb.arrow.Vector
+import xtdb.arrow.VectorReader
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.expression.ScalarPredicate.Bound
 import xtdb.expression.ScalarPredicate.Literal
@@ -95,6 +96,93 @@ class ScalarPredicateTest {
                 val expected = bound.select(selected, Mask.all(selected.rowCount))
                 assertEquals(true, expected != null, "$bound: the selection answers")
                 assertEquals(expected.rows(), bound.select(viewOfView, Mask.all(viewOfView.rowCount)).rows(), "$bound")
+            }
+        }
+    }
+
+    private fun checkViewAgreesWithItsRowsCopied(al: BufferAllocator, values: List<Any?>, bounds: List<Bound>, view: (Vector) -> Pair<VectorReader, IntArray>) {
+        Vector.fromList(al, values).use { vec ->
+            val (viewed, innerRows) = view(vec)
+            Vector.fromList(al, innerRows.map { values[it] }).use { copied ->
+                val viewRel = RelationReader.from(mapOf("x" to viewed))
+                val copiedRel = RelationReader.from(mapOf("x" to copied))
+                val n = innerRows.size
+
+                for ((inputLabel, input) in mapOf(
+                    "all rows" to Mask.all(n),
+                    "every other row" to rowMask(n) { it % 2 == 0 },
+                    "no rows" to rowMask(n) { false },
+                )) {
+                    for (bound in bounds) {
+                        val expected = bound.select(copiedRel, input)
+                        assertEquals(true, expected != null, "$bound, $inputLabel: the copied rows answer")
+                        assertEquals(expected.rows(), bound.select(viewRel, input).rows(), "$bound, $inputLabel")
+                    }
+                }
+            }
+        }
+    }
+
+    private val i64Values = List(ROWS) { if (it % 7 == 3) null else it * 10L }
+
+    private val shuffledWithRepeats = (0 until ROWS).map { (it * 37) % ROWS }.flatMap { if (it % 5 == 0) listOf(it, it) else listOf(it) }.toIntArray()
+
+    @Test
+    fun `comparisons through a selection agree with the selected rows copied out`(al: BufferAllocator) {
+        checkViewAgreesWithItsRowsCopied(al, i64Values, i64Bounds) { vec -> vec.select(shuffledWithRepeats) to shuffledWithRepeats }
+    }
+
+    @Test
+    fun `byte comparisons through a selection agree with the selected rows copied out`(al: BufferAllocator) {
+        checkViewAgreesWithItsRowsCopied(
+            al, List(ROWS) { if (it % 5 == 1) null else "s$it" },
+            listOf(
+                Bound.Compare("x", CmpOp.EQ, Literal.Bytes("s30".toByteArray()), false),
+                Bound.Compare("x", CmpOp.EQ, Literal.Bytes("s30".toByteArray()), true),
+                Bound.Unknown("x"),
+            )
+        ) { vec -> vec.select(shuffledWithRepeats) to shuffledWithRepeats }
+    }
+
+    @Test
+    fun `comparisons through a permutation given all rows as its footprint agree with the permuted rows copied out`(al: BufferAllocator) {
+        val perm = IntArray(ROWS) { (it * 37) % ROWS }
+        checkViewAgreesWithItsRowsCopied(al, i64Values, i64Bounds) { vec -> vec.select(perm, Mask.all(ROWS)) to perm }
+    }
+
+    @Test
+    fun `comparisons through a selection given its exact footprint agree with the selected rows copied out`(al: BufferAllocator) {
+        val sel = (0 until ROWS).filter { it % 3 != 1 }.toIntArray()
+        checkViewAgreesWithItsRowsCopied(al, i64Values, i64Bounds) { vec -> vec.select(sel, rowMask(ROWS) { it in sel }) to sel }
+    }
+
+    @Test
+    fun `comparisons through a selection of a selection agree with the rows it names copied out`(al: BufferAllocator) {
+        val outer = IntArray(40) { (it * 11) % shuffledWithRepeats.size }
+        checkViewAgreesWithItsRowsCopied(al, i64Values, i64Bounds) { vec ->
+            vec.select(shuffledWithRepeats).select(outer) to IntArray(outer.size) { shuffledWithRepeats[outer[it]] }
+        }
+    }
+
+    @Test
+    fun `comparisons through a mask over a selection agree with the rows it keeps copied out`(al: BufferAllocator) {
+        val keep = rowMask(shuffledWithRepeats.size) { it % 3 == 1 }
+        checkViewAgreesWithItsRowsCopied(al, i64Values, i64Bounds) { vec ->
+            vec.select(shuffledWithRepeats).select(keep) to keep.toSelection().map { shuffledWithRepeats[it] }.toIntArray()
+        }
+    }
+
+    @Test
+    fun `no rows in, no rows out, even from a column the comparison doesn't cover`(al: BufferAllocator) {
+        Vector.fromList(al, List(ROWS) { listOf(it, it + 1) }).use { vec ->
+            val rel = RelationReader.from(mapOf("x" to vec), ROWS)
+            for ((label, view) in mapOf(
+                "direct" to rel,
+                "masked" to rel.select(rowMask(ROWS) { it % 3 == 0 }),
+                "selected" to rel.select(shuffledWithRepeats),
+            )) {
+                for (bound in i64Bounds)
+                    assertEquals(view.rowCount to emptyList<Int>(), bound.select(view, rowMask(view.rowCount) { false }).rows(), "$bound, $label")
             }
         }
     }
