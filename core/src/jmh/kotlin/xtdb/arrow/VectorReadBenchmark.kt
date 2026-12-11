@@ -7,6 +7,7 @@ import org.openjdk.jmh.annotations.*
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.VectorIndirection.Masked
 
 private const val ROWS = 1 shl 20
 private const val INNER_ROWS = ROWS / 4 * 5
@@ -105,14 +106,14 @@ open class VectorReadBenchmark {
         utf8SelectionNullable = utf8InnerNullable.select(idxs)
 
         val mask = rowMask(idxs, INNER_ROWS)
-        masked = IndirectVector(inner, mask)
-        maskedNullable = IndirectVector(innerNullable, mask)
+        masked = IndirectVector(inner, Masked(mask))
+        maskedNullable = IndirectVector(innerNullable, Masked(mask))
 
         val sparseInner = longVector(SPARSE_INNER_ROWS, true, rnd)
         vecs += sparseInner
         val sparseIdxs = (0 until SPARSE_INNER_ROWS).shuffled(rnd).take(SPARSE_ROWS).sorted().toIntArray()
         sparseSelectionNullable = sparseInner.select(sparseIdxs)
-        sparseMaskedNullable = IndirectVector(sparseInner, rowMask(sparseIdxs, SPARSE_INNER_ROWS))
+        sparseMaskedNullable = IndirectVector(sparseInner, Masked(rowMask(sparseIdxs, SPARSE_INNER_ROWS)))
 
         val megaFlat = megaVectors(MEGA_ROWS, rnd)
         val megaInner = megaVectors(MEGA_INNER_ROWS, rnd)

@@ -1,8 +1,8 @@
 package xtdb.arrow
 
 import org.apache.arrow.memory.BufferAllocator
-import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.VectorIndirection.Selected
 import xtdb.util.closeOnCatch
 
 /**
@@ -19,7 +19,7 @@ class IndirectRelation internal constructor(
 
     override fun vectorForOrNull(name: String) = cols[name]
 
-    override fun select(idxs: IntArray): RelationReader = IndirectRelation(inner, selection(sel.select(idxs)))
+    override fun select(idxs: IntArray): RelationReader = IndirectRelation(inner, Selected(sel.select(idxs)))
 
     override fun select(mask: Mask): RelationReader = IndirectRelation(inner, sel.select(mask))
 

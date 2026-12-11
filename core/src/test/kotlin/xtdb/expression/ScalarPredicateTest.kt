@@ -88,7 +88,7 @@ class ScalarPredicateTest {
     @Test
     fun `a column that is no view of a vector the comparison covers isn't answered`(al: BufferAllocator) {
         Vector.fromList(al, List(ROWS) { if (it % 7 == 3) null else it * 10L }).use { vec ->
-            val nested = IndirectVector(IndirectVector(vec, VectorIndirection.selection(IntArray(ROWS) { it })), rowMask(ROWS) { it % 3 == 0 })
+            val nested = IndirectVector(IndirectVector(vec, VectorIndirection.Selected(IntArray(ROWS) { it })), VectorIndirection.Masked(rowMask(ROWS) { it % 3 == 0 }))
             val nestedRel = RelationReader.from(mapOf("x" to nested))
             for (bound in i64Bounds) assertEquals(null, bound.select(nestedRel, Mask.all(nestedRel.rowCount)), "$bound, nested view")
         }

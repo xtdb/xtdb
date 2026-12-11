@@ -10,7 +10,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.api.error.Incorrect
 import xtdb.api.error.Unsupported
-import xtdb.arrow.VectorIndirection.Companion.selection
+import xtdb.arrow.VectorIndirection.Selected
 import xtdb.arrow.VectorType.Companion.INTERVAL_MDN
 import xtdb.arrow.VectorType.Companion.INTERVAL_YEAR
 import xtdb.arrow.VectorType.Companion.KEYWORD
@@ -186,7 +186,7 @@ class RowComparatorsTest {
     fun `unions compare leg by leg, and selections and run-end encoding through to the rows beneath`(al: BufferAllocator) {
         open(al, listOf(1L, "a", null, 2.0)).use { union ->
             open(al, listOf(2L, 1L, "a")).use { longs ->
-                val sel = IndirectVector(longs, selection(intArrayOf(2, 1, 0)))
+                val sel = IndirectVector(longs, Selected(intArrayOf(2, 1, 0)))
                 assertEquals(
                     listOf(listOf(-1, 1, -1), listOf(1, -1, -1), listOf(0, 0, 0), listOf(-1, -1, 1)),
                     union.equiComparator(sel, false, utc).table(union, sel)

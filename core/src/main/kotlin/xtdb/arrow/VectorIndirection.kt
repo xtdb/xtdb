@@ -5,32 +5,39 @@ import java.lang.Long.compress
 import java.lang.Long.expand
 import java.lang.Long.numberOfTrailingZeros
 
-interface VectorIndirection {
-    fun valueCount(): Int
+/**
+ * Which rows of an inner vector a reader's logical rows (its slots) read.
+ */
+sealed class VectorIndirection {
 
-    fun getIndex(idx: Int): Int
+    abstract fun valueCount(): Int
 
     /**
-     * [getIndex] of each logical row, in order.
+     * The inner row each logical row reads, in order.
      * Callers MUST NOT write to it.
      */
-    val idxs: IntArray
+    abstract val idxs: IntArray
+
+    fun getIndex(idx: Int): Int = idxs[idx]
 
     operator fun get(idx: Int): Int = getIndex(idx)
 
-    fun select(idxs: IntArray) = IntArray(idxs.size) { getIndex(idxs[it]) }
+    fun select(idxs: IntArray): IntArray {
+        val ours = this.idxs
+        return IntArray(idxs.size) { ours[idxs[it]] }
+    }
 
     /**
      * The rows of this indirection that [mask] sets, as one indirection over the same inner rows.
      * [mask] is over this indirection's logical rows, so its [Mask.rowCount] MUST be [valueCount].
      */
-    fun select(mask: Mask): VectorIndirection
+    abstract fun select(mask: Mask): VectorIndirection
 
     /**
      * [vec]'s rows through this indirection: logical row `i` is [vec]'s row `this[i]`.
      * Goes through [vec]'s own `select`, so an indirection [vec] already has composes with this one rather than nesting.
      */
-    fun selectFrom(vec: VectorReader): VectorReader
+    abstract fun selectFrom(vec: VectorReader): VectorReader
 
     abstract class Iterator : IntIterator() {
         /**
@@ -39,49 +46,62 @@ interface VectorIndirection {
         abstract fun seek(idx: Int)
     }
 
-    operator fun iterator(): Iterator
+    abstract operator fun iterator(): Iterator
 
-    companion object {
-        @JvmStatic
-        fun selection(idxs: IntArray): VectorIndirection = Selection(idxs)
+    /**
+     * The slots are [mask]'s set rows, ascending.
+     */
+    data class Masked(val mask: Mask) : VectorIndirection() {
+        override fun valueCount() = mask.cardinality
 
-        internal data class Selection(override val idxs: IntArray) : VectorIndirection {
-            override fun valueCount(): Int = idxs.size
+        override val idxs: IntArray get() = mask.idxs
 
-            override fun getIndex(idx: Int): Int = idxs[idx]
+        override fun select(mask: Mask): VectorIndirection = Masked(this.mask.andThen(mask))
 
-            override fun select(mask: Mask): VectorIndirection = Selection(select(mask.idxs))
+        override fun selectFrom(vec: VectorReader) = vec.select(mask)
 
-            override fun selectFrom(vec: VectorReader) = vec.select(idxs)
+        override fun iterator() = mask.iterator()
+    }
 
-            override fun toString(): String = "(Selection {idxs=${this.idxs.contentToString()}})"
+    /**
+     * Slot `i` reads inner row `sel[i]`, in any order and possibly repeated.
+     */
+    class Selected(val sel: IntArray) : VectorIndirection() {
 
-            override operator fun iterator(): VectorIndirection.Iterator =
-                object : VectorIndirection.Iterator() {
-                    private val idxs = this@Selection.idxs
-                    private var idx = 0
-                    override fun hasNext() = idx < idxs.size
-                    override fun nextInt() = idxs[idx++]
+        override fun valueCount() = sel.size
 
-                    override fun seek(idx: Int) {
-                        this.idx = idx
-                    }
+        override val idxs: IntArray get() = sel
+
+        override fun select(mask: Mask): VectorIndirection = Selected(select(mask.idxs))
+
+        override fun selectFrom(vec: VectorReader) = vec.select(sel)
+
+        override fun iterator(): VectorIndirection.Iterator =
+            object : VectorIndirection.Iterator() {
+                private var idx = 0
+                override fun hasNext() = idx < sel.size
+                override fun nextInt() = sel[idx++]
+
+                override fun seek(idx: Int) {
+                    this.idx = idx
                 }
-
-            override fun equals(other: Any?) = when {
-                this === other -> true
-                other !is Selection -> false
-                else -> idxs.contentEquals(other.idxs)
             }
 
-            override fun hashCode() = idxs.contentHashCode()
+        override fun toString(): String = "(Selected {sel=${sel.contentToString()}})"
+
+        override fun equals(other: Any?) = when {
+            this === other -> true
+            other !is Selected -> false
+            else -> sel.contentEquals(other.sel)
         }
+
+        override fun hashCode() = sel.contentHashCode()
     }
 
     /**
      * An immutable on-heap bitmask over [rowCount] rows: row `i` is bit `i % 64` of word `i / 64`.
      */
-    class Mask private constructor(private val words: LongArray, val rowCount: Int) : VectorIndirection {
+    class Mask private constructor(private val words: LongArray, val rowCount: Int) {
 
         val cardinality: Int = words.sumOf { bitCount(it) }
 
@@ -93,18 +113,10 @@ interface VectorIndirection {
         fun word(w: Int): Long = words[w]
 
         /** [toSelection], built on first use and shared by every reader of this mask. */
-        override val idxs: IntArray by lazy(LazyThreadSafetyMode.PUBLICATION) { toSelection() }
+        val idxs: IntArray by lazy(LazyThreadSafetyMode.PUBLICATION) { toSelection() }
 
-        override fun valueCount() = cardinality
-
-        override fun getIndex(idx: Int) = idxs[idx]
-
-        override fun select(mask: Mask): VectorIndirection = andThen(mask)
-
-        override fun selectFrom(vec: VectorReader) = vec.select(this)
-
-        /** Walks the mask a word at a time; only [Iterator.seek] reads [idxs]. */
-        override fun iterator(): VectorIndirection.Iterator =
+        /** The set rows, ascending: walks the mask a word at a time, and only [Iterator.seek] reads [idxs]. */
+        operator fun iterator(): VectorIndirection.Iterator =
             object : VectorIndirection.Iterator() {
                 private val words = this@Mask.words
                 private val cardinality = this@Mask.cardinality
@@ -156,7 +168,7 @@ interface VectorIndirection {
 
         /**
          * Composes two masks: [refinement] filters the rows this mask kept, and the result is the one mask over this mask's own [rowCount] rows that keeps what both did.
-         * It's how a filter over a filter stays one mask deep, as in [select].
+         * It's how a filter over a filter stays one mask deep, as in [Masked.select].
          *
          * [refinement] is over this mask's set rows, so its [rowCount] MUST be this mask's [cardinality]: its bit `k` keeps or drops this mask's `k`th set row.
          * As selections, `andThen(r).toSelection()` is `toSelection()` indexed by `r.toSelection()`, the way two selections compose.

@@ -19,8 +19,8 @@ import xtdb.arrow.REE_VALUES_NAME
 import xtdb.arrow.Relation
 import xtdb.arrow.RunEndEncodedVector
 import xtdb.arrow.Vector
-import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.VectorIndirection.Selected
 import xtdb.arrow.VectorReader
 import xtdb.arrow.VectorType
 import xtdb.arrow.VectorType.Companion.DATE_DAY
@@ -290,7 +290,7 @@ class VectorHashesTest {
                 val n = vec.valueCount
                 if (n > 0) {
                     val idxs = IntArray(n + 1) { (n - it).coerceAtMost(n - 1) }
-                    assertHashesEveryRowAs(IndirectVector(vec, selection(idxs)), al, "$label selection") { hasher ->
+                    assertHashesEveryRowAs(IndirectVector(vec, Selected(idxs)), al, "$label selection") { hasher ->
                         idxs.map { everyRow.getValue(hasher)[it] }
                     }
                 }

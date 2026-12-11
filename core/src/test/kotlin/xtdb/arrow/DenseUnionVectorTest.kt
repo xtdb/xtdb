@@ -816,7 +816,7 @@ class DenseUnionVectorTest {
         DenseUnionVector(allocator).use { duv ->
             listOf(1L, "a", 2L, "b", 3L).forEach(duv::writeObject)
 
-            val sel = IndirectVector(duv, VectorIndirection.selection(intArrayOf(4, 1, 3)))
+            val sel = IndirectVector(duv, VectorIndirection.Selected(intArrayOf(4, 1, 3)))
             assertEquals(listOf(2, 0, 1), List(sel.valueCount) { sel.getLegOffset(it) })
         }
     }

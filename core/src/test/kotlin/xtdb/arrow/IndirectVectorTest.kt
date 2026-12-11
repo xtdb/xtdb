@@ -9,8 +9,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.api.query.IKeyFn.KeyFn.SNAKE_CASE_STRING
-import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.VectorIndirection.Masked
+import xtdb.arrow.VectorIndirection.Selected
 import xtdb.test.AllocatorResolver
 import xtdb.util.Hasher
 
@@ -98,9 +99,9 @@ class IndirectVectorTest {
                 masks.forEach { (maskLabel, set) ->
                     val mask = rowMask(ROWS) { set(it) && spec.readable(it) }
                     val what = "$vecLabel, $maskLabel"
-                    checkAgrees(al, IndirectVector(vec, mask), vec.select(mask.toSelection()), what)
+                    checkAgrees(al, IndirectVector(vec, Masked(mask)), vec.select(mask.toSelection()), what)
 
-                    IndirectVector(vec, mask).openSlice(al).use { masked ->
+                    IndirectVector(vec, Masked(mask)).openSlice(al).use { masked ->
                         checkAgrees(al, masked, vec.select(mask.toSelection()), "$what, openSlice")
                     }
                 }
@@ -112,7 +113,7 @@ class IndirectVectorTest {
     fun `a struct's children are masked by the same rows`(al: BufferAllocator) {
         vectors.getValue("struct").open(al).use { vec ->
             val mask = rowMask(ROWS) { it % 3 != 1 }
-            val masked = IndirectVector(vec, mask)
+            val masked = IndirectVector(vec, Masked(mask))
             val expected = vec.select(mask.toSelection())
 
             for (key in listOf("fooBar", "baz"))
@@ -124,7 +125,7 @@ class IndirectVectorTest {
     fun `a union's legs come back unmasked, and the masked rows reach them through their leg offsets`(al: BufferAllocator) {
         vectors.getValue("union with absent rows").open(al).use { vec ->
             val mask = rowMask(ROWS) { it % 3 != 1 }
-            val masked = IndirectVector(vec, mask)
+            val masked = IndirectVector(vec, Masked(mask))
 
             for (leg in listOf("i64", "utf8", "null")) {
                 val legVec = masked.legFor(leg).vector
@@ -143,7 +144,7 @@ class IndirectVectorTest {
     fun `a masked vector's value reader seeks to a logical row and walks on from it`(al: BufferAllocator) {
         vectors.getValue("nullable i64").open(al).use { vec ->
             val mask = rowMask(ROWS) { it % 3 == 0 || it in 60..70 }
-            val masked = IndirectVector(vec, mask)
+            val masked = IndirectVector(vec, Masked(mask))
             val expected = masked.asList
 
             val rows = masked.valueReader()
@@ -167,7 +168,7 @@ class IndirectVectorTest {
             val mask = rowMask(inner.valueCount) { it % 3 != 0 }
             val masked = inner.select(mask) as IndirectVector
 
-            assertEquals(outer.andThen(mask).toSelection().toList(), (masked.sel as Mask).toSelection().toList())
+            assertEquals(outer.andThen(mask).toSelection().toList(), (masked.sel as Masked).mask.toSelection().toList())
             checkAgrees(al, masked, vec.select(outer.toSelection()).select(mask.toSelection()), "mask over mask")
         }
     }
@@ -180,7 +181,7 @@ class IndirectVectorTest {
             val mask = rowMask(inner.valueCount) { it % 3 != 0 }
             val masked = inner.select(mask) as IndirectVector
 
-            assertEquals(selection(idxs.filterIndexed { k, _ -> k % 3 != 0 }.toIntArray()), masked.sel)
+            assertEquals(Selected(idxs.filterIndexed { k, _ -> k % 3 != 0 }.toIntArray()), masked.sel)
             checkAgrees(al, masked, vec.select(idxs).select(mask.toSelection()), "mask over selection")
         }
     }
@@ -188,7 +189,7 @@ class IndirectVectorTest {
     @Test
     fun `the value reader is exhausted where the mask's rows run out`(al: BufferAllocator) {
         vectors.getValue("nullable i64").open(al).use { vec ->
-            val rows = IndirectVector(vec, rowMask(ROWS) { it == 64 }).valueReader()
+            val rows = IndirectVector(vec, Masked(rowMask(ROWS) { it == 64 })).valueReader()
             assertSame(rows, rows.next())
             assertEquals(640L, rows.readLong())
             assertFalse(rows.hasNext())
@@ -199,7 +200,7 @@ class IndirectVectorTest {
     @Test
     fun `an empty mask over an empty vector walks nothing`(al: BufferAllocator) {
         Vector.fromList(al, emptyList<Long>()).use { vec ->
-            val masked = IndirectVector(vec, rowMask(0) { true })
+            val masked = IndirectVector(vec, Masked(rowMask(0) { true }))
             assertEquals(0, masked.valueCount)
             assertFalse(masked.valueReader().hasNext())
         }
@@ -208,7 +209,7 @@ class IndirectVectorTest {
     @Test
     fun `closing a masked vector closes its inner vector once`(al: BufferAllocator) {
         val vec = Vector.fromList(al, List(ROWS) { it.toLong() })
-        val masked = IndirectVector(vec, rowMask(ROWS) { it % 2 == 0 })
+        val masked = IndirectVector(vec, Masked(rowMask(ROWS) { it % 2 == 0 }))
         masked.getLong(3)
         masked.close()
     }

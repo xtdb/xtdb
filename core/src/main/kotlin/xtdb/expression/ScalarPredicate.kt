@@ -8,6 +8,8 @@ import xtdb.arrow.IndirectVector
 import xtdb.arrow.RelationReader
 import xtdb.arrow.Vector
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.VectorIndirection.Masked
+import xtdb.arrow.VectorIndirection.Selected
 import xtdb.arrow.VectorReader
 import xtdb.operator.SelectionSpec
 import java.time.LocalDate
@@ -147,8 +149,8 @@ private inline fun VectorReader.onVector(mask: Mask, f: (Vector, IntArray?, Mask
 
         is IndirectVector -> when (val inner = inner) {
             is Vector -> when (val ind = sel) {
-                is Mask -> f(inner, null, ind.andThen(mask))?.let(ind::extract)
-                else -> f(inner, ind.idxs, mask)
+                is Masked -> f(inner, null, ind.mask.andThen(mask))?.let(ind.mask::extract)
+                is Selected -> f(inner, ind.sel, mask)
             }
 
             else -> null

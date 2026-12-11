@@ -5,8 +5,9 @@ import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
-import xtdb.arrow.VectorIndirection.Companion.selection
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.VectorIndirection.Masked
+import xtdb.arrow.VectorIndirection.Selected
 import xtdb.test.AllocatorResolver
 
 private const val ROWS = 200
@@ -30,12 +31,12 @@ class IndirectRelationTest {
             val twice = once.select(rowMask(once.rowCount) { it % 2 == 0 || it in 40..45 }) as IndirectRelation
             val expected = (0 until ROWS).filter { it % 3 != 1 }.filterIndexed { k, _ -> k % 2 == 0 || k in 40..45 }
 
-            val mask = twice.sel as Mask
+            val mask = (twice.sel as Masked).mask
             mask.rowCount shouldBe ROWS
             mask.toSelection().toList() shouldBe expected
 
             twice.rowCount shouldBe expected.size
-            twice.cols.values.all { it is IndirectVector && it.sel === mask } shouldBe true
+            twice.cols.values.all { it is IndirectVector && (it.sel as Masked).mask === mask } shouldBe true
             twice.asMaps shouldBe rel.select(expected.toIntArray()).asMaps
         }
     }
@@ -48,7 +49,7 @@ class IndirectRelationTest {
             val expected = idxs.filterIndexed { k, _ -> k % 3 != 0 }.toIntArray()
 
             rel.select(idxs).select(mask).let { masked ->
-                masked.cols.values.all { it is IndirectVector && it.sel == selection(expected) } shouldBe true
+                masked.cols.values.all { it is IndirectVector && it.sel == Selected(expected) } shouldBe true
                 masked.asMaps shouldBe rel.select(expected).asMaps
             }
         }
@@ -64,7 +65,7 @@ class IndirectRelationTest {
             val idxs = intArrayOf(masked.rowCount - 1, 0, 21, 21, 22)
             masked.select(idxs).let { sel ->
                 sel.asMaps shouldBe expected.select(idxs).asMaps
-                sel.cols.values.none { (it as? IndirectVector)?.sel is Mask } shouldBe true
+                sel.cols.values.none { (it as? IndirectVector)?.sel is Masked } shouldBe true
             }
         }
     }
@@ -77,8 +78,8 @@ class IndirectRelationTest {
             val expected = IntArray(idxs2.size) { idxs[idxs2[it]] }
 
             (rel.select(idxs).select(idxs2) as IndirectRelation).let { selected ->
-                selected.sel shouldBe selection(expected)
-                selected.cols.values.all { it is IndirectVector && it.sel == selection(expected) } shouldBe true
+                selected.sel shouldBe Selected(expected)
+                selected.cols.values.all { it is IndirectVector && it.sel == Selected(expected) } shouldBe true
                 selected.asMaps shouldBe rel.asMaps.let { maps -> expected.map { maps[it] } }
             }
         }
