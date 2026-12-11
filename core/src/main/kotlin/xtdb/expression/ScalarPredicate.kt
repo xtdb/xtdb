@@ -38,20 +38,20 @@ sealed interface ScalarPredicate {
         }
 
         data class Int64(val value: Long) : Value {
-            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, null, mask)
+            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, mask)
         }
 
         data class Float64(val value: Double) : Value {
-            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, null, mask)
+            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, mask)
         }
 
         data class Date(val value: LocalDate) : Value {
-            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, null, mask)
+            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, mask)
         }
 
         /** A string, as its UTF-8 encoding, or a byte string: only `==`/`<>` compare with it. */
         class Bytes(val value: ByteArray) : Value {
-            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, null, mask)
+            override fun compare(vec: Vector, op: CmpOp, mask: Mask) = vec.compare(op, value, mask)
 
             override fun equals(other: Any?) = other is Bytes && value.contentEquals(other.value)
             override fun hashCode() = value.contentHashCode()
@@ -114,7 +114,7 @@ sealed interface ScalarPredicate {
                     val cmp = value.compare(vec, op, m) ?: return@onVector null
 
                     // not `op`'s complement: against NaN, `x < NaN` and `x >= NaN` are both false
-                    if (negated) vec.notNull(null, m)?.andNot(cmp) else cmp
+                    if (negated) vec.notNull(m)?.andNot(cmp) else cmp
                 }
         }
 
@@ -122,7 +122,7 @@ sealed interface ScalarPredicate {
         data class Unknown(val col: String) : Bound {
             override fun select(rel: RelationReader, mask: Mask): Mask? =
                 rel.vectorForOrNull(col)?.onVector(mask) { vec, m ->
-                    vec.notNull(null, m)?.let { Mask.ofWords(LongArray(m.wordCount), m.rowCount) }
+                    vec.notNull(m)?.let { Mask.ofWords(LongArray(m.wordCount), m.rowCount) }
                 }
         }
 

@@ -43,7 +43,7 @@ sealed class FixedWidthVector : MonoVector() {
 
     final override fun valueReader(): RowValueReader = FixedWidthRows(this)
 
-    override fun notNull(sel: IntArray?, mask: Mask): Mask = notNullBits(validityBuffer, valueCount, sel, mask)
+    override fun notNull(mask: Mask): Mask = notNullBits(validityBuffer, valueCount, mask)
 
     final override fun countInto(outVec: LongVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
         val validity = validityBuffer
