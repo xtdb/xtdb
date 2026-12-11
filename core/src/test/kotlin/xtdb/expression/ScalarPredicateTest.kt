@@ -5,10 +5,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.arrow.CmpOp
-import xtdb.arrow.IndirectVector
 import xtdb.arrow.RelationReader
 import xtdb.arrow.Vector
-import xtdb.arrow.VectorIndirection
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.expression.ScalarPredicate.Bound
 import xtdb.expression.ScalarPredicate.Literal
@@ -86,13 +84,23 @@ class ScalarPredicateTest {
     }
 
     @Test
-    fun `a column that is no view of a vector the comparison covers isn't answered`(al: BufferAllocator) {
+    fun `comparisons through a mask over a selection agree with the selection of the rows it keeps`(al: BufferAllocator) {
         Vector.fromList(al, List(ROWS) { if (it % 7 == 3) null else it * 10L }).use { vec ->
-            val nested = IndirectVector(IndirectVector(vec, VectorIndirection.Selected(IntArray(ROWS) { it })), VectorIndirection.Masked(rowMask(ROWS) { it % 3 == 0 }))
-            val nestedRel = RelationReader.from(mapOf("x" to nested))
-            for (bound in i64Bounds) assertEquals(null, bound.select(nestedRel, Mask.all(nestedRel.rowCount)), "$bound, nested view")
-        }
+            val reversed = IntArray(ROWS) { ROWS - 1 - it }
+            val keep = rowMask(ROWS) { it % 3 == 0 }
+            val viewOfView = RelationReader.from(mapOf("x" to vec.select(reversed).select(keep)))
+            val selected = RelationReader.from(mapOf("x" to vec.select(keep.toSelection().map { reversed[it] }.toIntArray())))
 
+            for (bound in i64Bounds) {
+                val expected = bound.select(selected, Mask.all(selected.rowCount))
+                assertEquals(true, expected != null, "$bound: the selection answers")
+                assertEquals(expected.rows(), bound.select(viewOfView, Mask.all(viewOfView.rowCount)).rows(), "$bound")
+            }
+        }
+    }
+
+    @Test
+    fun `a column that is no view of a vector the comparison covers isn't answered`(al: BufferAllocator) {
         Vector.fromList(al, List(ROWS) { if (it % 6 == 0) null else listOf(it, it + 1) }).use { vec ->
             val masked = RelationReader.from(mapOf("x" to vec), ROWS).select(rowMask(ROWS) { it % 3 == 0 })
             for (bound in i64Bounds) assertEquals(null, bound.select(masked, Mask.all(masked.rowCount)), "$bound, masked list")

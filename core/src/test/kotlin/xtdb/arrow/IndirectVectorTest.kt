@@ -20,7 +20,7 @@ private const val ROWS = 150
 @ExtendWith(AllocatorResolver::class)
 class IndirectVectorTest {
 
-    private class Spec(val open: (BufferAllocator) -> VectorReader, val readable: (Int) -> Boolean = { true })
+    private class Spec(val open: (BufferAllocator) -> Vector, val readable: (Int) -> Boolean = { true })
 
     private val vectors: Map<String, Spec> = mapOf(
         "nullable i64" to Spec({ al -> Vector.fromList(al, List(ROWS) { if (it % 7 == 3) null else it * 10L }) }),

@@ -147,13 +147,9 @@ private inline fun VectorReader.onVector(mask: Mask, f: (Vector, IntArray?, Mask
     when (this) {
         is Vector -> f(this, null, mask)
 
-        is IndirectVector -> when (val inner = inner) {
-            is Vector -> when (val ind = sel) {
-                is Masked -> f(inner, null, ind.mask.andThen(mask))?.let(ind.mask::extract)
-                is Selected -> f(inner, ind.sel, mask)
-            }
-
-            else -> null
+        is IndirectVector -> when (val ind = sel) {
+            is Masked -> f(inner, null, ind.mask.andThen(mask))?.let(ind.mask::extract)
+            is Selected -> f(inner, ind.sel, mask)
         }
     }
 

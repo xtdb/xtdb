@@ -19,6 +19,8 @@ import org.apache.arrow.vector.types.pojo.Field
 import org.apache.arrow.vector.types.pojo.FieldType
 import xtdb.InternalApi
 import xtdb.arrow.VectorIndirection.Mask
+import xtdb.arrow.VectorIndirection.Masked
+import xtdb.arrow.VectorIndirection.Selected
 import xtdb.arrow.VectorType.Companion.ofType
 import xtdb.arrow.extensions.IntervalMDMType
 import xtdb.arrow.extensions.KeywordType
@@ -134,6 +136,10 @@ sealed class Vector : VectorReader, VectorWriter {
 
     abstract override fun openSlice(al: BufferAllocator): Vector
     override fun openDirectSlice(al: BufferAllocator) = openSlice(al)
+
+    override fun select(idxs: IntArray): VectorReader = IndirectVector(this, Selected(idxs))
+
+    override fun select(mask: Mask): VectorReader = IndirectVector(this, Masked(mask))
 
     internal abstract fun unloadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>)
 
