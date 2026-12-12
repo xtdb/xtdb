@@ -48,6 +48,13 @@ interface BufferPool : AutoCloseable {
     suspend fun getRecordBatch(key: Path, idx: Int): ArrowRecordBatch
 
     /**
+     * Opens the given arrow file to read its data pages, until the returned [DataFile] is closed.
+     *
+     * Throws if not an arrow file.
+     */
+    suspend fun openDataFile(key: Path): DataFile = PerPageDataFile(this, key, getFooter(key))
+
+    /**
      * Stores an object in the buffer pool.
      *
      * Suspends: for a remote pool this is a network write, and holding a dispatcher thread across it
@@ -152,6 +159,8 @@ class ReadOnlyBufferPool(private val delegate: BufferPool) : BufferPool {
     override suspend fun getFooter(key: Path): ArrowFooter = delegate.getFooter(key)
 
     override suspend fun getRecordBatch(key: Path, idx: Int): ArrowRecordBatch = delegate.getRecordBatch(key, idx)
+
+    override suspend fun openDataFile(key: Path): DataFile = delegate.openDataFile(key)
 
     override suspend fun putObject(key: Path, buffer: ByteBuffer) {
         throw Fault("Attempted write to read-only storage: $key")

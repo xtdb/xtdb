@@ -1,12 +1,15 @@
 package xtdb.util
 
 import com.carrotsearch.hppc.IntObjectAssociativeContainer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.future.asDeferred
 import java.nio.channels.ClosedByInterruptException
 import java.nio.channels.FileChannel
 import java.nio.channels.WritableByteChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.*
+import java.util.concurrent.CompletableFuture
 import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.InvocationKind.EXACTLY_ONCE
 import kotlin.contracts.contract
@@ -45,6 +48,17 @@ fun Iterable<AutoCloseable?>.closeAll() {
 
     closeError?.let { throw it }
 }
+
+/**
+ * Awaits a resource without cancelling the future: if the caller is cancelled first, the resource is closed once it arrives, rather than left open with no owner.
+ */
+internal suspend fun <T : AutoCloseable> CompletableFuture<T>.awaitClosingIfCancelled(): T =
+    try {
+        asDeferred().await()
+    } catch (e: CancellationException) {
+        thenAccept { it.close() }
+        throw e
+    }
 
 fun <T : AutoCloseable> Lazy<T>.close() {
     if (isInitialized()) value.close()

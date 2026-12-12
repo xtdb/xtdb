@@ -11,13 +11,13 @@ import kotlinx.serialization.Serializable
 import org.apache.arrow.memory.ArrowBuf
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.ForeignAllocation
+import org.apache.arrow.vector.ipc.message.ArrowFooter
 import xtdb.api.error.Fault
 import xtdb.cache.MemoryCache.PathSlice
+import xtdb.storage.DataFile
 import xtdb.util.*
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
-import java.nio.channels.ClosedByInterruptException
-import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -49,6 +49,8 @@ class MemoryCache @JvmOverloads internal constructor(
 
     private val openSlices = ConcurrentHashMap<PathSlice, ArrowBuf>()
 
+    internal val dataFiles = DataFiles(al, pathLoader, dispatcher, maxIdleBytes = maxSizeBytes)
+
     // For testing
     private suspend fun yieldIfSimulation() {
         if (dispatcher != Dispatchers.IO) yield()
@@ -66,26 +68,6 @@ class MemoryCache @JvmOverloads internal constructor(
          * @return a pair containing the on-disk path and an optional cleanup action
          */
         suspend operator fun invoke(k: Path): Pair<Path, AutoCloseable?>
-    }
-
-    interface PathLoader {
-        /**
-         * Maps the whole of the file at [path], read-only, into [arena].
-         */
-        fun load(path: Path, arena: Arena): MemorySegment
-
-        companion object {
-            operator fun invoke() = object : PathLoader {
-                override fun load(path: Path, arena: Arena): MemorySegment =
-                    try {
-                        path.openReadableChannel().use { ch ->
-                            ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size(), arena)
-                        }
-                    } catch (e: ClosedByInterruptException) {
-                        throw InterruptedException(e.message)
-                    }
-            }
-        }
     }
 
     private class MappedFile(val path: Path, val arena: Arena, val segment: MemorySegment, val onEvict: AutoCloseable?) {
@@ -339,6 +321,12 @@ class MemoryCache @JvmOverloads internal constructor(
     inner class ForDatabase internal constructor(private val prefix: Path) {
         suspend fun get(key: Path, slice: Slice? = null, fetch: Fetch): ArrowBuf =
             this@MemoryCache.get(prefix.resolve(key), slice) { cacheKey -> fetch(prefix.relativize(cacheKey)) }
+
+        /**
+         * Opens a data file to read its pages through the node's mapped data files rather than this cache.
+         */
+        fun openDataFile(key: Path, footer: ArrowFooter, fetch: Fetch): DataFile =
+            dataFiles.open(prefix.resolve(key), footer) { cacheKey -> fetch(prefix.relativize(cacheKey)) }
     }
 
     /**
@@ -385,7 +373,7 @@ class MemoryCache @JvmOverloads internal constructor(
         }
         mappedFiles.clear()
 
-        cacheAl.close()
+        dataFiles.use { cacheAl.close() }
     }
 
     /**
@@ -420,6 +408,10 @@ class MemoryCache @JvmOverloads internal constructor(
             registerGauge("memory-cache.pinnedBytes") { cache.cacheAl.allocatedMemory }
             registerGauge("memory-cache.evictableBytes") { 0 }
             registerGauge("memory-cache.freeBytes") { cache.cacheAl.let { it.limit - it.allocatedMemory } }
+
+            Gauge.builder("data-files.mappedFiles", cache) { cache.dataFiles.stats.mappedFiles.toDouble() }
+                .register(this@registerMemoryCache)
+            registerGauge("data-files.mappedBytes") { cache.dataFiles.stats.mappedBytes }
         }
     }
 }

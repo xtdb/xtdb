@@ -14,6 +14,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.io.TempDir
+import xtdb.arrow.ArrowUtil.readArrowFooter
+import xtdb.arrow.Relation
+import xtdb.arrow.VectorType.Companion.I32
+import xtdb.arrow.VectorType.Companion.ofType
+import xtdb.util.openReadableChannel
+import kotlin.io.path.div
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -58,7 +66,7 @@ class MemoryCacheTest {
         allocator.close()
     }
 
-    class PathLoader : MemoryCache.PathLoader {
+    class TestPathLoader : PathLoader {
         private var idx = 0
 
         // a file named for a number is that many bytes long
@@ -69,7 +77,7 @@ class MemoryCacheTest {
 
     @Test
     fun `an idle file stays mapped and is served without re-fetching`() = runTest {
-        MemoryCache(allocator, 250, PathLoader()).use { cache ->
+        MemoryCache(allocator, 250, TestPathLoader()).use { cache ->
             var fetches = 0
             var evictions = 0
             val fetch = MemoryCache.Fetch { fetches++; it to AutoCloseable { evictions++ } }
@@ -93,7 +101,7 @@ class MemoryCacheTest {
 
     @Test
     fun `a second slice of a mapped file doesn't re-fetch`() = runTest {
-        MemoryCache(allocator, 250, PathLoader()).use { cache ->
+        MemoryCache(allocator, 250, TestPathLoader()).use { cache ->
             var fetches = 0
             val fetch = MemoryCache.Fetch { fetches++; it to null }
             val path = Path.of("t1/200")
@@ -112,7 +120,7 @@ class MemoryCacheTest {
 
     @Test
     fun `a slice past the end of its file fails`() = runTest {
-        MemoryCache(allocator, 250, PathLoader()).use { cache ->
+        MemoryCache(allocator, 250, TestPathLoader()).use { cache ->
             shouldThrow<Fault> {
                 cache.get(Path.of("t1/100"), Slice(50, 100)) { it to null }
             }
@@ -132,7 +140,7 @@ class MemoryCacheTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `evicts the least recently used idle file past the byte bound`() = runTest {
-        MemoryCache(allocator, 250, PathLoader(), UnconfinedTestDispatcher(testScheduler)).use { cache ->
+        MemoryCache(allocator, 250, TestPathLoader(), UnconfinedTestDispatcher(testScheduler)).use { cache ->
             val evicted = mutableListOf<String>()
 
             suspend fun get(p: String, inUse: suspend () -> Unit = {}) {
@@ -157,7 +165,7 @@ class MemoryCacheTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `evicts the least recently used idle file past the file-count bound`() = runTest {
-        MemoryCache(allocator, Long.MAX_VALUE, PathLoader(), UnconfinedTestDispatcher(testScheduler)).use { cache ->
+        MemoryCache(allocator, Long.MAX_VALUE, TestPathLoader(), UnconfinedTestDispatcher(testScheduler)).use { cache ->
             val evicted = mutableListOf<String>()
 
             repeat(MAX_IDLE_FILES + 2) { i ->
@@ -174,7 +182,7 @@ class MemoryCacheTest {
     fun `close unmaps every idle file and releases its pin`() = runTest {
         val evicted = mutableListOf<String>()
 
-        MemoryCache(allocator, 250, PathLoader()).use { cache ->
+        MemoryCache(allocator, 250, TestPathLoader()).use { cache ->
             for (p in listOf("a/50", "b/50")) {
                 cache.get(Path.of(p), Slice(0, 50)) { it to AutoCloseable { evicted.add(p) } }.use { }
             }
@@ -193,7 +201,7 @@ class MemoryCacheTest {
 
     @Test
     fun `ooms the mem-cache`() = runTest {
-        MemoryCache(allocator, 100, PathLoader()).use { cache ->
+        MemoryCache(allocator, 100, TestPathLoader()).use { cache ->
             shouldThrow<OutOfMemoryException> {
                 unwrapCause {
                     cache.get(Path.of("t1/200"), Slice(0, 200)) { k -> k to null }.use { }
@@ -228,7 +236,7 @@ class MemoryCacheTest {
         }
 
         RootAllocator(failingListener, Long.MAX_VALUE).use { al ->
-            MemoryCache(al, 250, PathLoader()).use { cache ->
+            MemoryCache(al, 250, TestPathLoader()).use { cache ->
                 shouldThrow<IllegalStateException> {
                     cache.get(Path.of("t1/100"), Slice(0, 50)) { it to AutoCloseable { evicted.add("t1/100") } }
                 }
@@ -242,7 +250,7 @@ class MemoryCacheTest {
 
     @Test
     fun `getting same path multiple times doesn't increase usedBytes`() = runTest {
-        MemoryCache(allocator, 200, PathLoader()).use { cache ->
+        MemoryCache(allocator, 200, TestPathLoader()).use { cache ->
             val path = Path.of("test/100")
             val slice = Slice(0, 100)
 
@@ -273,7 +281,7 @@ class MemoryCacheTest {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `failed fetch releases concurrent waiters and permits retry`(cancelFirstWaiter: Boolean) = runTest {
-        MemoryCache(allocator, 250, PathLoader(), UnconfinedTestDispatcher(testScheduler)).use { cache ->
+        MemoryCache(allocator, 250, TestPathLoader(), UnconfinedTestDispatcher(testScheduler)).use { cache ->
             withTimeout(5.seconds) {
                 val path = Path.of("failed-fetch")
                 val slice = Slice(0, 100)
@@ -314,7 +322,7 @@ class MemoryCacheTest {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `cancelled fetch releases its waiter and permits retry`(cancelJob: Boolean) = runTest {
-        MemoryCache(allocator, 250, PathLoader(), UnconfinedTestDispatcher(testScheduler)).use { cache ->
+        MemoryCache(allocator, 250, TestPathLoader(), UnconfinedTestDispatcher(testScheduler)).use { cache ->
             withTimeout(5.seconds) {
                 val path = Path.of("cancelled-fetch")
                 val slice = Slice(0, 100)
@@ -340,7 +348,7 @@ class MemoryCacheTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `closing cache cancels a pending fetch`() = runTest {
-        MemoryCache(allocator, 250, PathLoader(), UnconfinedTestDispatcher(testScheduler)).use { cache ->
+        MemoryCache(allocator, 250, TestPathLoader(), UnconfinedTestDispatcher(testScheduler)).use { cache ->
             val started = CompletableDeferred<Unit>()
             val reader = async {
                 cache.get(Path.of("pending-fetch"), Slice(0, 100)) {
@@ -370,7 +378,7 @@ class MemoryCacheTest {
                     }
                 }
 
-                MemoryCache(allocator, 250, PathLoader(), dispatcher).use { cache ->
+                MemoryCache(allocator, 250, TestPathLoader(), dispatcher).use { cache ->
                     withTimeout(5.seconds) {
                         val slice = Slice(0, 50)
 
@@ -423,7 +431,7 @@ class MemoryCacheTest {
                     }
                 }
 
-                MemoryCache(allocator, 250, PathLoader(), dispatcher).use { cache ->
+                MemoryCache(allocator, 250, TestPathLoader(), dispatcher).use { cache ->
                     withTimeout(5.seconds) {
                         val slice = Slice(0, 50)
                         val started = CompletableDeferred<Unit>()
@@ -454,5 +462,31 @@ class MemoryCacheTest {
         }
 
         assertTrue(uncaught.isOrCausedBy(oom))
+    }
+
+    @Test
+    fun `closing with buffers live in both the cache and the data files reports both leaks`(@TempDir dir: Path) {
+        // left open: the leaked buffers keep its child allocators registered
+        val al = RootAllocator()
+
+        val path = dir / "f.arrow"
+        Relation(al, "a" ofType I32).use { rel ->
+            rel.startUnload(path).use { unl ->
+                rel["a"].writeInt(1); rel.endRow()
+                unl.writePage()
+                unl.end()
+            }
+        }
+        val footer = path.openReadableChannel().readArrowFooter()
+        val fetch = MemoryCache.Fetch { path to null }
+
+        val cache = MemoryCache(al, 1L shl 20)
+        runBlocking {
+            cache.get(path, Slice(0, 8), fetch)
+            cache.dataFiles.open(path, footer, fetch).getRecordBatch(0)
+        }
+
+        val e = shouldThrow<IllegalStateException> { cache.close() }
+        assertEquals(1, e.suppressed.size)
     }
 }

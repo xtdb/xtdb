@@ -31,7 +31,7 @@ private val LOGGER = CacheSimulationTest::class.logger
 class CacheSimulationTest : SimulationTestBase() {
     private lateinit var allocator: BufferAllocator
 
-    class TestPathLoader : MemoryCache.PathLoader {
+    class TestPathLoader : PathLoader {
         private val loadCounts = mutableMapOf<Path, Int>()
 
         override fun load(path: Path, arena: Arena): MemorySegment {
