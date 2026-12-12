@@ -9,6 +9,9 @@ import java.util.function.IntUnaryOperator
 
 private const val DEFAULT_LOAD_FACTOR = 0.6
 
+// below this, the map's 8 B/slot fits a 32 KB L1d and a miss ends at its first empty slot, so filtering costs more than it saves
+private const val PROBE_FILTER_MIN_SLOTS = 4096
+
 private fun homeIdx(hash: Int, hashShift: Int, hashMask: Int) = (hash ushr hashShift) and hashMask
 
 class BuildSideMap private constructor(
@@ -16,11 +19,15 @@ class BuildSideMap private constructor(
     private val srcHashes: IntVector,
     private val hashShift: Int,
     private val hashMask: Int,
+    internal val probeFilter: ProbeFilter?,
 ) : AutoCloseable {
 
     var tombstones: RoaringBitmap? = null
 
+    private fun rejects(hash: Int) = probeFilter?.mayContain(hash) == false
+
     fun findValue(hash: Int, cmp: IntUnaryOperator, removeOnMatch: Boolean): Int {
+        if (rejects(hash)) return -1
         var lookupIdx = homeIdx(hash, hashShift, hashMask)
 
         while (true) {
@@ -45,7 +52,7 @@ class BuildSideMap private constructor(
 
         fun seek(hash: Int) {
             this.hash = hash
-            slot = homeIdx(hash, hashShift, hashMask)
+            slot = if (rejects(hash)) -1 else homeIdx(hash, hashShift, hashMask)
             nextIdx = -1
         }
 
@@ -70,6 +77,7 @@ class BuildSideMap private constructor(
     }
 
     override fun close() {
+        probeFilter?.close()
         srcHashes.close()
         srcIdxs.close()
     }
@@ -114,7 +122,9 @@ class BuildSideMap private constructor(
                         srcIdxs[insertionIdx] = idx
                         srcHashes[insertionIdx] = hash
                     }
-                    BuildSideMap(srcIdxs, srcHashes, hashShift, hashMask)
+                    (if (mapSize >= PROBE_FILTER_MIN_SLOTS) ProbeFilter.open(al, hashCol) else null).closeOnCatch { probeFilter ->
+                        BuildSideMap(srcIdxs, srcHashes, hashShift, hashMask, probeFilter)
+                    }
                 }
             }
         }
