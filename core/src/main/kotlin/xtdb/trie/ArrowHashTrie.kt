@@ -1,7 +1,13 @@
 package xtdb.trie
 
+import org.apache.arrow.memory.BufferAllocator
+import xtdb.arrow.DenseUnionVector
+import xtdb.arrow.StructVector
 import xtdb.arrow.Vector
+import xtdb.arrow.Vector.Companion.openVector
 import xtdb.arrow.VectorReader
+import xtdb.util.closeOnCatch
+import xtdb.util.safeMap
 
 private const val NIL = "nil"
 private const val BRANCH_IID = "branch-iid"
@@ -74,6 +80,28 @@ class ArrowHashTrie @JvmOverloads constructor(
         get() =
             if (nodesVec.valueCount == 0) null
             else (nodesVec.valueCount - 1).let { rootIdx -> forIndex(ByteArray(0), rootIdx, recencyCell = rootIdx) }
+
+    /**
+     * A copy of this trie in [al]'s memory, independent of this trie's vectors, that frees its memory as it closes.
+     * It reads the same nodes and leaves; of each leaf, it keeps only the data-page index, not the page's column metadata.
+     */
+    fun openCopy(al: BufferAllocator): ArrowHashTrie {
+        fun VectorReader.openCopy(): Vector = al.openVector(toField("")).closeOnCatch { it.append(this); it }
+
+        val legNames = nodesVec.legNames!!.toList()
+        val legs = legNames.safeMap { legName ->
+            val leg = nodesVec.legFor(legName).vector
+            if (legName == LEAF)
+                StructVector(al, false, linkedMapOf(DATA_PAGE_IDX to leg.fieldVector(DATA_PAGE_IDX).openCopy()), leg.valueCount)
+            else leg.openCopy()
+        }
+
+        return DenseUnionVector(al, legNames, legs).closeOnCatch { copy ->
+            copy.ensureCapacity(nodesVec.valueCount)
+            repeat(nodesVec.valueCount) { copy.appendSlot(nodesVec.getTypeId(it), nodesVec.getLegOffset(it)) }
+            ArrowHashTrie(copy, closeNodesVec = true)
+        }
+    }
 
     override fun close() {
         if (closeNodesVec) nodesVec.close()

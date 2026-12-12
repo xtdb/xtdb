@@ -1,10 +1,7 @@
 package xtdb.segment
 
-import xtdb.segment.Segment.PageMeta
 import xtdb.util.TemporalBounds
-import xtdb.util.intersects
-import xtdb.util.intersectsSystemTime
-import xtdb.util.mayHoldErase
+import java.util.function.BooleanSupplier
 
 /**
  * What a page can do to a query's result, judged from the page and the query's bounds alone.
@@ -13,7 +10,7 @@ import xtdb.util.mayHoldErase
 enum class PageClass {
     /**
      * Rows in this page can appear in the output.
-     * Temporal bounds and recency match the query, and so does the content predicate ([PageMeta.testMetadata]).
+     * Temporal bounds and recency match the query, and so does the content predicate.
      */
     EMIT,
 
@@ -38,18 +35,17 @@ enum class PageClass {
 
     companion object {
         /**
-         * Asks the page's content predicate only where its temporal bounds match the query.
+         * @param matchesContent the page's content predicate - asked only where its temporal bounds match the query.
          */
         @JvmStatic
-        fun classify(page: PageMeta<*>, queryBounds: TemporalBounds): PageClass {
-            val tm = page.temporalMetadata
+        fun classify(page: PageBounds, queryBounds: TemporalBounds, matchesContent: BooleanSupplier): PageClass {
             val minQueryRecency = minOf(queryBounds.validTime.lower, queryBounds.systemTime.lower)
 
             return when {
-                tm.intersects(queryBounds) && minQueryRecency < page.recency ->
-                    if (page.testMetadata()) EMIT else SUPERSEDE
+                page.intersects(queryBounds) && minQueryRecency < page.recency ->
+                    if (matchesContent.asBoolean) EMIT else SUPERSEDE
 
-                tm.intersectsSystemTime(queryBounds) || tm.mayHoldErase -> CONSTRAIN
+                page.intersectsSystemTime(queryBounds) || page.mayHoldErase -> CONSTRAIN
 
                 else -> DEAD
             }

@@ -2,7 +2,6 @@ package xtdb.segment
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import xtdb.log.proto.TemporalMetadata
 import xtdb.segment.PageClass.*
 import xtdb.util.TemporalBounds
 import xtdb.util.TemporalDimension
@@ -10,24 +9,18 @@ import xtdb.util.TemporalDimension
 class PageClassTest {
 
     private class TestPage(
-        minValidFrom: Long, maxValidTo: Long, minSystemFrom: Long,
+        override val minValidFrom: Long, override val maxValidTo: Long, override val minSystemFrom: Long,
         override val recency: Long = Long.MAX_VALUE,
         private val contentMatches: () -> Boolean = { true },
-    ) : Segment.PageMeta<Unit> {
-        override val page get() = error("no data page")
+    ) : PageBounds {
+        override val maxSystemFrom = minSystemFrom
 
-        override val temporalMetadata: TemporalMetadata =
-            TemporalMetadata.newBuilder()
-                .setMinValidFrom(minValidFrom).setMaxValidTo(maxValidTo)
-                .setMinSystemFrom(minSystemFrom).setMaxSystemFrom(minSystemFrom)
-                .build()
-
-        override fun testMetadata() = contentMatches()
+        fun matchesContent() = contentMatches()
     }
 
     private val query = TemporalBounds(TemporalDimension(10, 20), TemporalDimension(10, 20))
 
-    private fun classify(page: TestPage) = PageClass.classify(page, query)
+    private fun classify(page: TestPage) = PageClass.classify(page, query, page::matchesContent)
 
     @Test
     fun `a temporally live page whose content matches is emitted`() {

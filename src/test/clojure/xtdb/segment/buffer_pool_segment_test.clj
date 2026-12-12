@@ -5,15 +5,19 @@
             [xtdb.node :as xtn]
             [xtdb.test-util :as tu]
             [xtdb.util :as util])
-  (:import (kotlin.coroutines EmptyCoroutineContext)
+  (:import (java.time Instant)
+           (kotlin.coroutines EmptyCoroutineContext)
            (kotlin.jvm.functions Function2)
            (kotlinx.coroutines BuildersKt)
            (org.apache.arrow.memory BufferAllocator)
            (org.apache.arrow.vector.ipc.message ArrowRecordBatch)
            (xtdb.arrow RelationReader)
-           (xtdb.segment BufferPoolSegment Segment$Metadata Segment$Page)
+           (xtdb.metadata PageMetadata)
+           (xtdb.segment BufferPoolSegment PageSelection Segment$Metadata Segment$Page Segment$PageMeta Segment$ScanPage)
            (xtdb.storage BufferPool)
-           (xtdb.table TableSlug)))
+           (xtdb.trie ArrowHashTrie$Leaf)
+           (xtdb.table TableSlug)
+           (xtdb.util TemporalBounds)))
 
 (defn- load-page ^RelationReader [^Segment$Page page al]
   (BuildersKt/runBlocking EmptyCoroutineContext/INSTANCE
@@ -28,7 +32,7 @@
 
 (defn- pages [^Segment$Metadata seg-meta]
   (for [leaf (.getLeaves (.getTrie seg-meta))]
-    (.getPage (.page seg-meta leaf))))
+    (.getPage ^Segment$PageMeta (.page seg-meta leaf))))
 
 (defn- failing-bp ^BufferPool [^BufferPool bp !fail?]
   (reify BufferPool
@@ -80,9 +84,35 @@
           (util/with-open [^BufferAllocator al (util/->child-allocator (.getAllocator node) "segment-test")
                            seg (BufferPoolSegment/openSync al (failing-bp bp !fail?) meta-mgr slug "l00-rc-b00" nil)
                            seg-meta (.openMetadataSync seg)]
-            (let [^Segment$Page page (first (pages seg-meta))]
+            (let [^Segment$Page page (first (pages seg-meta))
+                  metadata-bytes (.getAllocatedMemory al)]
               (t/is (thrown? Exception (page-iids page al)))
-              (t/is (zero? (.getAllocatedMemory al)) "the partly-loaded buffers are released")
+              (t/is (= metadata-bytes (.getAllocatedMemory al)) "the partly-loaded buffers are released")
               (reset! !fail? false)
               (t/is (seq (page-iids page al)))
               (.close page))))))))
+
+(t/deftest a-scan-page-s-bounds-are-its-meta-file-s-temporal-metadata
+  (with-open [node (xtn/start-node {:indexer {:page-limit 16}, :compactor {:threads 0}})]
+    (doseq [tx (range 3)]
+      (xt/execute-tx node [(into [:put-docs {:into :docs, :valid-from (Instant/ofEpochSecond (+ 1000 tx)), :valid-to (Instant/ofEpochSecond (+ 2000 (* 10 tx)))}]
+                                 (for [i (range 100)] {:xt/id i, :tx tx}))]))
+    (tu/flush-block! node)
+
+    (let [bp (.getBufferPool (db/primary-db node))
+          slug (TableSlug/of #xt/table docs)]
+      (util/with-open [^BufferAllocator meta-al (util/->child-allocator (.getAllocator node) "segment-metadata")
+                       meta-mgr (PageMetadata/factory meta-al bp 128)
+                       ^PageMetadata meta-file (.openPageMetadataSync meta-mgr (.metaFilePath slug "l00-rc-b00"))
+                       ^BufferAllocator al (util/->child-allocator (.getAllocator node) "segment-test")
+                       seg (BufferPoolSegment/openSync al bp meta-mgr slug "l00-rc-b00" nil)
+                       seg-meta (.openScanMetadataSync seg nil (PageSelection. (TemporalBounds.) false false))]
+        (let [leaves (.getLeaves (.getTrie seg-meta))]
+          (t/is (< 1 (count leaves)))
+          (doseq [^ArrowHashTrie$Leaf leaf leaves
+                  :let [tm (.temporalMetadata meta-file (.getDataPageIndex leaf))
+                        ^Segment$ScanPage page (.page seg-meta leaf)]]
+            (t/is (< (.getMinSystemFrom tm) (.getMaxSystemFrom tm)))
+            (t/is (< (.getMinValidFrom tm) (.getMaxValidTo tm)))
+            (t/is (= [(.getMinValidFrom tm) (.getMaxValidTo tm) (.getMinSystemFrom tm) (.getMaxSystemFrom tm)]
+                     [(.getMinValidFrom page) (.getMaxValidTo page) (.getMinSystemFrom page) (.getMaxSystemFrom page)]))))))))

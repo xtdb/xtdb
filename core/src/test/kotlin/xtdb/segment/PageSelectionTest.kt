@@ -2,7 +2,6 @@ package xtdb.segment
 
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import xtdb.log.proto.TemporalMetadata
 import xtdb.time.InstantUtil.asMicros
 import xtdb.util.TemporalBounds
 import xtdb.util.TemporalDimension
@@ -12,21 +11,11 @@ class PageSelectionTest {
 
     private class TestPage(
         val id: Int,
-        private val contentMatches: Boolean,
-        minValidFrom: Long, maxValidTo: Long,
-        minSystemFrom: Long = minValidFrom, maxSystemFrom: Long = minSystemFrom,
+        val contentMatches: Boolean,
+        override val minValidFrom: Long, override val maxValidTo: Long,
+        override val minSystemFrom: Long = minValidFrom, override val maxSystemFrom: Long = minSystemFrom,
         override val recency: Long = Long.MAX_VALUE,
-    ) : Segment.PageMeta<Unit> {
-        override val page get() = error("no data page")
-
-        override val temporalMetadata: TemporalMetadata =
-            TemporalMetadata.newBuilder()
-                .setMinValidFrom(minValidFrom).setMaxValidTo(maxValidTo)
-                .setMinSystemFrom(minSystemFrom).setMaxSystemFrom(maxSystemFrom)
-                .build()
-
-        override fun testMetadata() = contentMatches
-    }
+    ) : PageBounds
 
     private fun bounds(vfMin: Long, vtMax: Long, sfMin: Long = vfMin, stMax: Long = Long.MAX_VALUE) =
         TemporalBounds(TemporalDimension(vfMin, vtMax), TemporalDimension(sfMin, stMax))
@@ -34,7 +23,7 @@ class PageSelectionTest {
     private fun select(
         pages: List<TestPage>, queryBounds: TemporalBounds,
         projectsTemporalCols: Boolean, clampValidTime: Boolean = false,
-    ) = PageSelection(queryBounds, projectsTemporalCols, clampValidTime).select(pages).map { it.id }
+    ) = PageSelection(queryBounds, projectsTemporalCols, clampValidTime).select(pages) { it.contentMatches }.map { it.id }
 
     private val sf1 = 20200L
     private val sf2 = 20210L

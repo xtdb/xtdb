@@ -47,15 +47,5 @@ data class TemporalBounds(
         intersects(temporalMetadata.minValidFrom, temporalMetadata.maxValidTo, temporalMetadata.minSystemFrom, Long.MAX_VALUE)
 }
 
-fun TemporalMetadata.intersects(bounds: TemporalBounds) =
-    bounds.intersects(this.minValidFrom , this.maxValidTo , this.minSystemFrom , Long.MAX_VALUE)
-
-fun TemporalMetadata.intersectsSystemTime(bounds: TemporalBounds) =
-    bounds.systemTime.intersects(this.minSystemFrom , Long.MAX_VALUE)
-
 fun TemporalMetadata.intersectsValidTime(bounds: TemporalBounds) =
     bounds.validTime.intersects(this.minValidFrom , this.maxValidTo)
-
-/** Erases span all valid time, so only a page spanning all valid time can hold one. */
-val TemporalMetadata.mayHoldErase
-    get() = minValidFrom <= Long.MIN_VALUE && maxValidTo >= Long.MAX_VALUE

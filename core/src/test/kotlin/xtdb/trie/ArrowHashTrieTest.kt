@@ -102,4 +102,35 @@ internal class ArrowHashTrieTest {
             assertEquals(mapOf(0 to older, 1 to older, 2 to newer), cellsByPage(ArrowHashTrie(rel["nodes"])))
         }
     }
+
+    private fun leafSummary(trie: HashTrie<ArrowHashTrie.Leaf>) =
+        trie.leaves.map { Triple(it.path.toList(), it.dataPageIndex, it.recencyCell) }
+
+    @Test
+    fun `a copy reads the same leaves, in the same cells, once its source has closed`() {
+        val (expected, copy) = Relation(allocator, MetadataFileWriter.metaRelSchema(recencyBranches = true)).use { rel ->
+            val w = NodesWriter(rel)
+            val recency = w.recencyBranch(w.iidBranch(w.leaf(), w.leaf(), -1, -1), w.leaf())
+            w.iidBranch(recency, w.leaf(), -1, w.leaf())
+
+            val trie = ArrowHashTrie(rel["nodes"])
+            leafSummary(trie) to trie.openCopy(allocator)
+        }
+
+        copy.use { assertEquals(expected, leafSummary(it)) }
+    }
+
+    @Test
+    fun `the leaves on accepted paths are those a walk reaches, in its order`() {
+        Relation(allocator, MetadataFileWriter.metaRelSchema(recencyBranches = true)).use { rel ->
+            val w = NodesWriter(rel)
+            val recency = w.recencyBranch(w.iidBranch(w.leaf(), w.leaf(), -1, -1), w.leaf())
+            w.iidBranch(recency, w.leaf(), -1, w.leaf())
+
+            val leaves = ArrowHashTrie(rel["nodes"])
+                .leaves { path -> path.isEmpty() || path[0] == 0.toByte() && (path.size == 1 || path[1] == 1.toByte()) }
+
+            assertEquals(listOf(listOf<Byte>(0, 1) to 1, listOf<Byte>(0) to 2), leaves.map { it.path.toList() to it.dataPageIndex })
+        }
+    }
 }

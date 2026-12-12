@@ -30,7 +30,7 @@
            (xtdb.operator SelectionSpec$Factory)
            (xtdb.operator.scan MultiIidSelector ScanCursor ScanMetrics SingleIidSelector)
            (xtdb.query IQuerySource$QueryDatabase)
-           (xtdb.segment BufferPoolSegment MergePlanner PageSelection)
+           (xtdb.segment BufferPoolSegment MergePlan PageSelection)
            xtdb.api.TableRef
            (xtdb.trie Bucketer)
            (xtdb.util Iid TemporalBounds TemporalDimension)))
@@ -227,19 +227,12 @@
             (.add !segments (BufferPoolSegment/openSync allocator buffer-pool metadata-mgr slug trie-key metadata-pred))))
 
         (let [live-segments (for [^TableSnapshot live-table-snap (.table snapshot table)]
-                              (.getSegment live-table-snap))
-              count-pages (fn [pages]
-                            (let [survivors (.select page-selection pages)]
-                              (.addPages metrics
-                                         (long (- (count pages) (count survivors)))
-                                         (long (count survivors)))
-                              survivors))
-              merge-plan (MergePlanner/planSync (into (vec !segments) live-segments) (->path-pred iid-set) count-pages)]
-
-          (ScanCursor. allocator (vec col-names) col-preds
-                       temporal-bounds (boolean (:clamp-valid-time? scan-opts))
-                       !segments merge-plan
-                       metrics))))))
+                              (.getSegment live-table-snap))]
+          (util/with-close-on-catch [merge-plan (MergePlan/openScanSync (into (vec !segments) live-segments) (->path-pred iid-set) page-selection)]
+            (ScanCursor. allocator (vec col-names) col-preds
+                         temporal-bounds (boolean (:clamp-valid-time? scan-opts))
+                         !segments merge-plan
+                         metrics)))))))
 
 (defn scan-vec-types [snaps, scan-cols]
   (letfn [(->vec-type [[db-name ^TableRef table col-name]]

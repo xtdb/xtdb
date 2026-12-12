@@ -200,7 +200,7 @@ The two ratios are the trade: a width that multiplies an entity's page loads by 
   Without cells it is one page per file; this is the trade the cell width sets.
 
 - **A wide window merges a page from every cell at each IID path.**
-  The scan K-way merges an entity's pages across cells, about 28 a week, though cells don't overlap in recency.
+  The scan K-way merges an entity's pages across cells, about 28 a week, though cells don't overlap in recency — see [the merge walk](merge-walk.md).
 
 ## What a file without cells looks like
 
