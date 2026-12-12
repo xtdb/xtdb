@@ -57,7 +57,7 @@ class ShuffleTest {
     fun testShuffle(al: BufferAllocator) {
         Relation(al, schema("id" ofType I32)).use { rel ->
             al.openVector(I32).use { hashCol ->
-                val shuffleFiles = Shuffle.open(al, rel, listOf("id"), 8, 3).use { shuffle ->
+                val shuffleFiles = Shuffle.open(al, rel, listOf("id"), Shuffle.partCountFor(3)).use { shuffle ->
                     shuffle.writeIds(rel, (1..3).toList())
                     shuffle.writeIds(rel, (4..6).toList())
                     shuffle.writeIds(rel, (7..8).toList())
@@ -105,7 +105,7 @@ class ShuffleTest {
     fun testLargerShuffle(al: BufferAllocator) {
         Relation(al, schema("id" ofType I32)).use { rel ->
             al.openVector(I32).use { hashCol ->
-                Shuffle.open(al, rel, listOf("id"), 10000, 4).use { shuffle ->
+                Shuffle.open(al, rel, listOf("id"), Shuffle.partCountFor(4)).use { shuffle ->
                     shuffle.writeIds(rel, (0..<2500).toList())
                     shuffle.writeIds(rel, (2500..<5000).toList())
                     shuffle.writeIds(rel, (5000..<7500).toList())
@@ -131,7 +131,7 @@ class ShuffleTest {
     fun testEmptyShuffle(al: BufferAllocator) {
         Relation(al, schema("id" ofType I32)).use { rel ->
             al.openVector(I32).use { hashCol ->
-                Shuffle.open(al, rel, listOf("id"), 1000, 4).use { shuffle ->
+                Shuffle.open(al, rel, listOf("id"), Shuffle.partCountFor(4)).use { shuffle ->
                     repeat(4) { shuffle.shuffle() }
                     shuffle.end()
 
@@ -147,10 +147,10 @@ class ShuffleTest {
     }
 
     @Test
-    fun testMinParts(al: BufferAllocator) {
+    fun testPartCount(al: BufferAllocator) {
         Relation(al, schema("id" ofType I32)).use { rel ->
             al.openVector(I32).use { hashCol ->
-                Shuffle.open(al, rel, listOf("id"), 6, 1).use { shuffle ->
+                Shuffle.open(al, rel, listOf("id"), Shuffle.partCountFor(1)).use { shuffle ->
                     shuffle.writeIds(rel, (0..<6).toList())
                     shuffle.end()
 
@@ -174,7 +174,7 @@ class ShuffleTest {
                     )
                 }
 
-                Shuffle.open(al, rel, listOf("id"), 6, 1, minParts = 4).use { shuffle ->
+                Shuffle.open(al, rel, listOf("id"), 4).use { shuffle ->
                     shuffle.writeIds(rel, (0..<6).toList())
                     shuffle.end()
 
@@ -199,6 +199,42 @@ class ShuffleTest {
                             hashList(listOf(5))
                         ),
                         shuffle.toHashes(hashCol)
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun testLoadsOnePageAtATime(al: BufferAllocator) {
+        Relation(al, schema("id" ofType I32)).use { rel ->
+            al.openVector(I32).use { hashCol ->
+                Shuffle.open(al, rel, listOf("id"), 4).use { shuffle ->
+                    shuffle.writeIds(rel, (1..3).toList())
+                    shuffle.writeIds(rel, (4..6).toList())
+                    shuffle.writeIds(rel, (7..8).toList())
+                    shuffle.end()
+
+                    assertEquals(3, shuffle.blockCount)
+
+                    val pages = List(shuffle.partCount) { partIdx ->
+                        List(shuffle.blockCount) { blockIdx ->
+                            shuffle.loadDataPage(rel, blockIdx, partIdx)
+                            shuffle.loadHashPage(hashCol, blockIdx, partIdx)
+                            val ids = rel.toMaps(SNAKE_CASE_STRING).map { it["id"] as Int }
+                            assertEquals(hashList(ids), hashCol.asList, "a hash page pairs row for row with its data page")
+                            ids
+                        }
+                    }
+
+                    assertEquals(
+                        listOf(
+                            listOf(listOf(3), listOf(), listOf()),
+                            listOf(listOf(1, 2), listOf(4), listOf()),
+                            listOf(listOf(), listOf(6), listOf(7)),
+                            listOf(listOf(), listOf(5), listOf(8))
+                        ),
+                        pages
                     )
                 }
             }
