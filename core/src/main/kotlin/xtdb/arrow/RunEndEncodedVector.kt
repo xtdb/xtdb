@@ -286,12 +286,28 @@ class RunEndEncodedVector private constructor(
 
     @InternalApi
     override fun write(out: PageOutput, startIdx: Int, len: Int) {
-        if (startIdx != 0 || len != valueCount) unsupported("write over a row range")
+        out.writeNode(len, 0)
 
-        out.writeNode(valueCount, 0)
+        if (startIdx == 0 && len == valueCount) {
+            runEndsVector.write(out)
+            valuesVector.write(out)
+            return
+        }
 
-        runEndsVector.write(out)
-        valuesVector.write(out)
+        val endIdx = startIdx + len
+        val firstRun = if (len == 0) 0 else runIdx(startIdx)
+        val runs = if (len == 0) 0 else runIdx(endIdx - 1) - firstRun + 1
+
+        fun rebasedEnd(run: Int) = minOf(runEnd(firstRun + run), endIdx) - startIdx
+
+        out.writeNode(runs, 0)
+        out.writeEmptyBuffer()
+        when (runEndsVector.arrowType) {
+            I16_TYPE -> out.writeBuffer(runs * 2L) { dst -> repeat(runs) { dst.putShort(rebasedEnd(it).toShort()) } }
+            I32_TYPE -> out.writeBuffer(runs * 4L) { dst -> repeat(runs) { dst.putInt(rebasedEnd(it)) } }
+            else -> out.writeBuffer(runs * 8L) { dst -> repeat(runs) { dst.putLong(rebasedEnd(it).toLong()) } }
+        }
+        valuesVector.write(out, firstRun, runs)
     }
 
     override fun loadPage(nodes: MutableList<ArrowFieldNode>, buffers: MutableList<ArrowBuf>) {

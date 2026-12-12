@@ -1,5 +1,6 @@
 package xtdb.trie
 
+import xtdb.api.error.Fault
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.util.ArrowBufPointer
 import xtdb.storage.BufferPool
@@ -27,6 +28,11 @@ class PageTrieWriter(
 
                 if (cur == nxt) null else sliceArray(cur..<nxt)
             }
+
+        private fun Selection.isContiguous(): Boolean {
+            for (i in indices) if (this[i] != this[0] + i) return false
+            return true
+        }
 
         internal fun Selection.iidPartitions(iidReader: VectorReader, level: Int): Array<Selection?> {
             val iidPtr = ArrowBufPointer()
@@ -123,8 +129,6 @@ class PageTrieWriter(
                         fun Selection.soloIid(): Boolean =
                             iidReader.getPointer(first(), startPtr) == iidReader.getPointer(last(), endPtr)
 
-                        val rowCopier = inRel.rowCopierWithReeIid(dataRel)
-
                         fun writeLeaf(): RowIndex = metaFileWriter.writeLeaf().also { dataFileWriter.writePage() }
 
                         fun writeSubtree(depth: Int, sel: Selection): RowIndex =
@@ -134,8 +138,8 @@ class PageTrieWriter(
                                 sel.isEmpty() -> metaFileWriter.writeNull()
 
                                 sel.size <= pageSize || depth >= 64 || sel.soloIid() -> {
-                                    rowCopier.copyRows(sel)
-                                    writeLeaf()
+                                    if (!sel.isContiguous()) throw Fault("a split leaf's rows are not a contiguous range of the loaded page", "xtdb/split-leaf-not-contiguous")
+                                    metaFileWriter.writeLeaf(inRel, sel).also { dataFileWriter.writePage(inRel, sel.first(), sel.size) }
                                 }
 
                                 else -> metaFileWriter.writeIidBranch(

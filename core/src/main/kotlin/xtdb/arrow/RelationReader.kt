@@ -40,7 +40,7 @@ interface RelationReader : ILookup, Seqable, Counted, AutoCloseable {
      */
     @OptIn(InternalApi::class)
     fun toArrowStream(startIdx: Int = 0, len: Int = rowCount - startIdx): ByteString =
-        PageOutput()
+        PageOutput.Heap()
             .also { out -> for (v in cols.values) v.write(out, startIdx, len) }
             .toArrowStream(schema, len)
 

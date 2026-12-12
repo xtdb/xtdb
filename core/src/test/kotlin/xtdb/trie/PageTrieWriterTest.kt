@@ -5,6 +5,9 @@ import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.memory.util.ArrowBufPointer
+import org.apache.arrow.vector.types.pojo.ArrowType
+import org.apache.arrow.vector.types.pojo.Field
+import org.apache.arrow.vector.types.pojo.FieldType
 import org.apache.arrow.vector.types.pojo.Schema
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -22,17 +25,22 @@ import xtdb.arrow.FixedSizeBinaryVector
 import xtdb.arrow.Relation
 import xtdb.arrow.RunEndEncodedVector
 import xtdb.arrow.RunEndWidth
+import xtdb.arrow.STRUCT_TYPE
 import xtdb.arrow.VectorReader
+import xtdb.arrow.VectorType.Companion.I64
 import xtdb.arrow.VectorType.Companion.INSTANT
 import xtdb.arrow.VectorType.Companion.ofType
 import xtdb.compactor.PageTree
 import xtdb.kw
+import xtdb.storage.BufferPool
 import xtdb.storage.MemoryStorage
 import xtdb.table.TableSlug
+import xtdb.test.withBytesByValue
 import xtdb.trie.PageTrieWriter.Companion.iidPartitions
 import xtdb.trie.PageTrieWriter.Companion.partitionSlices
 import xtdb.arrow.Encoding
 import java.nio.ByteBuffer
+import java.nio.file.Path
 import java.util.*
 
 internal fun UUID.toBytes(): ByteArray =
@@ -378,6 +386,102 @@ internal class PageTrieWriterTest {
             val trie = readTrie(bp, "l01-r20200113-b00")!!
             assertHoldsEachRowOnce(rows, trie, 8)
             assertEquals(listOf(8, 8, 1), (trie as Shape.Recency).buckets.map { (it.second as Shape.Page).rows.size })
+        }
+    }
+
+    private fun splitByCopying(bp: MemoryStorage, trieKey: String, loader: Relation.Loader, pageSize: Int) = runBlocking {
+        DataFileWriter(allocator, bp, slug, trieKey, loader.schema).use { dataFileWriter ->
+            MetadataFileWriter(allocator, bp, slug, trieKey, dataFileWriter.dataRel, calculateBlooms = true).use { metaFileWriter ->
+                Relation(allocator, loader.schema).use { inRel ->
+                    loader.loadPage(0, inRel)
+                    val iids = inRel["_iid"]
+                    val copier = inRel.rowCopierWithReeIid(dataFileWriter.dataRel)
+
+                    fun split(depth: Int, sel: IntArray): Int =
+                        when {
+                            sel.isEmpty() -> metaFileWriter.writeNull()
+
+                            sel.size <= pageSize -> {
+                                copier.copyRows(sel)
+                                metaFileWriter.writeLeaf().also { dataFileWriter.writePage() }
+                            }
+
+                            else -> metaFileWriter.writeIidBranch(
+                                sel.iidPartitions(iids, depth).map { if (it != null) split(depth + 1, it) else -1 }.toIntArray()
+                            )
+                        }
+
+                    split(0, IntArray(inRel.rowCount) { it })
+                    Pair(dataFileWriter.end(), metaFileWriter.end())
+                }
+            }
+        }
+    }
+
+    private fun BufferPool.pages(path: Path): List<Any?> =
+        Relation.loader(allocator, getByteArray(path)).use { loader ->
+            List(loader.pageCount) { idx -> loader.loadPage(idx, allocator).use { it.asMaps.withBytesByValue() } }
+        }
+
+    @ParameterizedTest(name = "REE iids: {0}")
+    @ValueSource(booleans = [false, true])
+    fun `a large leaf's split writes the pages and metadata that copying each page's rows out first writes`(reeIids: Boolean) {
+        val rnd = Random(4)
+        val pageSize = 8
+
+        val putField = Field(
+            "put", FieldType.notNullable(STRUCT_TYPE),
+            listOf(
+                Field("x", FieldType.nullable(I64.arrowType), null),
+                Field("s", FieldType.nullable(ArrowType.Utf8()), null)
+            )
+        )
+
+        val iids = List(40) { iid(rnd.nextInt(0x100), rnd) }.sortedWith(iidOrder)
+        val inputSchema = Trie.dataRelSchema(putField, if (reeIids) iidRuns else Encoding.Plain)
+
+        var rowCount = 0
+        val input = ByteArrayChannel().also { ch ->
+            Relation(allocator, Trie.dataRelSchema(putField)).use { plainRel ->
+                for (iid in iids) {
+                    repeat(1 + rnd.nextInt(3)) { v ->
+                        plainRel["_iid"].writeBytes(ByteBuffer.wrap(iid.toBytes()))
+                        plainRel["_system_from"].writeLong(weekStart + 10 - v)
+                        plainRel["_valid_from"].writeLong(weekStart + 10 - v)
+                        plainRel["_valid_to"].writeLong(Long.MAX_VALUE)
+                        plainRel["op"].writeObject(
+                            if (rnd.nextInt(4) == 0) TaggedValue("delete".kw, null)
+                            else TaggedValue("put".kw, mapOf("x" to rnd.nextLong(100), "s" to if (rnd.nextBoolean()) null else "s-$v"))
+                        )
+                        plainRel.endRow()
+                    }
+                }
+
+                rowCount = plainRel.rowCount
+
+                Relation(allocator, inputSchema).use { inRel ->
+                    plainRel.rowCopierWithReeIid(inRel).copyRange(0, plainRel.rowCount)
+                    inRel.startUnload(ch).use { unloader -> unloader.writePage(); unloader.end() }
+                }
+            }
+        }.toByteArray()
+
+        MemoryStorage(allocator, epoch = 0).use { bp ->
+            val (streamed, copied) = Relation.loader(allocator, input).use { loader ->
+                val leaves = listOf(PageTree.Leaf(0, ByteArrayList(), rowCount, RecencyRange.EMPTY))
+
+                val streamed = runBlocking {
+                    PageTrieWriter(allocator, bp, calculateBlooms = true)
+                        .writePageTree(slug, "l01-r20200113-b00", loader, leaves, pageSize, part = null)
+                }
+
+                streamed to splitByCopying(bp, "l01-r20200113-b01", loader, pageSize)
+            }
+
+            assertTrue(rowCount > pageSize, "the leaf splits")
+            assertEquals(copied.second, streamed.second, "trie metadata")
+            assertEquals(bp.pages(slug.dataFilePath("l01-r20200113-b01")), bp.pages(slug.dataFilePath("l01-r20200113-b00")), "data file")
+            assertEquals(bp.pages(slug.metaFilePath("l01-r20200113-b01")), bp.pages(slug.metaFilePath("l01-r20200113-b00")), "meta file")
         }
     }
 }

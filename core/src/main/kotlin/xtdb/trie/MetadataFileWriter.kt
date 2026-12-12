@@ -53,16 +53,9 @@ class MetadataFileWriter(
         )
     }
 
-    private val iidVec = dataRel["_iid"]
-    private val validFromVec = dataRel["_valid_from"]
-    private val validToVec = dataRel["_valid_to"]
-    private val systemFromVec = dataRel["_system_from"]
-    private val recencyVec = dataRel.vectorForOrNull(Trie.RECENCY_COL)
+    private val recencyBranches = dataRel.vectorForOrNull(Trie.RECENCY_COL) != null
 
-    private val opReader = dataRel["op"]
-    private val putReader = opReader.legForOrNull("put")?.vector
-
-    private val metaRel = Relation(al, metaRelSchema(recencyBranches = recencyVec != null))
+    private val metaRel = Relation(al, metaRelSchema(recencyBranches))
 
     private val nodeWtr = metaRel["nodes"] as DenseUnionVector
     private val nullBranchLeg = nodeWtr.legFor("nil")
@@ -71,7 +64,7 @@ class MetadataFileWriter(
     private val iidBranchWtr = iidBranchLeg.vector
     private val iidBranchElWtr = iidBranchWtr.listElements
 
-    private val recencyBranchLeg = recencyVec?.let { nodeWtr.legFor("branch-recency") }
+    private val recencyBranchLeg = if (recencyBranches) nodeWtr.legFor("branch-recency") else null
 
     private val leafLeg = nodeWtr.legFor("leaf")
     private val leafWtr = leafLeg.vector
@@ -127,20 +120,36 @@ class MetadataFileWriter(
         return rowIdx
     }
 
-    fun writeLeaf(): RowIndex {
+    fun writeLeaf(): RowIndex = writeLeaf(dataRel, null)
+
+    /**
+     * The leaf whose page is the rows of [src] that [sel] picks - each at most once - or all of [src]'s rows if [sel] is null.
+     * [src] has [dataRel]'s schema, but need not be [dataRel].
+     */
+    fun writeLeaf(src: Relation, sel: IntArray?): RowIndex {
         val metaPos = nodeWtr.valueCount
 
-        colMetaWriter.writeMetadata("_iid", iidVec)
-        colMetaWriter.writeMetadata("_valid_from", validFromVec)
-        colMetaWriter.writeMetadata("_valid_to", validToVec)
-        colMetaWriter.writeMetadata("_system_from", systemFromVec)
-        recencyVec?.let { colMetaWriter.writeMetadata(Trie.RECENCY_COL, it) }
+        val validFromVec = src["_valid_from"]
+        val validToVec = src["_valid_to"]
+        val systemFromVec = src["_system_from"]
 
-        rowCount += dataRel.rowCount
-        temporalMetaBuilder?.update(validFromVec, validToVec, systemFromVec)
+        colMetaWriter.writeMetadata("_iid", src["_iid"], sel)
+        colMetaWriter.writeMetadata("_valid_from", validFromVec, sel)
+        colMetaWriter.writeMetadata("_valid_to", validToVec, sel)
+        colMetaWriter.writeMetadata("_system_from", systemFromVec, sel)
+        src.vectorForOrNull(Trie.RECENCY_COL)?.let { colMetaWriter.writeMetadata(Trie.RECENCY_COL, it, sel) }
 
-        for (colName in putReader?.fieldNames.orEmpty()) {
-            putReader?.fieldVectorOrNull(colName)?.let { colMetaWriter.writeMetadata(colName, it) }
+        rowCount += sel?.size ?: src.rowCount
+        temporalMetaBuilder?.update(validFromVec, validToVec, systemFromVec, sel)
+
+        val opVec = src["op"]
+        opVec.legForOrNull("put")?.let { putLeg ->
+            val putVec = putLeg.vector
+            val putSel = sel?.let { (opVec as DenseUnionVector).legSelections(it)[putLeg.typeId.toInt()] }
+
+            for (colName in putVec.fieldNames.orEmpty()) {
+                putVec.fieldVectorOrNull(colName)?.let { colMetaWriter.writeMetadata(colName, it, putSel) }
+            }
         }
 
         colsVec.endList()

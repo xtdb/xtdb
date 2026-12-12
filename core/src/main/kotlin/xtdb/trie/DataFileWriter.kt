@@ -23,6 +23,9 @@ class DataFileWriter(
         dataRel.clear()
     }
 
+    /** Writes rows `[startIdx, startIdx + len)` of [src] as a page, without copying them into [dataRel] first; [src] MUST have [dataRel]'s schema. */
+    fun writePage(src: Relation, startIdx: Int, len: Int) = dataFileWriter.writePage(src, startIdx, len)
+
     suspend fun end(): FileSize = dataFileWriter.end()
 
     override fun close() {

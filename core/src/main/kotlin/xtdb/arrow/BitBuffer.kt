@@ -144,6 +144,7 @@ internal class BitBuffer private constructor(
     /**
      * Writes the bits `[startBit, startBit + bitLen)` to [out] as one buffer, shifted down where [startBit]
      * falls mid-byte, because an Arrow page's validity starts at bit zero.
+     * Bits past the range in its last byte are cleared, so a page's bytes don't depend on rows it doesn't contain.
      */
     internal fun writePage(out: PageOutput, startBit: Int, bitLen: Int) {
         val byteLen = bufferSize(bitLen)
@@ -158,6 +159,8 @@ internal class BitBuffer private constructor(
                 val srcByte = (startBit / 8).toLong()
                 val lastByte = byteLen.toInt() - 1
 
+                val tailMask = if (bitLen % 8 == 0) 0xff else (1 shl (bitLen % 8)) - 1
+
                 for (j in 0..lastByte) {
                     val lo = (buf.getByte(srcByte + j).toInt() and 0xff) ushr shift
                     val hiByte = srcByte + j + 1
@@ -165,13 +168,9 @@ internal class BitBuffer private constructor(
                         if (hiByte < buf.capacity()) (buf.getByte(hiByte).toInt() and 0xff) shl (8 - shift)
                         else 0
 
-                    dst[j] = (lo or hi).toByte()
+                    val b = lo or hi
+                    dst.putByte((if (j == lastByte) b and tailMask else b).toByte())
                 }
-
-                // without this the trailing bits are whatever followed the range, so a page's bytes
-                // would depend on rows it doesn't contain
-                val tailBits = bitLen % 8
-                if (tailBits != 0) dst[lastByte] = (dst[lastByte].toInt() and ((1 shl tailBits) - 1)).toByte()
             }
         }
     }

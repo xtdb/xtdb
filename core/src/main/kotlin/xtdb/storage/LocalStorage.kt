@@ -148,6 +148,8 @@ internal class LocalStorage(
                         }
                     }
 
+                    override fun writePage(src: Relation, startIdx: Int, len: Int) = unloader.writePage(src, startIdx, len)
+
                     override suspend fun end(): FileSize {
                         unloader.end()
                         fileChannel.close()

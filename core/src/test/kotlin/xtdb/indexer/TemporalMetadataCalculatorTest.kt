@@ -29,7 +29,7 @@ class TemporalMetadataCalculatorTest {
                 al.instants(7, 3, 5).use { sf ->
                     val tm = seeded()
                         .setMinValidFrom(0).setMaxSystemFrom(9)
-                        .update(vf, vt, sf)
+                        .update(vf, vt, sf, null)
                         .build()
 
                     assertEquals(-10, tm.minValidFrom)
@@ -50,7 +50,25 @@ class TemporalMetadataCalculatorTest {
                 al.instants().use { sf ->
                     val before = seeded().setMinValidFrom(4).setMaxValidTo(8).build()
 
-                    assertEquals(before, before.toBuilder().update(vf, vt, sf).build())
+                    assertEquals(before, before.toBuilder().update(vf, vt, sf, null).build())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `update over a selection folds in only the rows it picks`(al: BufferAllocator) {
+        al.instants(30, -10, 20, 40).use { vf ->
+            al.instants(100, 60, 50, 70).use { vt ->
+                al.instants(7, 3, 5, 1).use { sf ->
+                    val tm = seeded().update(vf, vt, sf, intArrayOf(2, 0)).build()
+
+                    assertEquals(20, tm.minValidFrom)
+                    assertEquals(30, tm.maxValidFrom)
+                    assertEquals(50, tm.minValidTo)
+                    assertEquals(100, tm.maxValidTo)
+                    assertEquals(5, tm.minSystemFrom)
+                    assertEquals(7, tm.maxSystemFrom)
                 }
             }
         }
