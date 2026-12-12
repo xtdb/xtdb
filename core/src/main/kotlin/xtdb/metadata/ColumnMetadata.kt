@@ -55,10 +55,8 @@ class ColumnMetadata(
         val bytes = mutableListOf<Pair<Vector, Mask>>()
         val presence = mutableListOf<ArrowType>()
 
-        private inline fun DoubleMinMax?.over(vec: Vector, mask: Mask, metaDouble: (Int) -> Double) =
-            (this ?: DoubleMinMax()).also { minMax ->
-                repeat(vec.valueCount) { if (mask.isSet(it) && !vec.isNull(it)) minMax.applyMinMax(metaDouble(it)) }
-            }
+        private fun DoubleMinMax?.over(vec: FixedWidthVector, mask: Mask) =
+            (this ?: DoubleMinMax()).also { vec.metaMinMax(mask, it) }
 
         private fun addListElements(els: Vector, refColName: String) {
             val childIdx = writeMetadata(LIST_ELS_NAME, els, false, Mask.all(els.valueCount))
@@ -115,17 +113,14 @@ class ColumnMetadata(
 
         private fun addFixedWidth(vec: FixedWidthVector, mask: Mask) {
             when (vec) {
-                is NumericVector -> numbers = numbers.over(vec, mask) { vec.getAsDouble(it) }
+                is NumericVector -> numbers = numbers.over(vec, mask)
 
-                is DateDayVector -> dateTimes = dateTimes.over(vec, mask) { vec.getMetaDouble(it) }
-                is DateMilliVector -> dateTimes = dateTimes.over(vec, mask) { vec.getMetaDouble(it) }
-                is TimestampLocalVector -> dateTimes = dateTimes.over(vec, mask) { vec.getMetaDouble(it) }
-                is TimestampTzVector -> dateTimes = dateTimes.over(vec, mask) { vec.getMetaDouble(it) }
+                is DateDayVector, is DateMilliVector, is TimestampLocalVector, is TimestampTzVector ->
+                    dateTimes = dateTimes.over(vec, mask)
 
-                is Time32Vector -> times = times.over(vec, mask) { vec.getMetaDouble(it) }
-                is Time64Vector -> times = times.over(vec, mask) { vec.getMetaDouble(it) }
+                is Time32Vector, is Time64Vector -> times = times.over(vec, mask)
 
-                is DurationVector -> durations = durations.over(vec, mask) { vec.getMetaDouble(it) }
+                is DurationVector -> durations = durations.over(vec, mask)
 
                 is FixedSizeBinaryVector -> bytes += vec to mask
 

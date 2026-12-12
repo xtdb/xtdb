@@ -12,6 +12,7 @@ import xtdb.arrow.VectorIndirection.Mask
 import org.apache.arrow.vector.types.TimeUnit
 import xtdb.arrow.VectorType.Scalar
 import xtdb.arrow.agg.GroupMapping
+import xtdb.arrow.metadata.DoubleMinMax
 import java.nio.ByteBuffer
 
 internal fun TimeUnit.toLong(seconds: Long, nanos: Int): Long = when (this) {
@@ -19,6 +20,26 @@ internal fun TimeUnit.toLong(seconds: Long, nanos: Int): Long = when (this) {
     TimeUnit.MILLISECOND -> seconds * 1000 + nanos / 1_000_000
     TimeUnit.MICROSECOND -> seconds * 1_000_000 + nanos / 1000
     TimeUnit.NANOSECOND -> seconds * 1_000_000_000 + nanos
+}
+
+internal inline fun FixedWidthVector.minMaxOver(mask: Mask, minMax: DoubleMinMax, doubleAt: (idx: Int) -> Double) {
+    val validity = validityBuffer
+    val valueCount = valueCount
+
+    for (w in 0 until ((valueCount + 63) ushr 6)) {
+        val base = w shl 6
+        val rows = -1L ushr (64 - minOf(64, valueCount - base))
+        var liveWord = (if (w < mask.wordCount) mask.word(w) else 0L) and (validity?.wordAt(w) ?: -1L) and rows
+
+        if (liveWord == -1L) {
+            for (idx in base until base + 64) minMax.applyMinMax(doubleAt(idx))
+        } else {
+            while (liveWord != 0L) {
+                minMax.applyMinMax(doubleAt(base + liveWord.countTrailingZeroBits()))
+                liveWord = liveWord and (liveWord - 1)
+            }
+        }
+    }
 }
 
 sealed class FixedWidthVector : MonoVector() {
@@ -44,6 +65,24 @@ sealed class FixedWidthVector : MonoVector() {
     final override fun valueReader(): RowValueReader = FixedWidthRows(this)
 
     override fun notNull(mask: Mask): Mask = notNullBits(validityBuffer, valueCount, mask)
+
+    /**
+     * Appends to [out] one slot per entry of [sel], or else per row, in order, holding the double that [hashTo] hashes for that row.
+     * A null row is a null slot, and so is a slot [mask] leaves out - whose row isn't read through the vector's getters.
+     * A null slot's value is unspecified.
+     * [out] is made nullable, whether or not any slot is null.
+     *
+     * @throws UnsupportedOperationException on the vectors that hash their raw bytes rather than a double.
+     */
+    abstract fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?)
+
+    /**
+     * Folds into [minMax], in row order, the double that this vector's column min/max metadata is taken over, for each non-null row that [mask] sets.
+     * Rows past the end of [mask] are left out.
+     *
+     * @throws UnsupportedOperationException on the vectors with no min/max metadata.
+     */
+    abstract fun metaMinMax(mask: Mask, minMax: DoubleMinMax)
 
     final override fun countInto(outVec: LongVector, groupMapping: GroupMapping, sel: IntArray?, mask: Mask) {
         val validity = validityBuffer

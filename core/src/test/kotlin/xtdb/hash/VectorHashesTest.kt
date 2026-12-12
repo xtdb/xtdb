@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.arrow.DenseUnionVector
+import xtdb.arrow.DoubleVector
+import xtdb.arrow.FixedWidthVector
 import xtdb.arrow.IndirectVector
 import xtdb.arrow.IntVector
 import xtdb.arrow.LongVector
@@ -225,12 +227,72 @@ class VectorHashesTest {
     }
 
     @Test
+    fun `hash doubles append a slot per selected row in order, null for a null row or a masked-out slot`(al: BufferAllocator) {
+        LongVector(al, true).use { vec ->
+            vec.writeLong(1)
+            vec.writeNull()
+            vec.writeLong(-5)
+
+            DoubleVector(al, false).use { out ->
+                out.writeDouble(42.0)
+                vec.hashDoublesTo(out, al, null, null)
+                vec.hashDoublesTo(out, al, intArrayOf(2, 0, 1, -1), rowMask(4) { it != 3 })
+
+                assertEquals(
+                    listOf(42.0, 1.0, null, -5.0, -5.0, 1.0, null, null),
+                    List(out.valueCount) { if (out.isNull(it)) null else out.getDouble(it) }
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `hash doubles of a whole column land after what out holds, across 64-row words`(al: BufferAllocator) {
+        val n = 150
+        val doubles = List(n) { if (it % 7 == 3) null else it.toDouble() }
+        val mask = rowMask(n) { it % 5 != 1 }
+
+        for (values in listOf(doubles.map { it?.toLong() }, doubles)) {
+            Vector.fromList(al, Null, values).use { vec ->
+                DoubleVector(al, true).use { out ->
+                    repeat(3) { out.writeDouble(-1.0) }
+                    (vec as FixedWidthVector).hashDoublesTo(out, al, null, mask)
+                    vec.hashDoublesTo(out, al, null, null)
+
+                    assertEquals(
+                        List(3) { -1.0 } + doubles.mapIndexed { idx, v -> if (mask.isSet(idx)) v else null } + doubles,
+                        List(out.valueCount) { if (out.isNull(it)) null else out.getDouble(it) },
+                        "${vec::class.simpleName}"
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `the fixed-width vectors that hash their raw bytes have no hash doubles`(al: BufferAllocator) {
+        val unsupported = cases.filter { (_, open) ->
+            open(al).use { vec ->
+                vec is FixedWidthVector && DoubleVector(al, true).use { out ->
+                    runCatching { vec.hashDoublesTo(out, al, null, null) }.exceptionOrNull() is UnsupportedOperationException
+                }
+            }
+        }
+
+        assertEquals(
+            listOf("fixed-size-binary", "time32", "time64", "interval-year-month", "interval-day-time", "interval-mdn"),
+            unsupported.map { it.label }
+        )
+    }
+
+    @Test
     fun `a whole column hashes across 64-row words as its identity selection does`(al: BufferAllocator) {
         val n = 200
         fun live(i: Int) = i / 64 != 1 || i % 5 != 0
 
         val columns = listOf(
             "i64" to List(n) { if (live(it)) it.toLong() else null },
+            "f64" to List(n) { if (live(it)) it * 1.5 else null },
             "utf8" to List(n) { if (live(it)) "s$it" else null },
             "list" to List(n) { if (live(it)) listOf(it.toLong(), null) else null },
             "struct" to List(n) { if (live(it)) mapOf("a" to it.toLong(), "b" to "s$it") else null },

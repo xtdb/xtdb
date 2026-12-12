@@ -4,7 +4,9 @@ import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.ArrowType
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.hash.doubleHashes
+import xtdb.arrow.metadata.DoubleMinMax
+import xtdb.hash.doublesTo
+import xtdb.hash.hashViaDoubles
 import xtdb.util.Hasher
 
 class ShortVector private constructor(
@@ -42,6 +44,11 @@ class ShortVector private constructor(
     override fun openSlice(al: BufferAllocator) =
         ShortVector(al, valueCount, validityBuffer?.openSlice(al), dataBuffer.openSlice(al))
 
+    override fun hashDoublesTo(out: DoubleVector, al: BufferAllocator, sel: IntArray?, mask: Mask?) =
+        this.doublesTo(out, sel, mask) { dataBuffer.getShort(it).toDouble() }
+
+    override fun metaMinMax(mask: Mask, minMax: DoubleMinMax) = minMaxOver(mask, minMax) { dataBuffer.getShort(it).toDouble() }
+
     override fun hashTo(out: IntVector, al: BufferAllocator, hasher: Hasher, sel: IntArray?, mask: Mask?) =
-        this.doubleHashes(out, sel, mask, hasher) { dataBuffer.getShort(it).toDouble() }
+        hashViaDoubles(out, al, hasher, sel, mask)
 }
