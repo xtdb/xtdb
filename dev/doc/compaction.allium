@@ -155,6 +155,7 @@ config {
 --   If a leaf has more rows than the page size: split by re-partitioning rows by IID.
 --     This recurses until each leaf fits within the page size limit.
 --   If a branch has fewer rows than the page size: coalesce all descendant leaves into a single page.
+--     A branch above the job's part never coalesces: every leaf sits at or below the part (LeavesAtOrBelowPart).
 --
 -- A file whose data carries `_recency` is laid out as RecencyCellLayout sets out instead.
 -- More than a page of versions of one entity can't split on IID: in a file without `_recency` they stay one page.
@@ -203,6 +204,10 @@ contract OutputSegmentLayout {
 
     @invariant FilesReadableWhateverTheSetting
         -- Every node reads files with and without `_recency`, whatever its `opt_in_221` setting.
+
+    @invariant LeavesAtOrBelowPart
+        -- Every leaf of a job's output trie sits at or below the IID path its part fixes, however few rows the file holds.
+        -- Above the part, the trie has one IID branch per level of the part, each with the part's child alone.
 
     @invariant RecencyCellLayout
         -- A file whose data carries `_recency` branches on recency once, at the IID path its part fixes, into time cells of one width.

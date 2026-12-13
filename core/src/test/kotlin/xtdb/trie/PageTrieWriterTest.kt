@@ -15,7 +15,9 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.junit.jupiter.api.assertThrows
 import xtdb.TaggedValue
+import xtdb.api.error.Fault
 import xtdb.api.TableRef
 import xtdb.arrow.ByteArrayChannel
 import xtdb.arrow.FixedSizeBinaryVector
@@ -169,7 +171,8 @@ internal class PageTrieWriterTest {
     private fun writeTrie(
         bp: MemoryStorage, trieKey: String, rows: List<Row>,
         withRecency: Boolean, part: ByteArray?, pageSize: Int,
-        iidEncoding: Encoding = Encoding.Plain, inputPageSize: Int = 50
+        iidEncoding: Encoding = Encoding.Plain, inputPageSize: Int = 50,
+        inputPagePath: ByteArray = part ?: byteArrayOf()
     ) {
         val sorted = rows.sortedWith(compareBy(iidOrder) { row: Row -> row.iid }.thenByDescending { it.systemFrom })
         val plainSchema = Trie.dataRelSchema(null)
@@ -201,7 +204,7 @@ internal class PageTrieWriterTest {
                         val recency =
                             if (withRecency) RecencyRange(page.minOf { it.recency }, page.maxOf { it.recency })
                             else RecencyRange.EMPTY
-                        leaves += PageTree.Leaf(leaves.size, ByteArrayList(), page.size, recency)
+                        leaves += PageTree.Leaf(leaves.size, ByteArrayList.from(*inputPagePath), page.size, recency)
 
                         plainRel.clear()
                         outRel.clear()
@@ -299,6 +302,19 @@ internal class PageTrieWriterTest {
             for ((boundary, cell) in cells.buckets) {
                 assertEquals(0, boundary % width!!, "a cell is keyed by its boundary")
                 assertTrue(cell.pages.flatMap { it.rows }.all { RecencyCells.boundary(it.recency, width) == boundary })
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "carrying recency: {0}")
+    @ValueSource(booleans = [false, true])
+    fun `an input page above the part is refused`(withRecency: Boolean) {
+        val rnd = Random(4)
+        val rows = List(10) { n -> Row(iid(0x80 or rnd.nextInt(0x40), rnd), n.toLong(), weekStart + 1) }
+
+        MemoryStorage(allocator, epoch = 0).use { bp ->
+            assertThrows<Fault> {
+                writeTrie(bp, "l02-r20200113-p2-b00", rows, withRecency, part = byteArrayOf(2), pageSize = 8, inputPagePath = byteArrayOf())
             }
         }
     }

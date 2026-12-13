@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import xtdb.TaggedValue
 import xtdb.api.TableRef
 import xtdb.api.query.IKeyFn.KeyFn.SNAKE_CASE_STRING
@@ -25,6 +27,7 @@ import xtdb.storage.MemoryStorage
 import xtdb.table.TableSlug
 import xtdb.time.InstantUtil.asMicros
 import xtdb.time.microsAsInstant
+import xtdb.trie.ArrowHashTrie
 import xtdb.trie.PageTrieWriter
 import xtdb.trie.RecencyRange
 import xtdb.trie.Trie
@@ -280,6 +283,37 @@ class SegmentMergeTest {
                     assertEquals(pagesOf("l01-r20230102-b00"), pagesOf("l01-r20230102-b01"), "pages, page size $pageSize")
                     assertEquals(expectedRunCounts, iidRunCountsOf("l01-r20230102-b01"), "runs per page, page size $pageSize")
                 }
+            }
+        }
+
+    @ParameterizedTest(name = "carrying recency: {0}")
+    @ValueSource(booleans = [false, true])
+    fun `a part file's leaves sit at or below its part, however few its rows`(withRecency: Boolean) =
+        withSegments(recencies = if (withRecency) listOf(2024, 2025) else listOf(null, null)) { segments ->
+            val part = byteArrayOf(2)
+
+            MemoryStorage(al, epoch = 0).use { bp ->
+                val slug = TableSlug.of(foo)
+                val trieKey = "l02-r20250106-p2-b00"
+
+                SegmentMerge(al, writesRecency = withRecency).use { segMerge ->
+                    segMerge.mergeSegmentsSync(segments, part, RecencyPartitioning.Preserve(LocalDate.of(2025, 1, 6))).use { results ->
+                        val result = results.single()
+                        Relation.loader(al, result.openForRead()).use { loader ->
+                            assertEquals(withRecency, loader.schema.fields.any { it.name == Trie.RECENCY_COL })
+                            runBlocking { PageTrieWriter(al, bp, calculateBlooms = true).writePageTree(slug, trieKey, loader, result.leaves, 1024, part) }
+                        }
+                    }
+                }
+
+                val leafPaths = Relation.loader(al, bp.getByteArray(slug.metaFilePath(trieKey))).use { loader ->
+                    Relation(al, loader.schema).use { rel ->
+                        loader.loadNextPage(rel)
+                        ArrowHashTrie(rel["nodes"]).leaves.map { it.path.toList() }
+                    }
+                }
+
+                assertEquals(listOf(part.toList()), leafPaths)
             }
         }
 

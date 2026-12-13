@@ -5,6 +5,7 @@ import org.apache.arrow.memory.util.ArrowBufPointer
 import xtdb.storage.BufferPool
 import xtdb.arrow.Relation
 import xtdb.arrow.VectorReader
+import xtdb.api.error.Fault
 import xtdb.compactor.PageTree
 import xtdb.compactor.PageTree.Companion.asTree
 import xtdb.log.proto.TrieMetadata
@@ -75,41 +76,47 @@ class PageTrieWriter(
         return RowBuffers(al, loader.schema, inRel, dataFileWriter.dataRel).use { buffers ->
             fun openTrie(startDepth: Int) = StreamingIidTrie(buffers, metaFileWriter, dataFileWriter, startDepth, pageSize)
 
-            if (width == null) {
-                openTrie(0).use { trie ->
-                    forEachRow { trie.add(iids, it) }
-                    trie.end()
-                }
-            } else {
-                val cellsBranch = TreeMap<RecencyMicros, StreamingIidTrie>().useAll { cells ->
-                    forEachRow { idx ->
-                        cells.getOrPut(RecencyCells.boundary(recencies.getLong(idx), width)) { openTrie(part.size) }
-                            .add(iids, idx)
+            val partRoot =
+                if (width == null) {
+                    openTrie(part.size).use { trie ->
+                        forEachRow { trie.add(iids, it) }
+                        trie.end()
                     }
+                } else {
+                    TreeMap<RecencyMicros, StreamingIidTrie>().useAll { cells ->
+                        forEachRow { idx ->
+                            cells.getOrPut(RecencyCells.boundary(recencies.getLong(idx), width)) { openTrie(part.size) }
+                                .add(iids, idx)
+                        }
 
-                    metaFileWriter.writeRecencyBranch(cells.map { (boundary, trie) -> boundary to trie.end() })
+                        metaFileWriter.writeRecencyBranch(cells.map { (boundary, trie) -> boundary to trie.end() })
+                    }
                 }
 
-                part.indices.reversed().fold(cellsBranch) { child, depth ->
-                    metaFileWriter.writeIidBranch(IntArray(DEFAULT_LEVEL_WIDTH) { if (it == part[depth].toInt()) child else -1 })
-                }
+            part.indices.reversed().fold(partRoot) { child, depth ->
+                metaFileWriter.writeIidBranch(IntArray(DEFAULT_LEVEL_WIDTH) { if (it == part[depth].toInt()) child else -1 })
             }
         }
     }
 
     /**
-     * Data carrying [Trie.RECENCY_COL] branches once on recency, below the IID levels [part] pins, into [RecencyCells];
+     * Every leaf sits at or below the IID levels [part] pins, however few rows the file holds.
+     * Data carrying [Trie.RECENCY_COL] branches once on recency there, into [RecencyCells];
      * each cell, or the whole file where it has none, is an IID trie that splits any node of more than [pageSize] rows.
      *
-     * @param inputPages the input's pages, in IID order
+     * @param inputPages the input's pages, in IID order, each at a path that extends [part]
      * @param part the IID levels every row in the input shares; null where it pins none
      */
     suspend fun writePageTree(
         table: TableSlug, trieKey: TrieKey,
         loader: Relation.Loader, inputPages: List<PageTree.Leaf>,
         pageSize: Int, part: ByteArray?
-    ): Pair<FileSize, TrieMetadata> =
-        DataFileWriter(al, bp, table, trieKey, loader.schema).use { dataFileWriter ->
+    ): Pair<FileSize, TrieMetadata> {
+        if (part != null)
+            inputPages.find { page -> page.part.size() < part.size || part.indices.any { page.part[it] != part[it] } }
+                ?.let { throw Fault("page #${it.pageIdx} lies above or outside part ${part.toList()}", "xtdb.trie/page-outside-part") }
+
+        return DataFileWriter(al, bp, table, trieKey, loader.schema).use { dataFileWriter ->
             val dataRel = dataFileWriter.dataRel
 
             val startPtr = ArrowBufPointer()
@@ -124,6 +131,7 @@ class PageTrieWriter(
                             iidReader.getPointer(first(), startPtr) == iidReader.getPointer(last(), endPtr)
 
                         val rowCopier = inRel.rowCopierWithReeIid(dataRel)
+                        val partDepth = part?.size ?: 0
 
                         fun writeLeaf(): RowIndex = metaFileWriter.writeLeaf().also { dataFileWriter.writePage() }
 
@@ -162,7 +170,7 @@ class PageTrieWriter(
                                 }
 
                                 is PageTree.Node -> {
-                                    if (rowCount > pageSize) {
+                                    if (rowCount > pageSize || depth < partDepth) {
                                         val idxs = IntArray(children.size) {
                                             children[it]?.writeSubtree(depth + 1) ?: -1
                                         }
@@ -192,4 +200,5 @@ class PageTrieWriter(
                     }
                 }
         }
+    }
 }

@@ -196,7 +196,7 @@ internal class SegmentMerge(
                 heap.reseatTop()
             }
 
-            outWriter.endPage(ByteArrayList.from(*this.path))
+            outWriter.endPage(ByteArrayList.from(*path))
         } finally {
             resolvedRels.closeAll()
             this.close()
