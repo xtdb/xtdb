@@ -1,7 +1,5 @@
 (ns xtdb.expression.constraints
-  "Extracts concrete constraints (equality values, range bounds) from EE expressions.
-  Shares `normalise-bool-args` with expression/metadata — same principle of parsing
-  EE expressions for structured use, but resolving to concrete values rather than codegen."
+  "Extracts concrete constraints (equality values, range bounds) from EE expressions."
   (:require [xtdb.expression :as expr])
   (:import (xtdb.arrow CmpOp RelationReader VectorReader)
            (xtdb.metadata MetadataPredicate$Expr MetadataPredicate$Expr$And MetadataPredicate$Expr$Bloom MetadataPredicate$Expr$Compare MetadataPredicate$Expr$MinMax MetadataPredicate$Expr$NotNull
