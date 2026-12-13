@@ -7,6 +7,7 @@ import xtdb.segment.Segment.PageMeta
 import xtdb.segment.Segment.PageMeta.Companion.pageMeta
 import xtdb.trie.HashTrie
 import xtdb.trie.MemoryHashTrie
+import java.util.function.Predicate
 
 class MemorySegment(val trie: MemoryHashTrie, val rel: RelationReader) : Segment<MemoryHashTrie.Leaf> {
     override val part = null
@@ -32,7 +33,7 @@ class MemorySegment(val trie: MemoryHashTrie, val rel: RelationReader) : Segment
         override fun close() = Unit
     }
 
-    override suspend fun openMetadata(): Metadata = Metadata()
+    override suspend fun openMetadata(pathPred: Predicate<ByteArray>?): Metadata = Metadata()
 
     override fun close() = rel.close()
 }

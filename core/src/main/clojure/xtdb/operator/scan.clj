@@ -3,7 +3,7 @@
             [clojure.string :as str]
             [xtdb.error :as err]
             [xtdb.expression :as expr]
-            [xtdb.expression.metadata :as expr.meta]
+            [xtdb.expression.constraints :as constraints]
             [xtdb.information-schema :as info-schema]
             [xtdb.block-tables :as block-tables]
             [xtdb.log-tables :as log-tables]
@@ -18,15 +18,13 @@
   (:import (clojure.lang MapEntry)
            java.time.Instant
            (java.util LinkedList SortedSet TreeSet)
-           (java.util.function IntPredicate Predicate)
+           (java.util.function Predicate)
            (org.apache.arrow.memory BufferAllocator)
-           [org.roaringbitmap.buffer MutableRoaringBitmap]
            xtdb.arrow.RelationReader
-           (xtdb.bloom BloomUtils)
            (xtdb.api ICursor)
            (xtdb.indexer DatabaseSnapshot Snapshot Snapshot$Source TableSnapshot)
            (xtdb.database PartitionStorage)
-           (xtdb.metadata MetadataPredicate PageMetadata)
+           (xtdb.metadata MetadataPredicate)
            (xtdb.operator SelectionSpec$Factory)
            (xtdb.operator.scan MultiIidSelector ScanCursor ScanMetrics SingleIidSelector)
            (xtdb.query IQuerySource$QueryDatabase)
@@ -178,22 +176,6 @@
           (doto (TreeSet. Iid/IID_COMPARATOR)
             (.addAll iids)))))))
 
-(defn filter-pushdown-bloom-page-idx-pred ^IntPredicate [^PageMetadata page-metadata, pushdown-blooms, ^String col-name]
-  (when-let [^MutableRoaringBitmap pushdown-bloom (get pushdown-blooms (symbol col-name))]
-    (let [metadata-rdr (.getMetadataLeafReader page-metadata)
-          bloom-rdr (-> (.fieldVectorOrNull metadata-rdr "columns")
-                        (.getListElements)
-                        (.fieldVector "bytes")
-                        (.fieldVector "bloom"))]
-      (reify IntPredicate
-        (test [_ page-idx]
-          (boolean
-           (let [bloom-vec-idx (.rowIndex page-metadata col-name page-idx)]
-             (and (>= bloom-vec-idx 0)
-                  (or (.isNull bloom-rdr bloom-vec-idx)
-                      (MutableRoaringBitmap/intersects pushdown-bloom (BloomUtils/bloomToBitmap bloom-rdr bloom-vec-idx)))))))))))
-
-
 (defn ->path-pred [^SortedSet iid-set]
   (when (and iid-set (not (.isEmpty iid-set)))
     (let [bucketer Bucketer/DEFAULT]
@@ -291,9 +273,10 @@
                                                                                   input-types))))
                            (into {}))
 
-            metadata-args (vec (for [[col-name select] selects
-                                     :when (not (types/temporal-col-name? col-name))]
-                                 select))
+            metadata-expr (constraints/->metadata-expr (cons 'and (for [[col-name select] selects
+                                                                    :when (not (types/temporal-col-name? col-name))]
+                                                                select))
+                                                    {:var-types vec-types, :param-types param-types})
 
             row-count (.rowCount (.snap table-catalog) table)]
 
@@ -346,16 +329,12 @@
                                                   (if (= 1 (count iid-set))
                                                     (SingleIidSelector. (first iid-set))
                                                     (MultiIidSelector. iid-set)))
-                                   metadata-pred (expr.meta/->metadata-selector allocator (cons 'and metadata-args) vec-types args)
-                                   metadata-pred (reify MetadataPredicate
-                                                   (build [_ page-metadata]
-                                                     (-> (.build metadata-pred page-metadata)
-                                                         (as-> pred (reduce (fn [^IntPredicate page-idx-pred col-name]
-                                                                              (if-let [bloom-page-idx-pred (filter-pushdown-bloom-page-idx-pred page-metadata pushdown-blooms col-name)]
-                                                                                (.and page-idx-pred bloom-page-idx-pred)
-                                                                                page-idx-pred))
-                                                                            pred
-                                                                            col-names)))))
+                                   metadata-pred (MetadataPredicate/and
+                                                  (into [(.bind metadata-expr allocator args)]
+                                                        (keep (fn [col-name]
+                                                                (when-let [bloom (get pushdown-blooms (symbol col-name))]
+                                                                  (MetadataPredicate/pushdownBloom col-name bloom))))
+                                                        col-names))
                                    scan-opts (-> scan-opts
                                                  (update :for-valid-time
                                                          (fn [fvt]

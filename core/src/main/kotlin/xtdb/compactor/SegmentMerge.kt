@@ -303,7 +303,7 @@ private class LocalSegment(
     override val part = parsedTrieKey.part?.toArray()
     override val sameSystemTimeResolved = parsedTrieKey.level != 0L
 
-    override suspend fun openMetadata(): Metadata = Metadata()
+    override suspend fun openMetadata(pathPred: Predicate<ByteArray>?): Metadata = Metadata()
 
     private val dataLoader = Relation.loader(al, dataFile)
     override val schema: Schema get() = dataLoader.schema

@@ -9,7 +9,7 @@
   (:import java.util.function.IntPredicate
            java.util.List
            org.apache.arrow.memory.BufferAllocator
-           (xtdb.arrow RelationReader Vector VectorReader VectorType VectorType$Mono)
+           (xtdb.arrow RelationReader Vector VectorIndirection$Mask$Builder VectorReader VectorType VectorType$Mono)
            (xtdb.bloom BloomUtils)
            (xtdb.metadata MetaCol MetadataPredicate PageMetadata)))
 
@@ -276,5 +276,12 @@
                                              :var-types var-types})
         bloom-hashes (->bloom-hashes allocator expr args)]
     (reify MetadataPredicate
-      (build [_ table-metadata]
-        (f table-metadata args bloom-hashes)))))
+      (select [_ table-metadata pages]
+        (let [^IntPredicate page-pred (f table-metadata args bloom-hashes)
+              selected (VectorIndirection$Mask$Builder. (.getRowCount pages))
+              page-idxs (.iterator pages)]
+          (while (.hasNext page-idxs)
+            (let [page-idx (.nextInt page-idxs)]
+              (when (.test page-pred page-idx)
+                (.add selected page-idx))))
+          (.build selected))))))

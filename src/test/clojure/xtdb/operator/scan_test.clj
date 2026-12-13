@@ -678,6 +678,17 @@
                (tu/query-ra (xt/template [:scan {:db-name "xtdb", :table #xt/table xt_docs, :columns [{~'_id (== ~'_id ~search-uuid)}]}])
                             {:node node}))))))
 
+(deftest an-iid-lookup-with-a-column-predicate-finds-its-rows-across-pages
+  (util/with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:page-limit 16}, :compactor {:threads 0}}))]
+    (xt/execute-tx node (for [i (range 100)] [:put-docs :docs {:xt/id i, :v i}]))
+    (tu/flush-block! node)
+
+    (t/is (= #{{:xt/id 42, :v 42} {:xt/id 97, :v 97}}
+             (set (tu/query-ra '[:scan {:db-name "xtdb", :table #xt/table docs
+                                        :columns [{_id (or (== _id 3) (== _id 42) (== _id 97))}
+                                                  {v (> v 40)}]}]
+                               {:node node}))))))
+
 (deftest test-live-tries-with-multiple-leaves-are-loaded-correctly-2710
   (with-open [node (xtn/start-node (merge tu/*node-opts* {:indexer {:page-limit 16}}))]
     (xt/execute-tx node (for [i (range 20)] [:put-docs :xt_docs {:xt/id i}]))

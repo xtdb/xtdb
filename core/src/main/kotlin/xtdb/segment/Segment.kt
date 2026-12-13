@@ -8,6 +8,7 @@ import xtdb.log.proto.TemporalMetadata
 import xtdb.segment.Segment.Page.Companion.page
 import xtdb.trie.HashTrie
 import xtdb.trie.RecencyMicros
+import java.util.function.Predicate
 
 interface Segment<L> : AutoCloseable {
     val part: ByteArray?
@@ -20,8 +21,13 @@ interface Segment<L> : AutoCloseable {
      */
     val sameSystemTimeResolved: Boolean
 
-    fun openMetadataSync(): Metadata<L> = runBlocking { openMetadata() }
-    suspend fun openMetadata(): Metadata<L>
+    fun openMetadataSync(pathPred: Predicate<ByteArray>?): Metadata<L> = runBlocking { openMetadata(pathPred) }
+
+    /**
+     * @param pathPred where given, the metadata is asked only about leaves whose path, and each of their ancestors' paths, it admits;
+     *   where null, it may be asked about any leaf.
+     */
+    suspend fun openMetadata(pathPred: Predicate<ByteArray>?): Metadata<L>
 
     interface Metadata<L> : AutoCloseable {
         val trie: HashTrie<L>
