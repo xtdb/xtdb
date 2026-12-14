@@ -118,7 +118,7 @@ internal class LeaderLogProcessorTest : LeaderTermTest() {
 
         // `run` parks once the adapter is done, so the interrupt's handling is observed by cancelling it.
         val job = backgroundScope.launch { proc.extSrcProc!!.run() }
-        testScheduler.advanceUntilIdle()
+        testScheduler.runCurrent()
         job.cancelAndJoin()
 
         assertNull(
@@ -452,7 +452,7 @@ internal class LeaderLogProcessorTest : LeaderTermTest() {
         val t1 = backgroundScope.async { lp.commitTx { writerEntered.complete(Unit); writerGate.await() } }
         writerEntered.await()
         val t2 = backgroundScope.async { lp.commitTx() }
-        testScheduler.advanceUntilIdle()
+        testScheduler.runCurrent()
 
         termJob.cancelAndJoin()
 
@@ -482,7 +482,7 @@ internal class LeaderLogProcessorTest : LeaderTermTest() {
         // term dies without failing the buffered batch, this await never returns — the poll thread wedges,
         // the transport's unregister is never serviced, and DatabaseCatalog.close blows its bound (#5711).
         val thrown = failureOf("processRecords") { lp.srcLogProc.processRecords(listOf(txRecord(0))) }
-        testScheduler.advanceUntilIdle()
+        testScheduler.runCurrent()
 
         termJob.cancelAndJoin()
 
@@ -545,7 +545,7 @@ internal class LeaderLogProcessorTest : LeaderTermTest() {
         val paused = pollThread(0)          // cuts the block, then parks mid-batch
         append.started.await()              // the boundary hit the gated append ⇒ we are paused
         val buffered = pollThread(1)        // sent while paused ⇒ buffered, received by nobody
-        testScheduler.advanceUntilIdle()
+        testScheduler.runCurrent()
 
         termJob.supersede()
 
