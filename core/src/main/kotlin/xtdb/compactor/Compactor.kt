@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.time.withTimeout
 import xtdb.api.CompactorConfig
+import xtdb.api.error.Fault
 import xtdb.api.log.SourceMessage.TriesAdded
 import xtdb.api.log.Watchers
 import xtdb.api.storage.Storage
@@ -200,7 +201,7 @@ interface Compactor : AutoCloseable {
 
             private val doneCh = Channel<Pair<JobKey, Result<Unit>>>()
             private val wakeupCh = Channel<Unit>(1, onBufferOverflow = DROP_OLDEST)
-            private var compactAllPromise: CompletableDeferred<Unit>? = null
+            private val compactAllCh = Channel<CompletableDeferred<Unit>>(onUndeliveredElement = { it.cancel() })
 
             init {
                 meterRegistry?.let {
@@ -211,56 +212,66 @@ interface Compactor : AutoCloseable {
 
             init {
                 scope.launch(dispatcher + CoroutineName("outer loop")) {
-                    // supervisorScope so a failed job doesn't cancel the loop or its sibling jobs.
-                    supervisorScope {
-                        while (true) {
-                            availableJobs =
-                                jobCalculator.availableJobs(trieCatalog.state)
-                                    .associateBy { JobKey(it.table, it.outputTrieKey.toString()) }
+                    val compactAllWaiters = mutableListOf<CompletableDeferred<Unit>>()
 
-                            availableJobs.keys.forEach { jobKey ->
-                                if (queuedJobs.putIfAbsent(jobKey, QueuedJob.Running) == null) {
-                                    launch(jobsDispatcher + CoroutineName("job: ${jobKey.first} / ${jobKey.second}")) {
-                                        val result = try {
-                                            runJob(jobKey)
-                                            Result.success(Unit)
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Throwable) {
-                                            Result.failure(e)
+                    try {
+                        // supervisorScope so a failed job doesn't cancel the loop or its sibling jobs.
+                        supervisorScope {
+                            while (true) {
+                                availableJobs =
+                                    jobCalculator.availableJobs(trieCatalog.state)
+                                        .associateBy { JobKey(it.table, it.outputTrieKey.toString()) }
+
+                                availableJobs.keys.forEach { jobKey ->
+                                    if (queuedJobs.putIfAbsent(jobKey, QueuedJob.Running) == null) {
+                                        launch(jobsDispatcher + CoroutineName("job: ${jobKey.first} / ${jobKey.second}")) {
+                                            val result = try {
+                                                runJob(jobKey)
+                                                Result.success(Unit)
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Throwable) {
+                                                Result.failure(e)
+                                            }
+
+                                            doneCh.send(jobKey to result)
                                         }
-
-                                        doneCh.send(jobKey to result)
                                     }
                                 }
-                            }
 
-                            if (queuedJobs.values.none { it == QueuedJob.Running }) {
-                                val failure = queuedJobs.values.filterIsInstance<QueuedJob.Failed>().firstOrNull()
+                                if (queuedJobs.values.none { it == QueuedJob.Running }) {
+                                    val failure = queuedJobs.values.filterIsInstance<QueuedJob.Failed>().firstOrNull()
 
-                                if (failure == null) {
-                                    LOGGER.trace("sending idle")
-                                    compactAllPromise?.complete(Unit)
-                                } else {
-                                    LOGGER.trace("sending failure")
-                                    compactAllPromise?.completeExceptionally(failure.cause)
-                                }
-                            }
-
-                            select {
-                                doneCh.onReceive { (jobKey, result) ->
-                                    result.fold(
-                                        onSuccess = { queuedJobs.remove(jobKey) },
-                                        // a failed job stays queued so that this node doesn't attempt it again
-                                        onFailure = { queuedJobs[jobKey] = QueuedJob.Failed(it) }
-                                    )
+                                    if (failure == null) {
+                                        LOGGER.trace("sending idle")
+                                        compactAllWaiters.forEach { it.complete(Unit) }
+                                    } else {
+                                        LOGGER.trace("sending failure")
+                                        compactAllWaiters.forEach { it.completeExceptionally(failure.cause) }
+                                    }
+                                    compactAllWaiters.clear()
                                 }
 
-                                wakeupCh.onReceive {
-                                    LOGGER.trace("wakey wakey")
+                                select {
+                                    doneCh.onReceive { (jobKey, result) ->
+                                        result.fold(
+                                            onSuccess = { queuedJobs.remove(jobKey) },
+                                            // a failed job stays queued so that this node doesn't attempt it again
+                                            onFailure = { queuedJobs[jobKey] = QueuedJob.Failed(it) }
+                                        )
+                                    }
+
+                                    wakeupCh.onReceive {
+                                        LOGGER.trace("wakey wakey")
+                                    }
+
+                                    compactAllCh.onReceive { compactAllWaiters += it }
                                 }
                             }
                         }
+                    } finally {
+                        compactAllCh.cancel()
+                        compactAllWaiters.forEach { it.cancel() }
                     }
                 }
             }
@@ -295,14 +306,20 @@ interface Compactor : AutoCloseable {
             }
 
             override suspend fun compactAll() {
-                val promise = CompletableDeferred<Unit>().also { compactAllPromise = it }
-                wakeupCh.send(Unit)
-                LOGGER.trace("compactAll: waiting for idle")
-                promise.await()
+                val promise = CompletableDeferred<Unit>()
+                try {
+                    compactAllCh.send(promise)
+                    LOGGER.trace("compactAll: waiting for idle")
+                    promise.await()
+                } catch (e: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    throw Fault("compactor stopped before it went idle", "xtdb.compactor/stopped", cause = e)
+                }
                 LOGGER.trace("compactAll: idle")
             }
 
             override fun close() {
+                compactAllCh.cancel()
                 driver.close()
                 LOGGER.debug("compactor closed")
             }
