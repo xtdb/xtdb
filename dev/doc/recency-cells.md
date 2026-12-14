@@ -187,7 +187,7 @@ The two ratios are the trade: a width that multiplies an entity's page loads by 
 ## What a query reads
 
 - **A query over the last hour reads one or two cells per file.**
-  `PageClass.classify` classes a page EMIT only if the query's lower bound — the earlier of its valid- and system-time starts — is below the page's recency, so no cell superseded before the window is emitted.
+  `PageSelection.classify` classes a page EMIT only if the query's lower bound — the earlier of its valid- and system-time starts — is below the page's recency, so no cell superseded before the window is emitted.
   `PageSelection` brings such a page back only where it can still affect an emitted row: it may hold an erase, or the query projects unclamped temporal columns that the page's rows bound.
   Across the week's 64 L5H files that is 4,100–8,200 pages and 3.8M–7.7M rows, against the 640k the window holds.
 

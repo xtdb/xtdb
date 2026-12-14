@@ -3,6 +3,7 @@ package xtdb.segment
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import xtdb.log.proto.TemporalMetadata
+import xtdb.segment.PageSelection.PageClass.*
 import xtdb.time.InstantUtil.asMicros
 import xtdb.util.TemporalBounds
 import xtdb.util.TemporalDimension
@@ -12,10 +13,11 @@ class PageSelectionTest {
 
     private class TestPage(
         val id: Int,
-        private val contentMatches: Boolean,
+        contentMatches: Boolean,
         minValidFrom: Long, maxValidTo: Long,
         minSystemFrom: Long = minValidFrom, maxSystemFrom: Long = minSystemFrom,
         override val recency: Long = Long.MAX_VALUE,
+        private val testMetadata: () -> Boolean = { contentMatches },
     ) : Segment.PageMeta<Unit> {
         override val page get() = error("no data page")
 
@@ -25,7 +27,7 @@ class PageSelectionTest {
                 .setMinSystemFrom(minSystemFrom).setMaxSystemFrom(maxSystemFrom)
                 .build()
 
-        override fun testMetadata() = contentMatches
+        override fun testMetadata() = testMetadata.invoke()
     }
 
     private fun bounds(vfMin: Long, vtMax: Long, sfMin: Long = vfMin, stMax: Long = Long.MAX_VALUE) =
@@ -145,7 +147,7 @@ class PageSelectionTest {
                 listOf(TestPage(1, true, vt1, vt2 + 1, sf2, sf2), TestPage(2, false, vt2, vt3, sf3, sf3)),
                 bounds(vt1, vt2 - 1, sf1), projectsTemporalCols = true
             ).toSet(),
-            "Take page 1 and page 2. Page 2 is constrain-only — kept because the query projects temporal cols."
+            "Take page 1 and page 2. Page 2 is outside the query, kept because the query projects temporal cols."
         )
 
         assertEquals(
@@ -154,7 +156,7 @@ class PageSelectionTest {
                 listOf(TestPage(1, true, vt1, vt2 + 1, sf2, sf2), TestPage(2, false, vt2, vt3, sf3, sf3)),
                 bounds(vt1, vt2 - 1, sf1), projectsTemporalCols = false
             ).toSet(),
-            "Take page 1 only. Page 2 is constrain-only — dropped because the query projects no temporal col."
+            "Take page 1 only. Page 2 is outside the query, dropped because the query projects no temporal col."
         )
 
         assertEquals(
@@ -318,7 +320,7 @@ class PageSelectionTest {
     }
 
     @Test
-    fun `a constrain-only page is taken only where the query projects the temporal columns, unclamped`() {
+    fun `a page outside the query is taken only where the query projects the temporal columns, unclamped`() {
         val pages = listOf(
             TestPage(0, true, 0, 30, 0, 0),
             TestPage(1, false, 0, 30, 0, 0),
@@ -328,17 +330,17 @@ class PageSelectionTest {
 
         assertEquals(
             setOf(0, 1, 2), select(pages, queryBounds, projectsTemporalCols = true).toSet(),
-            "projecting the temporal cols: emit, supersede, and constrain-only all kept"
+            "projecting the temporal cols: emit, non-matching, and outside-the-query pages all kept"
         )
 
         assertEquals(
             setOf(0, 1), select(pages, queryBounds, projectsTemporalCols = false).toSet(),
-            "projecting no temporal col: emit and supersede kept; constrain-only dropped"
+            "projecting no temporal col: emit and non-matching kept; outside-the-query dropped"
         )
 
         assertEquals(
             setOf(0, 1), select(pages, queryBounds, projectsTemporalCols = true, clampValidTime = true).toSet(),
-            "clamping valid time: constrain-only dropped even though temporal cols are projected — its only contribution would be clamped away"
+            "clamping valid time: outside-the-query dropped even though temporal cols are projected — its only contribution would be clamped away"
         )
     }
 
@@ -360,5 +362,61 @@ class PageSelectionTest {
         assertTrue(3 in kept, "page 3 overlaps emit page 1 and is newer")
         assertFalse(4 in kept, "page 4 overlaps emit page 1 but is older than it")
         assertTrue(5 in kept, "page 5 may hold an erase, after the query's system-time window")
+    }
+
+    private val classifyQuery = TemporalBounds(TemporalDimension(10, 20), TemporalDimension(10, 20))
+
+    private fun classify(page: TestPage, projectsTemporalCols: Boolean = false, clampValidTime: Boolean = false) =
+        PageSelection(classifyQuery, projectsTemporalCols, clampValidTime).classify(page)
+
+    @Test
+    fun `a temporally live page whose content matches is emitted`() {
+        assertEquals(EMIT, classify(TestPage(0, true, 0, 30, 0)))
+    }
+
+    @Test
+    fun `a temporally live page whose content fails may affect an emit row`() {
+        assertEquals(MAY_AFFECT, classify(TestPage(0, false, 0, 30, 0)))
+    }
+
+    @Test
+    fun `the content predicate isn't evaluated on a temporally disjoint page`() {
+        val page = TestPage(0, true, 25, 30, 0, testMetadata = { error("content predicate evaluated") })
+        assertEquals(MAY_AFFECT, classify(page, projectsTemporalCols = true))
+        assertEquals(IRRELEVANT, classify(page, projectsTemporalCols = false))
+    }
+
+    @Test
+    fun `a page no newer than the query's earliest bound isn't classed as emit`() {
+        assertEquals(MAY_AFFECT, classify(TestPage(0, true, 0, Long.MAX_VALUE, 0, recency = 10), projectsTemporalCols = true))
+        assertEquals(EMIT, classify(TestPage(0, true, 0, Long.MAX_VALUE, 0, recency = 11), projectsTemporalCols = true))
+        assertEquals(IRRELEVANT, classify(TestPage(0, true, 0, Long.MAX_VALUE, 0, recency = 10), projectsTemporalCols = false))
+    }
+
+    @Test
+    fun `a page that may hold an erase may affect an emit row whatever the query projects`() {
+        val page = TestPage(0, true, Long.MIN_VALUE, Long.MAX_VALUE, 0, recency = 10)
+        for ((projectsTemporalCols, clampValidTime) in listOf(false to false, true to false, true to true)) {
+            assertEquals(MAY_AFFECT, classify(page, projectsTemporalCols, clampValidTime))
+        }
+    }
+
+    @Test
+    fun `a page outside the query overlapping it in system time matters only where the query sees polygon bounds`() {
+        for (page in listOf(TestPage(0, true, 25, 30, 0), TestPage(0, true, 25, 30, 15))) {
+            assertEquals(MAY_AFFECT, classify(page, projectsTemporalCols = true))
+            assertEquals(IRRELEVANT, classify(page, projectsTemporalCols = true, clampValidTime = true))
+            assertEquals(IRRELEVANT, classify(page, projectsTemporalCols = false))
+        }
+    }
+
+    @Test
+    fun `a page after the query in system time may affect an emit row only if it spans all valid time`() {
+        for ((projectsTemporalCols, clampValidTime) in listOf(false to false, true to false, true to true)) {
+            assertEquals(
+                MAY_AFFECT, classify(TestPage(0, true, Long.MIN_VALUE, Long.MAX_VALUE, 20), projectsTemporalCols, clampValidTime)
+            )
+            assertEquals(IRRELEVANT, classify(TestPage(0, true, 0, 30, 20), projectsTemporalCols, clampValidTime))
+        }
     }
 }

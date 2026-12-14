@@ -1,14 +1,16 @@
 package xtdb.segment
 
 import xtdb.log.proto.TemporalMetadata
-import xtdb.segment.PageClass.*
+import xtdb.segment.PageSelection.PageClass.*
 import xtdb.segment.Segment.PageMeta
 import xtdb.util.TemporalBounds
 import xtdb.util.TemporalDimension
+import xtdb.util.intersects
+import xtdb.util.intersectsSystemTime
 import xtdb.util.mayHoldErase
 
 /**
- * Which of a set of pages a query reads: each page's [PageClass], then which of the non-[EMIT] pages may affect the [EMIT] pages beside them.
+ * Which of a set of pages a query reads: each page's [PageClass], then which of the [MAY_AFFECT] pages do affect the [EMIT] pages beside them.
  *
  * @param projectsTemporalCols whether the query reads `_valid_from`, `_valid_to`, `_system_from` or `_system_to`
  * @param clampValidTime whether the query clamps valid time to its bounds
@@ -18,18 +20,70 @@ class PageSelection(
     private val projectsTemporalCols: Boolean,
     private val clampValidTime: Boolean,
 ) {
+    // Only these show a query where an emit row's polygon ends; under a valid-time clamp, not even they do.
+    private val seesPolygonBounds = projectsTemporalCols && !clampValidTime
+
     /**
-     * The emit pages, in their given order, then the other pages that may affect them, in theirs.
+     * What a page can do to a query's result, judged from the page and the query alone.
+     * Which [MAY_AFFECT] pages a query reads depends on the [EMIT] pages beside them - see [select].
+     */
+    internal enum class PageClass {
+        /**
+         * Rows in this page can appear in the output.
+         * Temporal bounds and recency match the query, and so does the content predicate ([PageMeta.testMetadata]).
+         */
+        EMIT,
+
+        /**
+         * Rows here may affect an emit row, though none of them appear in the output:
+         * - temporal bounds and recency match the query, but the content predicate doesn't - they may supersede an emit row;
+         * - the page overlaps the query in system time, and the query sees where an emit row's polygon ends - they may bound it;
+         * - or it may hold an erase, which removes an emit row whatever its bounds (#6358).
+         */
+        MAY_AFFECT,
+
+        /**
+         * Nothing in this page can affect the result.
+         */
+        IRRELEVANT
+    }
+
+    internal fun classify(page: PageMeta<*>): PageClass {
+        val tm = page.temporalMetadata
+        val minQueryRecency = minOf(queryBounds.validTime.lower, queryBounds.systemTime.lower)
+
+        return when {
+            // No part of a row's polygon lies past its recency in both dimensions at once,
+            // so a page at or below the smaller of the query's lower bounds has no row inside them.
+            tm.intersects(queryBounds) && minQueryRecency < page.recency ->
+                if (page.testMetadata()) EMIT else MAY_AFFECT
+
+            tm.mayHoldErase -> MAY_AFFECT
+            seesPolygonBounds && tm.intersectsSystemTime(queryBounds) -> MAY_AFFECT
+
+            else -> IRRELEVANT
+        }
+    }
+
+    /**
+     * The [EMIT] pages, then the [MAY_AFFECT] pages that can affect them, each in their given order.
      * Empty if no page is an emit page.
+     *
+     * A row affects an emit row only where it was written no earlier and overlaps it in valid time:
+     * it then supersedes the emit row, or bounds its polygon.
+     * An erase is the exception, removing the emit row whatever its valid time (#6358).
+     *
+     * Every [MAY_AFFECT] page is kept only if it was written no earlier than the earliest emit row.
+     * Only where the query sees polygon bounds is a page that may not hold an erase also checked against each emit page for valid-time overlap.
      */
     fun <P : PageMeta<*>> select(pages: List<P>): List<P> {
         val emitPages = mutableListOf<P>()
-        val candidates = mutableListOf<Pair<P, PageClass>>()
+        val mayAffectPages = mutableListOf<P>()
         var smallestValidFrom = Long.MAX_VALUE
         var smallestSystemFrom = Long.MAX_VALUE
 
         for (page in pages) {
-            when (val pageClass = PageClass.classify(page, queryBounds)) {
+            when (classify(page)) {
                 EMIT -> {
                     val tm = page.temporalMetadata
                     emitPages += page
@@ -37,9 +91,9 @@ class PageSelection(
                     smallestSystemFrom = minOf(smallestSystemFrom, tm.minSystemFrom)
                 }
 
-                SUPERSEDE, CONSTRAIN -> candidates += page to pageClass
+                MAY_AFFECT -> mayAffectPages += page
 
-                DEAD -> Unit
+                IRRELEVANT -> Unit
             }
         }
 
@@ -53,17 +107,13 @@ class PageSelection(
             }
         }
 
-        return emitPages + candidates.mapNotNull { (page, pageClass) ->
+        return emitPages + mayAffectPages.filter { page ->
             val tm = page.temporalMetadata
 
-            page.takeIf {
-                smallestSystemFrom <= tm.maxSystemFrom
-                        && (tm.mayHoldErase
-                        || if (projectsTemporalCols && !clampValidTime)
-                            (page.recency >= smallestValidFrom || page.recency >= smallestSystemFrom) && mayAffectAnEmitPage(tm)
-                        else
-                            pageClass == SUPERSEDE)
-            }
+            smallestSystemFrom <= tm.maxSystemFrom
+                    && (tm.mayHoldErase
+                    || !seesPolygonBounds
+                    || ((page.recency >= smallestValidFrom || page.recency >= smallestSystemFrom) && mayAffectAnEmitPage(tm)))
         }
     }
 }
