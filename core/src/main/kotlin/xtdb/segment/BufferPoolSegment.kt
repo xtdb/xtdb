@@ -8,6 +8,7 @@ import org.apache.arrow.vector.ipc.message.ArrowFooter
 import org.apache.arrow.vector.types.pojo.Schema
 import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.metadata.MetadataPredicate
 import xtdb.metadata.PageMetadata
 import xtdb.segment.Segment.PageMeta
@@ -15,12 +16,14 @@ import xtdb.segment.Segment.PageMeta.Companion.pageMeta
 import xtdb.storage.BufferPool
 import xtdb.table.TableSlug
 import xtdb.trie.ArrowHashTrie
+import xtdb.trie.HashTrie
 import xtdb.trie.Trie
 import xtdb.trie.RecencyMicros
 import xtdb.trie.TrieKey
 import xtdb.time.LocalDateTimeUtil.asMicros
 import xtdb.util.closeAll
 import xtdb.util.closeOnCatch
+import java.util.function.Predicate
 
 class BufferPoolSegment private constructor(
     private val al: BufferAllocator, private val bp: BufferPool, private val mm: PageMetadata.Factory,
@@ -84,11 +87,36 @@ class BufferPoolSegment private constructor(
         dataPages[leaf.dataPageIndex]
             ?: DataPage(leaf.path, leaf.dataPageIndex, leaf.recencyCell).also { dataPages[leaf.dataPageIndex] = it }
 
-    inner class Metadata(private val pageMetadata: PageMetadata) : Segment.Metadata<ArrowHashTrie.Leaf> {
+    inner class Metadata(
+        private val pageMetadata: PageMetadata, pathPred: Predicate<ByteArray>?
+    ) : Segment.Metadata<ArrowHashTrie.Leaf> {
 
         override val trie get() = pageMetadata.trie
 
-        private val pageIdxPredicate = metadataPredicate?.build(pageMetadata)
+        private val selectedPages = metadataPredicate?.let { pred ->
+            if (pathPred == null) pred.select(pageMetadata)
+            else pred.select(pageMetadata, pagesUnder(pathPred))
+        }
+
+        private fun pagesUnder(pathPred: Predicate<ByteArray>): Mask {
+            val words = LongArray((pageMetadata.pageCount + 63) ushr 6)
+
+            fun walk(node: HashTrie.Node<ArrowHashTrie.Leaf>) {
+                if (!pathPred.test(node.path)) return
+
+                when (node) {
+                    is HashTrie.IidBranch -> node.hashChildren.forEach { it?.let(::walk) }
+                    is HashTrie.RecencyBranch -> node.buckets.forEach { walk(it.node) }
+                    is HashTrie.Leaf -> {
+                        val page = (node as ArrowHashTrie.Leaf).dataPageIndex
+                        words[page ushr 6] = words[page ushr 6] or (1L shl (page and 63))
+                    }
+                }
+            }
+
+            trie.rootNode?.let(::walk)
+            return Mask.ofWords(words, pageMetadata.pageCount)
+        }
 
         private val pages = arrayOfNulls<PageMeta<ArrowHashTrie.Leaf>>(pageMetadata.pageCount)
 
@@ -103,12 +131,13 @@ class BufferPoolSegment private constructor(
                 ).also { pages[dataPageIndex] = it }
         }
 
-        override fun testPage(leaf: ArrowHashTrie.Leaf) = pageIdxPredicate?.test(leaf.dataPageIndex) ?: true
+        override fun testPage(leaf: ArrowHashTrie.Leaf) = selectedPages?.isSet(leaf.dataPageIndex) ?: true
 
         override fun close() = pageMetadata.close()
     }
 
-    override suspend fun openMetadata(): Metadata = Metadata(mm.openPageMetadata(slug.metaFilePath(trieKey)))
+    override suspend fun openMetadata(pathPred: Predicate<ByteArray>?): Metadata =
+        Metadata(mm.openPageMetadata(slug.metaFilePath(trieKey)), pathPred)
 
     override fun close() {
         relPool.closeAll()

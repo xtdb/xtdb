@@ -5,7 +5,7 @@
             [xtdb.arrow-edn-test :as aet]
             [xtdb.compactor :as c]
             [xtdb.db-catalog :as db]
-            [xtdb.expression.metadata :as expr.meta]
+            [xtdb.expression.constraints :as constraints]
             [xtdb.node :as xtn]
             [xtdb.test-util :as tu]
             [xtdb.time :as time]
@@ -129,23 +129,23 @@
                                 (map (comp bucket->page-idx first)))
 
             metadata-mgr (.getMetadataManager (db/primary-db node))
-            literal-selector (expr.meta/->metadata-selector tu/*allocator* '(and (< _id 11) (> _id 9)) '{_id #xt/field {"_id" :i64}} vw/empty-args)]
+            literal-selector (.bind (constraints/->metadata-expr '(and (< _id 11) (> _id 9)) {:var-types '{_id #xt/field {"_id" :i64}}, :param-types {}}) tu/*allocator* vw/empty-args)]
 
         (t/testing "L0"
           (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l0-trie-key 0))]
             (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
               (t/is (= 4 (.rowIndex page-metadata "_id" 0)))
 
-              (let [page-idx-pred (.build literal-selector page-metadata)]
+              (let [selected-pages (.select literal-selector page-metadata)]
                 (doseq [page-idx relevant-pages]
-                  (t/is (true? (.test page-idx-pred page-idx))))))))
+                  (t/is (true? (.isSet selected-pages page-idx))))))))
 
         (t/testing "L1"
           (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 0))]
             (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-              (let [page-idx-pred (.build literal-selector page-metadata)]
+              (let [selected-pages (.select literal-selector page-metadata)]
                 (doseq [page-idx relevant-pages]
-                  (t/is (true? (.test page-idx-pred page-idx))
+                  (t/is (true? (.isSet selected-pages page-idx))
                         (str "page" page-idx)))))))))))
 
 (deftest test-temporal-metadata
@@ -166,25 +166,25 @@
   (tu/flush-block! tu/*node*)
 
   (let [metadata-mgr (.getMetadataManager (db/primary-db tu/*node*))
-        true-selector (expr.meta/->metadata-selector tu/*allocator* '(== boolean_or_int true) '{boolean_or_int #xt/field {"boolean_or_int" :bool}} vw/empty-args)]
+        true-selector (.bind (constraints/->metadata-expr '(== boolean_or_int true) {:var-types '{boolean_or_int #xt/field {"boolean_or_int" :bool}}, :param-types {}}) tu/*allocator* vw/empty-args)]
 
     (t/testing "L0"
       (let [meta-file-path (.metaFilePath (TableSlug. "public$xt_docs") ^String (trie/->l0-trie-key 0))]
         (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-          (let [page-idx-pred (.build true-selector page-metadata)]
+          (let [selected-pages (.select true-selector page-metadata)]
             (t/is (= 5 (.rowIndex page-metadata "boolean_or_int" 0)))
 
-            (t/is (true? (.test page-idx-pred 0)))))))
+            (t/is (true? (.isSet selected-pages 0)))))))
 
     (c/compact-all! tu/*node* #xt/duration "PT1S")
 
     (t/testing "L1"
       (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 0))]
         (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-          (let [page-idx-pred (.build true-selector page-metadata)]
+          (let [selected-pages (.select true-selector page-metadata)]
             (t/is (= 5 (.rowIndex page-metadata "boolean_or_int" 0)))
 
-            (t/is (true? (.test page-idx-pred 0)))))))))
+            (t/is (true? (.isSet selected-pages 0)))))))))
 
 (t/deftest test-set-metadata
   (let [node-dir (util/->path "target/test-set-metadata")]
@@ -268,21 +268,28 @@
           (tu/flush-block! node)
 
           (let [metadata-mgr (.getMetadataManager (db/primary-db node))
-                not-null-selector (expr.meta/->metadata-selector tu/*allocator* '(not (nil? status)) '{status #xt/field {"status" :utf8}} vw/empty-args)]
+                not-null-selector (.bind (constraints/->metadata-expr '(not (nil? status)) {:var-types '{status #xt/field {"status" :utf8}}, :param-types {}}) tu/*allocator* vw/empty-args)]
 
             (t/testing "L0 metadata pred"
               (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l0-trie-key 0))]
                 (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-                  (let [page-idx-pred (.build not-null-selector page-metadata)]
+                  (let [selected-pages (.select not-null-selector page-metadata)]
                     ;; Pages with user1 and user2 (nulls) should be filtered out
-                    (t/is (false? (.test page-idx-pred 0)))
-                    (t/is (false? (.test page-idx-pred 1)))
+                    (t/is (false? (.isSet selected-pages 0)))
+                    (t/is (false? (.isSet selected-pages 1)))
                     ;; Pages with user3 and user4 (non-null status) should pass
-                    (t/is (true? (.test page-idx-pred 2)))
-                    (t/is (true? (.test page-idx-pred 3))))))))
+                    (t/is (true? (.isSet selected-pages 2)))
+                    (t/is (true? (.isSet selected-pages 3))))))))
 
           (t/testing "Query returns correct results"
             (t/is (= [user3 user4]
                      (sort-by :xt/id (tu/query-ra '[:scan {:db-name "xtdb", :table #xt/table xt_docs
                                                             :columns [_id {status (not (nil? status))}]}]
                                                    {:node node}))))))))))
+
+(t/deftest test-decimal-param-metadata-6517
+  (xt/execute-tx tu/*node* [[:put-docs :docs {:xt/id 1, :v 1.5M} {:xt/id 2, :v 2.5M}]])
+  (tu/flush-block! tu/*node*)
+
+  (t/is (= [{:xt/id 1}]
+           (xt/q tu/*node* ["SELECT _id FROM docs WHERE v = ?" 1.5M]))))

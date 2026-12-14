@@ -1,7 +1,6 @@
 package xtdb.metadata
 
-import com.carrotsearch.hppc.ObjectIntHashMap
-import com.carrotsearch.hppc.ObjectIntMap
+import com.carrotsearch.hppc.LongArrayList
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
 import kotlinx.coroutines.runBlocking
@@ -9,6 +8,7 @@ import org.apache.arrow.memory.BufferAllocator
 import xtdb.storage.BufferPool
 import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
+import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorReader
 import xtdb.log.proto.TemporalMetadata
 import xtdb.time.MICRO_HZ
@@ -24,7 +24,42 @@ import kotlin.math.floor
 import kotlin.Long.Companion.MAX_VALUE as MAX_LONG
 import kotlin.Long.Companion.MIN_VALUE as MIN_LONG
 
-private typealias PageIdxsMap = ObjectIntMap<PageMetadata.PageIndexKey>
+private typealias PageIdxsMap = Map<ColumnName, PageRows>
+
+internal class PageRows private constructor(internal val pages: IntArray, internal val rows: IntArray) {
+
+    /**
+     * The row holding [page]'s metadata, or -1 where the page has none.
+     */
+    fun rowOf(page: Int): Int {
+        val i = pages.binarySearch(page)
+        return if (i >= 0) rows[i] else -1
+    }
+
+    inline fun forEachIn(selected: Mask, f: (page: Int, row: Int) -> Unit) {
+        for (i in pages.indices) {
+            val page = pages[i]
+            if (selected.isSet(page)) f(page, rows[i])
+        }
+    }
+
+    companion object {
+        fun fromEntries(entries: LongArrayList): PageRows {
+            val sorted = entries.toArray().also { it.sort() }
+            val pages = IntArray(sorted.size)
+            val rows = IntArray(sorted.size)
+            var n = 0
+            for (entry in sorted) {
+                val page = (entry ushr 32).toInt()
+                if (n > 0 && pages[n - 1] == page) n--
+                pages[n] = page
+                rows[n] = entry.toInt()
+                n++
+            }
+            return PageRows(pages.copyOf(n), rows.copyOf(n))
+        }
+    }
+}
 
 internal val UNBOUND_TEMPORAL_METADATA =
     TemporalMetadata.newBuilder()
@@ -55,7 +90,7 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
         private fun readPageIdxs(rel: RelationReader): PageIdxsMap {
             val metadataReader = rel["nodes"].legFor("leaf").vector
 
-            val pageIdxs: PageIdxsMap = ObjectIntHashMap()
+            val entries = HashMap<ColumnName, LongArrayList>()
             val dataPageIdxReader = metadataReader.fieldVector("data-page-idx")
 
             val columnsReader = metadataReader.fieldVector("columns")
@@ -69,19 +104,19 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
                 if (columnsReader.isNull(idx)) continue
 
                 val colsStartIdx = columnsReader.getListStartIndex(idx)
-                val dataPageIdx = dataPageIdxReader.takeUnless { it.isNull(idx) }?.getInt(idx) ?: -1
+                val dataPageIdx = dataPageIdxReader.takeUnless { it.isNull(idx) }?.getInt(idx)
 
                 for (colsDataIdx in colsStartIdx until colsStartIdx + columnsReader.getListCount(idx)) {
                     val colName = colNameReader.getObject(colsDataIdx) as String
                     colNames.add(colName)
 
-                    if (rootColReader.getBoolean(colsDataIdx)) {
-                        pageIdxs.put(PageIndexKey(colName, dataPageIdx), colsDataIdx)
+                    if (dataPageIdx != null && rootColReader.getBoolean(colsDataIdx)) {
+                        entries.getOrPut(colName) { LongArrayList() }.add((dataPageIdx.toLong() shl 32) or colsDataIdx.toLong())
                     }
                 }
             }
 
-            return pageIdxs
+            return entries.mapValues { (_, colEntries) -> PageRows.fromEntries(colEntries) }
         }
     }
 
@@ -103,19 +138,18 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
         maxReader = temporalColTypesReader?.fieldVectorOrNull("max")
     }
 
-    internal data class PageIndexKey(val columnName: String, val pageIdx: Int)
+    internal fun rowsOf(columnName: String): PageRows? = pageIdxs[columnName]
 
-    fun rowIndex(columnName: String, pageIdx: Int) =
-        pageIdxs.getOrDefault(PageIndexKey(columnName, pageIdx), -1)
+    fun rowIndex(columnName: String, pageIdx: Int) = pageIdxs[columnName]?.rowOf(pageIdx) ?: -1
 
     fun temporalMetadata(pageIdx: Int): TemporalMetadata {
         // it seems in some tests we have files without any temporal values in...?
         val minReader = requireNotNull(minReader)
         val maxReader = requireNotNull(maxReader)
 
-        val systemFromIdx = pageIdxs[PageIndexKey("_system_from", pageIdx)]
-        val validFromIdx = pageIdxs[PageIndexKey("_valid_from", pageIdx)]
-        val validToIdx = pageIdxs[PageIndexKey("_valid_to", pageIdx)]
+        val systemFromIdx = rowIndex("_system_from", pageIdx).coerceAtLeast(0)
+        val validFromIdx = rowIndex("_valid_from", pageIdx).coerceAtLeast(0)
+        val validToIdx = rowIndex("_valid_to", pageIdx).coerceAtLeast(0)
 
         // a 0-row page (e.g. an empty table) writes its temporal columns' metadata but no min/max,
         // so the bounds are absent. Report the empty-set (proto defaults, min > max): the page then

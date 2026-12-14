@@ -557,11 +557,10 @@
                                                    (throw (AssertionError. (str "unknown variable: " variable)))))
         var-rdr-sym (gensym (util/symbol->normal-form-symbol variable))]
 
-    ;; NOTE: when used from metadata exprs, incoming vectors might not exist
     {:return-type return-type
      :batch-bindings [(if extract-vec-from-rel?
                         [var-rdr-sym `(.valueReader (.get ~rel ~(str variable)))]
-                        [var-rdr-sym `(some-> ~variable (.valueReader))])]
+                        [var-rdr-sym `(.valueReader ~variable)])]
      :continue (fn [f]
                  `(do
                     (.setPos ~var-rdr-sym ~idx)

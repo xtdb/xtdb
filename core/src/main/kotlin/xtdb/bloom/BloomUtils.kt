@@ -52,3 +52,13 @@ fun bloomPositions(col: VectorReader, al: BufferAllocator, sel: IntArray?): IntA
             positions
         }
     }
+
+/**
+ * The bloom positions of one value whose vector holds [bytes]: as [bloomPositions] gives them for a row of a vector that hashes its raw bytes.
+ */
+fun bloomPositions(bytes: ByteArray): IntArray {
+    val hash1 = Hasher.Xx().hash(bytes)
+    val hash2 = Hasher.Murmur3().hash(bytes)
+    val mask = (1 shl BLOOM_BITS) - 1
+    return IntArray(BLOOM_K) { n -> mask and (hash1 + hash2 * n) }
+}

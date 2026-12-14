@@ -1323,7 +1323,6 @@
       true #xt/type :bool '(< a #xt/date "2023-05-18") #xt/date "2023-05-17"
       true #xt/type :bool '(< a "2023-05-18") #xt/date "2023-05-17"
       false #xt/type :bool '(<> a #xt/date "2023-05-17") #xt/date "2023-05-17"
-      1684281600.0 #xt/type :f64 '(_meta_double a) #xt/date "2023-05-17"
       2023 #xt/type :i32 '(extract "YEAR" a) #xt/date "2023-05-17"
       #xt/date "1969-12-15" #xt/type [:date :day] (list 'cast 'a (types/->type [:date :day])) #xt/date "1969-12-15"
       #xt/date "1969-12-15" #xt/type [:date :milli] (list 'cast 'a (types/->type [:date :milli])) #xt/date "1969-12-15"

@@ -63,7 +63,7 @@ object MergePlanner {
                 if (part == null || pathPred == null) true
                 else pathPred.test(part)
             }
-            .safeMap { it.openMetadata() }.useAll { segMetas ->
+            .safeMap { it.openMetadata(pathPred) }.useAll { segMetas ->
                 fun planPath(segNodes: List<SegmentNode<*>>, path: ByteArray): PlannedNode? {
                     if (pathPred != null && !pathPred.test(path)) return null
 

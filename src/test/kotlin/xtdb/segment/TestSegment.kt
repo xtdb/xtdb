@@ -3,6 +3,7 @@ package xtdb.segment
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.Schema
 import xtdb.trie.RecencyMicros
+import java.util.function.Predicate
 
 class TestSegment(val name: String, val trie: TestTrie, private val closeLog: MutableList<Page>? = null) : Segment<TestTrie.Leaf> {
     override val part = null
@@ -22,7 +23,7 @@ class TestSegment(val name: String, val trie: TestTrie, private val closeLog: Mu
 
     private val pages = HashMap<Int, Page>()
 
-    override suspend fun openMetadata() = object : Segment.Metadata<TestTrie.Leaf> {
+    override suspend fun openMetadata(pathPred: Predicate<ByteArray>?) = object : Segment.Metadata<TestTrie.Leaf> {
         override val trie = this@TestSegment.trie
 
         override fun page(leaf: TestTrie.Leaf) = pages.getOrPut(leaf.pageIdx) { Page(name, leaf.pageIdx) }

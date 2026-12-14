@@ -3,17 +3,22 @@
             [xtdb.api :as xt]
             [xtdb.db-catalog :as db]
             [xtdb.node :as xtn]
+            [xtdb.operator.scan :as scan]
             [xtdb.test-util :as tu]
             [xtdb.util :as util])
-  (:import (kotlin.coroutines EmptyCoroutineContext)
+  (:import (java.util TreeSet)
+           (kotlin.coroutines EmptyCoroutineContext)
            (kotlin.jvm.functions Function2)
            (kotlinx.coroutines BuildersKt)
            (org.apache.arrow.memory BufferAllocator)
            (org.apache.arrow.vector.ipc.message ArrowRecordBatch)
-           (xtdb.arrow RelationReader)
+           (xtdb.arrow RelationReader VectorIndirection$Mask)
+           (xtdb.metadata MetadataPredicate)
            (xtdb.segment BufferPoolSegment Segment$Metadata Segment$Page)
            (xtdb.storage BufferPool)
-           (xtdb.table TableSlug)))
+           (xtdb.table TableSlug)
+           (xtdb.trie ArrowHashTrie$Leaf)
+           (xtdb.util Iid)))
 
 (defn- load-page ^RelationReader [^Segment$Page page al]
   (BuildersKt/runBlocking EmptyCoroutineContext/INSTANCE
@@ -53,7 +58,7 @@
       (t/testing "each page's rows replace the last's"
         (util/with-open [al (util/->child-allocator (.getAllocator node) "segment-test")
                          seg (BufferPoolSegment/openSync al bp meta-mgr slug "l00-rc-b00" nil)
-                         seg-meta (.openMetadataSync seg)]
+                         seg-meta (.openMetadataSync seg nil)]
           (let [pages (pages seg-meta)
                 iids (vec (mapcat (fn [^Segment$Page page]
                                     (try
@@ -66,7 +71,7 @@
       (t/testing "loading the page the cell already holds returns the same relation"
         (util/with-open [al (util/->child-allocator (.getAllocator node) "segment-test")
                          seg (BufferPoolSegment/openSync al bp meta-mgr slug "l00-rc-b00" nil)
-                         seg-meta (.openMetadataSync seg)]
+                         seg-meta (.openMetadataSync seg nil)]
           (let [^Segment$Page page (first (pages seg-meta))
                 first-rel (load-page page al)
                 first-iids (rel-iids first-rel)
@@ -79,10 +84,45 @@
         (let [!fail? (atom true)]
           (util/with-open [^BufferAllocator al (util/->child-allocator (.getAllocator node) "segment-test")
                            seg (BufferPoolSegment/openSync al (failing-bp bp !fail?) meta-mgr slug "l00-rc-b00" nil)
-                           seg-meta (.openMetadataSync seg)]
+                           seg-meta (.openMetadataSync seg nil)]
             (let [^Segment$Page page (first (pages seg-meta))]
               (t/is (thrown? Exception (page-iids page al)))
               (t/is (zero? (.getAllocatedMemory al)) "the partly-loaded buffers are released")
               (reset! !fail? false)
               (t/is (seq (page-iids page al)))
               (.close page))))))))
+
+(defn- recording-pred
+  ^MetadataPredicate [!pages]
+  (reify MetadataPredicate
+    (select [this page-meta] (.select this page-meta (VectorIndirection$Mask/all (.getPageCount page-meta))))
+    (select [_ _page-meta pages] (reset! !pages pages) pages)))
+
+(t/deftest a-path-predicate-limits-the-pages-the-metadata-predicate-tests
+  (with-open [node (xtn/start-node {:indexer {:page-limit 16}, :compactor {:threads 0}})]
+    (xt/execute-tx node [(into [:put-docs :docs] (for [i (range 100)] {:xt/id i}))])
+    (tu/flush-block! node)
+
+    (let [db (db/primary-db node)
+          bp (.getBufferPool db)
+          meta-mgr (.getMetadataManager db)
+          slug (TableSlug/of #xt/table docs)
+          iid (util/->iid 42)
+          path-pred (scan/->path-pred (doto (TreeSet. Iid/IID_COMPARATOR) (.add iid)))
+          !pages (atom nil)]
+
+      (util/with-open [al (util/->child-allocator (.getAllocator node) "segment-test")
+                       seg (BufferPoolSegment/openSync al bp meta-mgr slug "l00-rc-b00" (recording-pred !pages))]
+        (let [page-idxs-with-iid (util/with-open [seg-meta (.openMetadataSync seg nil)]
+                                   (t/is (< 1 (.getCardinality ^VectorIndirection$Mask @!pages)))
+                                   (t/is (= (count (pages seg-meta)) (.getCardinality ^VectorIndirection$Mask @!pages))
+                                         "with no path predicate, every page is tested")
+                                   (vec (for [^ArrowHashTrie$Leaf leaf (.getLeaves (.getTrie seg-meta))
+                                              :let [^Segment$Page page (.getPage (.page seg-meta leaf))]
+                                              :when (try
+                                                      (some #(= (vec iid) %) (page-iids page al))
+                                                      (finally (.close page)))]
+                                          (.getDataPageIndex leaf))))]
+
+          (util/with-open [_seg-meta (.openMetadataSync seg path-pred)]
+            (t/is (= page-idxs-with-iid (vec (.toSelection ^VectorIndirection$Mask @!pages))))))))))
