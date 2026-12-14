@@ -184,6 +184,23 @@ class PageSelectionTest {
         )
     }
 
+    @Test
+    fun `a non-matching page that can't affect an emit page is dropped whatever the query projects`() {
+        val pages = listOf(
+            TestPage(0, false, vt3, vt3 + 10, sf3),
+            TestPage(1, true, vt1, vt2, sf2),
+            TestPage(2, false, vt1, vt2, sf3),
+        )
+
+        for (projectsTemporalCols in listOf(false, true)) {
+            assertEquals(
+                setOf(1, 2),
+                select(pages, unboundedQuery, projectsTemporalCols).toSet(),
+                "page 0 is live in the query but disjoint in valid time from the emit page (projectsTemporalCols = $projectsTemporalCols)"
+            )
+        }
+    }
+
     private fun micros(date: String) = Instant.parse("${date}T00:00:00Z").asMicros
 
     private val micros2018 = micros("2018-01-01")

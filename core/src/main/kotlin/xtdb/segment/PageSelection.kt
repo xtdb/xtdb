@@ -1,6 +1,5 @@
 package xtdb.segment
 
-import xtdb.log.proto.TemporalMetadata
 import xtdb.segment.PageSelection.PageClass.*
 import xtdb.segment.Segment.PageMeta
 import xtdb.util.TemporalBounds
@@ -72,9 +71,6 @@ class PageSelection(
      * A row affects an emit row only where it was written no earlier and overlaps it in valid time:
      * it then supersedes the emit row, or bounds its polygon.
      * An erase is the exception, removing the emit row whatever its valid time (#6358).
-     *
-     * Every [MAY_AFFECT] page is kept only if it was written no earlier than the earliest emit row.
-     * Only where the query sees polygon bounds is a page that may not hold an erase also checked against each emit page for valid-time overlap.
      */
     fun <P : PageMeta<*>> select(pages: List<P>): List<P> {
         val emitPages = mutableListOf<P>()
@@ -99,21 +95,27 @@ class PageSelection(
 
         if (emitPages.isEmpty()) return emptyList()
 
-        fun mayAffectAnEmitPage(tm: TemporalMetadata): Boolean {
-            val pageVt = TemporalDimension(tm.minValidFrom, tm.maxValidTo)
-            return emitPages.any {
-                val emitTm = it.temporalMetadata
-                emitTm.minSystemFrom <= tm.maxSystemFrom && pageVt.intersects(emitTm.minValidFrom, emitTm.maxValidTo)
+        return buildList {
+            addAll(emitPages)
+
+            mayAffectPages.filterTo(this) { page ->
+                val tm = page.temporalMetadata
+
+                // Every row here was written before every emit row, so affects none of them - an erase included.
+                if (smallestSystemFrom > tm.maxSystemFrom) return@filterTo false
+                if (tm.mayHoldErase) return@filterTo true
+
+                // Every emit row starts at or after both smallest froms, and no part of a row's polygon lies past its recency in both at once.
+                if (page.recency < smallestValidFrom && page.recency < smallestSystemFrom) return@filterTo false
+
+                // Per emit page rather than against the smallest froms: the emit pages together can span a gap that none of them does.
+                val pageVt = TemporalDimension(tm.minValidFrom, tm.maxValidTo)
+
+                emitPages.any {
+                    val emitTm = it.temporalMetadata
+                    emitTm.minSystemFrom <= tm.maxSystemFrom && pageVt.intersects(emitTm.minValidFrom, emitTm.maxValidTo)
+                }
             }
-        }
-
-        return emitPages + mayAffectPages.filter { page ->
-            val tm = page.temporalMetadata
-
-            smallestSystemFrom <= tm.maxSystemFrom
-                    && (tm.mayHoldErase
-                    || !seesPolygonBounds
-                    || ((page.recency >= smallestValidFrom || page.recency >= smallestSystemFrom) && mayAffectAnEmitPage(tm)))
         }
     }
 }
