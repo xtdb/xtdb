@@ -71,8 +71,8 @@ entity BlockGarbageCollector {
 }
 
 value Awaiter {
-    -- A single suspended caller of awaitNoGarbage. Resolved (or cancelled) by
-    -- the GC loop after a cycle that started at or after the call.
+    -- A single suspended caller of awaitNoGarbage.
+    -- Resolved by the GC loop after a cycle that started at or after the call, or failed with `xtdb.gc/stopped` if the collector stops first.
 }
 
 ------------------------------------------------------------
@@ -109,8 +109,8 @@ rule LeaderOpensBlockGc {
 }
 
 rule LeaderClosesBlockGc {
-    -- Cancels the GC loop. In-flight DELETEs are cancelled; pending awaiters
-    -- have their deferreds cancelled.
+    -- Cancels the GC loop. In-flight DELETEs are cancelled.
+    -- Pending awaiters fail with a Fault, `xtdb.gc/stopped`.
     -- See: indexer/LeaderLogProcessor.kt (close), BlockGarbageCollector.close
     when: lp: db/LogProcessor.mode transitions_to Follower
     requires: block_gc.is_running
@@ -320,8 +320,11 @@ surface BlockGcAdmin {
         -- The flag gates only the auto-signal from finishBlock.
 
     @guarantee CycleAwaiterFairness
-        -- Every awaitNoGarbage caller is resumed (or cancelled) by exactly
-        -- one cycle whose start time post-dates the call.
+        -- Every awaitNoGarbage caller is resumed by exactly one cycle whose start time post-dates the call, or failed with `xtdb.gc/stopped` if the collector stops first.
+
+    @guarantee FailsOnceStopped
+        -- A caller reaching a collector whose loop has stopped fails at once with `xtdb.gc/stopped`.
+        -- So does one reaching a collector whose loop never ran, once the leader has closed it.
 }
 
 -- Black box helpers used in rule expressions (resolved by the implementation,

@@ -80,8 +80,8 @@ entity TrieGarbageCollector {
 }
 
 value Awaiter {
-    -- A single suspended caller of awaitNoGarbage. Resolved (or cancelled) by
-    -- the GC loop after a cycle that started at or after the call.
+    -- A single suspended caller of awaitNoGarbage.
+    -- Resolved by the GC loop after a cycle that started at or after the call, or failed with `xtdb.gc/stopped` if the collector stops first.
 }
 
 ------------------------------------------------------------
@@ -143,9 +143,8 @@ rule LeaderOpensTrieGc {
 }
 
 rule LeaderClosesTrieGc {
-    -- Cancels the GC loop. Any in-flight cycle is cancelled; pending awaiters
-    -- have their deferreds cancelled (their awaitNoGarbage call throws
-    -- CancellationException).
+    -- Cancels the GC loop. Any in-flight cycle is cancelled.
+    -- Pending awaiters fail with a Fault, `xtdb.gc/stopped`.
     --
     -- A chunk whose `TriesDeleted` this term appended but has not yet read back fails with the term, as does one still queued behind it: nothing may be left awaiting a term that has gone, and the symptom of missing one is a hang rather than an error (db.allium: Transition Safety).
     --
@@ -439,9 +438,12 @@ surface TrieGcAdmin {
         -- The flag gates only the auto-signal from finishBlock.
 
     @guarantee CycleAwaiterFairness
-        -- Every caller is resumed (or cancelled) by exactly one cycle whose
-        -- start time post-dates the call. The loop drains pending awaiters
-        -- and signals after each cycle and re-runs if any are present.
+        -- Every caller is resumed by exactly one cycle whose start time post-dates the call, or failed with `xtdb.gc/stopped` if the collector stops first.
+        -- The loop drains pending awaiters and signals after each cycle and re-runs if any are present.
+
+    @guarantee FailsOnceStopped
+        -- A caller reaching a collector whose loop has stopped fails at once with `xtdb.gc/stopped`.
+        -- So does one reaching a collector whose loop never ran, once the leader has closed it.
 }
 
 -- Black box helpers used in rule expressions (resolved by the implementation,

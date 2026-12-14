@@ -14,6 +14,7 @@ import xtdb.catalog.TableCatalog.Companion.tableBlocks
 import xtdb.api.log.ReplicaMessage.OversizedMessage
 import xtdb.storage.BufferPool
 import xtdb.api.DatabaseName
+import xtdb.api.error.Fault
 import xtdb.util.StringUtil.fromLexHex
 import xtdb.util.debug
 import xtdb.util.logger
@@ -49,7 +50,7 @@ class BlockGarbageCollector(
     /** Base for the parallel delete fan-out pools; the loop itself runs on its caller's thread. Sims inject the seeded dispatcher so deletes stay on the simulation's thread. */
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     dbName: DatabaseName,
-) {
+) : AutoCloseable {
 
     // [signal] is fire-and-forget; bursts coalesce into one upcoming cycle.
     private val signalCh = Channel<Unit>(CONFLATED)
@@ -92,32 +93,38 @@ class BlockGarbageCollector(
     suspend fun run(): Unit = coroutineScope {
         LOGGER.debug("Starting BlockGarbageCollector (enabled=$enabled, blocksToKeep=$blocksToKeep)")
 
-        while (isActive) {
-            val pending = mutableListOf<CompletableDeferred<Unit>>()
+        val pending = mutableListOf<CompletableDeferred<Unit>>()
 
-            // Wait for any trigger. Drain both channels each cycle so waiters arriving while
-            // a cycle is running see a cycle that *started* after their suspension — not just
-            // one that finished after it.
-            select {
-                if (enabled) signalCh.onReceive { }
-                awaitCh.onReceive { pending += it }
+        try {
+            while (isActive) {
+                pending.clear()
+
+                // Wait for any trigger. Drain both channels each cycle so waiters arriving while
+                // a cycle is running see a cycle that *started* after their suspension — not just
+                // one that finished after it.
+                select {
+                    if (enabled) signalCh.onReceive { }
+                    awaitCh.onReceive { pending += it }
+                }
+
+                try {
+                    do {
+                        signalCh.tryReceive()
+                        while (true) pending.add(awaitCh.tryReceive().getOrNull() ?: break)
+                        garbageCollectBlocks()
+                    } while (drainTriggers(pending))
+
+                    pending.forEach { it.complete(Unit) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LOGGER.warn(e, "Block garbage collection cycle failed")
+                    pending.forEach { it.completeExceptionally(e) }
+                }
             }
-
-            try {
-                do {
-                    signalCh.tryReceive()
-                    while (true) pending.add(awaitCh.tryReceive().getOrNull() ?: break)
-                    garbageCollectBlocks()
-                } while (drainTriggers(pending))
-
-                pending.forEach { it.complete(Unit) }
-            } catch (e: CancellationException) {
-                pending.forEach { it.cancel() }
-                throw e
-            } catch (e: Exception) {
-                LOGGER.warn(e, "Block garbage collection cycle failed")
-                pending.forEach { it.completeExceptionally(e) }
-            }
+        } finally {
+            awaitCh.cancel()
+            pending.forEach { it.cancel() }
         }
     }
 
@@ -221,19 +228,23 @@ class BlockGarbageCollector(
      * Suspend until a cycle that started at or after this call has run to completion — every
      * waiter sees a cycle whose start post-dated their arrival, even if another waiter joined
      * mid-cycle. Intended for tests and admin pokes; production triggers via [signal].
+     *
+     * Throws a [Fault] (`xtdb.gc/stopped`) if the collector stops, or has been closed, before that cycle completes.
      */
     suspend fun awaitNoGarbage() {
         val deferred = CompletableDeferred<Unit>()
-        awaitCh.send(deferred)
         try {
+            awaitCh.send(deferred)
             deferred.await()
         } catch (e: CancellationException) {
-            // Caller-side cancellation: tell the loop not to bother running a cycle on our behalf.
-            // Idempotent if the deferred was already cancelled (loop shutdown).
-            deferred.cancel(e)
-            throw e
+            currentCoroutineContext().ensureActive()
+            throw Fault("block garbage collector stopped before collecting", "xtdb.gc/stopped", cause = e)
         }
     }
 
     fun awaitNoGarbageBlocking() = runBlocking { awaitNoGarbage() }
+
+    override fun close() {
+        awaitCh.cancel()
+    }
 }

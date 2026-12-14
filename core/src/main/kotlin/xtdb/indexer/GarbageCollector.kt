@@ -29,7 +29,7 @@ internal class GarbageCollector(
 
     // Base for the GCs' delete fan-out; defaults to IO in prod, sims inject the seeded dispatcher.
     gcDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) {
+) : AutoCloseable {
 
     private val bufferPool = partitionStorage.bufferPool
     private val tableCatalog = partitionState.tableCatalog
@@ -135,5 +135,10 @@ internal class GarbageCollector(
     fun awaitNoGarbageBlocking() {
         blockGc.awaitNoGarbageBlocking()
         trieGc.awaitNoGarbageBlocking()
+    }
+
+    override fun close() {
+        blockGc.close()
+        trieGc.close()
     }
 }
