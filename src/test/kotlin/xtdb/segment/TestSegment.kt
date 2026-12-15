@@ -12,25 +12,19 @@ class TestSegment(
     override val sameSystemTimeResolved = true
     override val schema: Schema get() = error("schema")
 
-    inner class Page(val name: String, val pageIdx: Int) : Segment.Page<TestTrie.Leaf>, Segment.PageMeta<TestTrie.Leaf> {
-        override val path get() = error("path")
+    inner class Page(val name: String, val pageIdx: Int, override val path: ByteArray) : Segment.Page<TestTrie.Leaf> {
         override val sameSystemTimeResolved = true
         override suspend fun loadDataPage(al: BufferAllocator) = error("loadDataPage")
         override fun close() { closeLog?.add(this) }
-        override val page: Segment.Page<TestTrie.Leaf> get() = this
         override val temporalMetadata get() = error("temporalMetadata")
         override val recency: RecencyMicros get() = Long.MAX_VALUE
-        override fun testMetadata() = error("testMetadata")
+        override val classification = PageSelection.PageClass.EMIT
     }
 
-    private val pages = HashMap<Int, Page>()
+    override suspend fun openMetadata() = object : Segment.Metadata<TestTrie.Leaf> {
+        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?) =
+            trie.leafRuns(pathPred).map { run -> run.map { leaf -> Page(name, leaf.pageIdx, leaf.path) } }
 
-    override suspend fun openMetadata(pathPred: Predicate<ByteArray>?) = object : Segment.Metadata<TestTrie.Leaf> {
-        override val trie = this@TestSegment.trie
-
-        override fun page(leaf: TestTrie.Leaf) = pages.getOrPut(leaf.pageIdx) { Page(name, leaf.pageIdx) }
-
-        override fun testPage(leaf: TestTrie.Leaf) = error("testPage")
         override fun close() = Unit
     }
 

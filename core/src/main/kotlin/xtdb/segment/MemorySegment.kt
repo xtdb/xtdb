@@ -3,9 +3,7 @@ package xtdb.segment
 import org.apache.arrow.vector.types.pojo.Schema
 import xtdb.arrow.RelationReader
 import xtdb.metadata.UNBOUND_TEMPORAL_METADATA
-import xtdb.segment.Segment.PageMeta
-import xtdb.segment.Segment.PageMeta.Companion.pageMeta
-import xtdb.trie.HashTrie
+import xtdb.segment.PageSelection.PageClass
 import xtdb.trie.MemoryHashTrie
 import java.util.function.Predicate
 
@@ -16,24 +14,19 @@ class MemorySegment(val trie: MemoryHashTrie, val rel: RelationReader) : Segment
     override val schema: Schema get() = rel.schema
 
     inner class Metadata : Segment.Metadata<MemoryHashTrie.Leaf> {
-        override val trie: HashTrie<MemoryHashTrie.Leaf> get() = this@MemorySegment.trie
-
-        private val pages = HashMap<MemoryHashTrie.Leaf, PageMeta<MemoryHashTrie.Leaf>>()
-
-        override fun page(leaf: MemoryHashTrie.Leaf) =
-            pages.getOrPut(leaf) {
-                pageMeta(
-                    Segment.Page.page(leaf.path, sameSystemTimeResolved) { rel.select(leaf.mergeSort(this@MemorySegment.trie)) },
-                    this, leaf, UNBOUND_TEMPORAL_METADATA, recency = Long.MAX_VALUE
-                )
+        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Segment.Page<MemoryHashTrie.Leaf>>> =
+            trie.leafRuns(pathPred).map { run ->
+                run.map { leaf ->
+                    Segment.Page.page<MemoryHashTrie.Leaf>(leaf.path, sameSystemTimeResolved, UNBOUND_TEMPORAL_METADATA, Long.MAX_VALUE, PageClass.EMIT) {
+                        rel.select(leaf.mergeSort(trie))
+                    }
+                }
             }
-
-        override fun testPage(leaf: MemoryHashTrie.Leaf) = true
 
         override fun close() = Unit
     }
 
-    override suspend fun openMetadata(pathPred: Predicate<ByteArray>?): Metadata = Metadata()
+    override suspend fun openMetadata(): Metadata = Metadata()
 
     override fun close() = rel.close()
 }

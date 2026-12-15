@@ -1,5 +1,6 @@
 package xtdb.segment
 
+import org.apache.arrow.memory.BufferAllocator
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import xtdb.log.proto.TemporalMetadata
@@ -13,21 +14,27 @@ class PageSelectionTest {
 
     private class TestPage(
         val id: Int,
-        contentMatches: Boolean,
+        val contentMatches: Boolean,
         minValidFrom: Long, maxValidTo: Long,
         minSystemFrom: Long = minValidFrom, maxSystemFrom: Long = minSystemFrom,
-        override val recency: Long = Long.MAX_VALUE,
-        private val testMetadata: () -> Boolean = { contentMatches },
-    ) : Segment.PageMeta<Unit> {
-        override val page get() = error("no data page")
-
-        override val temporalMetadata: TemporalMetadata =
+        val recency: Long = Long.MAX_VALUE,
+    ) {
+        val temporalMetadata: TemporalMetadata =
             TemporalMetadata.newBuilder()
                 .setMinValidFrom(minValidFrom).setMaxValidTo(maxValidTo)
                 .setMinSystemFrom(minSystemFrom).setMaxSystemFrom(maxSystemFrom)
                 .build()
 
-        override fun testMetadata() = testMetadata.invoke()
+        fun classifyBy(selection: PageSelection) = selection.classify(temporalMetadata, recency, contentMatches)
+    }
+
+    private class ClassifiedPage(val page: TestPage, override val classification: PageSelection.PageClass) : Segment.Page<Unit> {
+        override val path get() = error("path")
+        override val sameSystemTimeResolved get() = error("sameSystemTimeResolved")
+        override val temporalMetadata get() = page.temporalMetadata
+        override val recency get() = page.recency
+        override suspend fun loadDataPage(al: BufferAllocator) = error("loadDataPage")
+        override fun close() = Unit
     }
 
     private fun bounds(vfMin: Long, vtMax: Long, sfMin: Long = vfMin, stMax: Long = Long.MAX_VALUE) =
@@ -36,7 +43,10 @@ class PageSelectionTest {
     private fun select(
         pages: List<TestPage>, queryBounds: TemporalBounds,
         projectsTemporalCols: Boolean, clampValidTime: Boolean = false,
-    ) = PageSelection(queryBounds, projectsTemporalCols, clampValidTime).select(pages).map { it.id }
+    ): List<Int> {
+        val selection = PageSelection(queryBounds, projectsTemporalCols, clampValidTime)
+        return selection.select(pages.mapNotNull { page -> page.classifyBy(selection)?.let { ClassifiedPage(page, it) } }).map { it.page.id }
+    }
 
     private val sf1 = 20200L
     private val sf2 = 20210L
@@ -384,7 +394,7 @@ class PageSelectionTest {
     private val classifyQuery = TemporalBounds(TemporalDimension(10, 20), TemporalDimension(10, 20))
 
     private fun classify(page: TestPage, projectsTemporalCols: Boolean = false, clampValidTime: Boolean = false) =
-        PageSelection(classifyQuery, projectsTemporalCols, clampValidTime).classify(page)
+        page.classifyBy(PageSelection(classifyQuery, projectsTemporalCols, clampValidTime))
 
     @Test
     fun `a temporally live page whose content matches is emitted`() {
@@ -397,17 +407,19 @@ class PageSelectionTest {
     }
 
     @Test
-    fun `the content predicate isn't evaluated on a temporally disjoint page`() {
-        val page = TestPage(0, true, 25, 30, 0, testMetadata = { error("content predicate evaluated") })
-        assertEquals(MAY_AFFECT, classify(page, projectsTemporalCols = true))
-        assertEquals(IRRELEVANT, classify(page, projectsTemporalCols = false))
+    fun `a temporally disjoint page is classed the same whatever its content`() {
+        for (contentMatches in listOf(true, false)) {
+            val page = TestPage(0, contentMatches, 25, 30, 0)
+            assertEquals(MAY_AFFECT, classify(page, projectsTemporalCols = true))
+            assertNull(classify(page, projectsTemporalCols = false))
+        }
     }
 
     @Test
     fun `a page no newer than the query's earliest bound isn't classed as emit`() {
         assertEquals(MAY_AFFECT, classify(TestPage(0, true, 0, Long.MAX_VALUE, 0, recency = 10), projectsTemporalCols = true))
         assertEquals(EMIT, classify(TestPage(0, true, 0, Long.MAX_VALUE, 0, recency = 11), projectsTemporalCols = true))
-        assertEquals(IRRELEVANT, classify(TestPage(0, true, 0, Long.MAX_VALUE, 0, recency = 10), projectsTemporalCols = false))
+        assertNull(classify(TestPage(0, true, 0, Long.MAX_VALUE, 0, recency = 10), projectsTemporalCols = false))
     }
 
     @Test
@@ -422,8 +434,8 @@ class PageSelectionTest {
     fun `a page outside the query overlapping it in system time matters only where the query sees polygon bounds`() {
         for (page in listOf(TestPage(0, true, 25, 30, 0), TestPage(0, true, 25, 30, 15))) {
             assertEquals(MAY_AFFECT, classify(page, projectsTemporalCols = true))
-            assertEquals(IRRELEVANT, classify(page, projectsTemporalCols = true, clampValidTime = true))
-            assertEquals(IRRELEVANT, classify(page, projectsTemporalCols = false))
+            assertNull(classify(page, projectsTemporalCols = true, clampValidTime = true))
+            assertNull(classify(page, projectsTemporalCols = false))
         }
     }
 
@@ -433,7 +445,7 @@ class PageSelectionTest {
             assertEquals(
                 MAY_AFFECT, classify(TestPage(0, true, Long.MIN_VALUE, Long.MAX_VALUE, 20), projectsTemporalCols, clampValidTime)
             )
-            assertEquals(IRRELEVANT, classify(TestPage(0, true, 0, 30, 20), projectsTemporalCols, clampValidTime))
+            assertNull(classify(TestPage(0, true, 0, 30, 20), projectsTemporalCols, clampValidTime))
         }
     }
 }

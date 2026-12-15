@@ -143,7 +143,7 @@ class MergePlannerPropertyTest {
     }
 
     private suspend fun Case.plan(): List<MergeTask> =
-        MergePlanner.plan(segs.map { it.segment() }, pathPred.pred) { pages -> pageFilter.filter(pages) { it.page.id() } }
+        MergePlanner.plan(segs.map { it.segment() }, pathPred.pred, classifier = null) { pages -> pageFilter.filter(pages) { it.id() } }
 
     private fun List<MergeTask>.merges() = withIndex().mapNotNull { (idx, task) -> (task as? Merge)?.let { IndexedValue(idx, it) } }
 

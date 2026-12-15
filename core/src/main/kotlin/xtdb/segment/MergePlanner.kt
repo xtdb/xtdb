@@ -7,9 +7,7 @@ import xtdb.segment.MergePlanner.RangeRelation.BEFORE
 import xtdb.segment.MergePlanner.RangeRelation.CONTAINS
 import xtdb.segment.MergeTask.Merge
 import xtdb.segment.MergeTask.Yield
-import xtdb.segment.Segment.PageMeta
 import xtdb.trie.DEFAULT_LEVEL_WIDTH
-import xtdb.trie.HashTrie
 import xtdb.util.safeMap
 import xtdb.util.useAll
 import java.util.Arrays
@@ -21,27 +19,8 @@ import kotlin.math.max
 object MergePlanner {
     private const val LAST_BUCKET = (DEFAULT_LEVEL_WIDTH - 1).toByte()
 
-    private class Leaf<L>(val path: ByteArray, val segIdx: Int, val trieOrder: Int, val segMeta: Segment.Metadata<L>, val leaf: L) {
-        val pageMeta get() = segMeta.page(leaf)
-    }
-
-    private fun <L> Segment.Metadata<L>.leaves(segIdx: Int, pathPred: Predicate<ByteArray>?): List<Leaf<L>> {
-        val leaves = mutableListOf<Leaf<L>>()
-
-        fun visit(node: HashTrie.Node<L>) {
-            if (node !is HashTrie.RecencyBranch && pathPred != null && !pathPred.test(node.path)) return
-
-            when (node) {
-                is HashTrie.IidBranch -> node.hashChildren.forEach { child -> child?.let { visit(it) } }
-                is HashTrie.RecencyBranch -> node.buckets.forEach { visit(it.node) }
-                is HashTrie.Leaf ->
-                    @Suppress("UNCHECKED_CAST")
-                    leaves += Leaf(node.path, segIdx, leaves.size, this, node as L)
-            }
-        }
-
-        trie.rootNode?.let { visit(it) }
-        return leaves
+    private class Leaf(val page: Segment.Page<*>, val segIdx: Int, val segOrder: Int) {
+        val path get() = page.path
     }
 
     private enum class RangeRelation {
@@ -83,15 +62,16 @@ object MergePlanner {
      */
     @FunctionalInterface
     fun interface PagesFilter {
-        fun filterPages(pages: List<PageMeta<*>>): List<PageMeta<*>>?
+        fun filterPages(pages: List<Segment.Page<*>>): List<Segment.Page<*>>?
     }
 
     @JvmStatic
     fun planSync(
         segments: List<Segment<*>>,
         pathPred: Predicate<ByteArray>?,
+        classifier: PageClassifier?,
         filterPages: PagesFilter = PagesFilter { it }
-    ) = runBlocking { plan(segments, pathPred, filterPages) }
+    ) = runBlocking { plan(segments, pathPred, classifier, filterPages) }
 
     /**
      * The merges of the segments' pages in IID order, with a [Yield] of each merged page once the sweep passes its leaf's range.
@@ -99,10 +79,12 @@ object MergePlanner {
      *
      * @param pathPred MUST reject every path beneath one it rejects, and accept a child of every path it accepts.
      *   It drops the leaves and merges at the paths it rejects, so a merge's path may be shallower than if those leaves were there - its pages are the same.
+     * @param classifier passed to each segment's [Segment.Metadata.pages]; a page it classes null is dropped as a rejected leaf is.
      */
     suspend fun plan(
         segments: List<Segment<*>>,
         pathPred: Predicate<ByteArray>?,
+        classifier: PageClassifier?,
         filterPages: PagesFilter = PagesFilter { it }
     ): List<MergeTask> =
         segments
@@ -111,22 +93,24 @@ object MergePlanner {
                 if (part == null || pathPred == null) true
                 else pathPred.test(part)
             }
-            .safeMap { it.openMetadata(pathPred) }.useAll { segMetas ->
+            .safeMap { it.openMetadata() }.useAll { segMetas ->
                 val leaves = segMetas
-                    .flatMapIndexed { segIdx, segMeta -> segMeta.leaves(segIdx, pathPred) }
+                    .flatMapIndexed { segIdx, segMeta ->
+                        segMeta.pages(pathPred, classifier).flatten().mapIndexed { segOrder, page -> Leaf(page, segIdx, segOrder) }
+                    }
                     .sortedWith { a, b -> Arrays.compare(a.path, b.path) }
 
                 val tasks = mutableListOf<MergeTask>()
                 val mergedPages = Collections.newSetFromMap(IdentityHashMap<Segment.Page<*>, Boolean>())
-                val covering = mutableListOf<Leaf<*>>()
+                val covering = mutableListOf<Leaf>()
                 var nextIdx = 0
                 var point: ByteArray? = ByteArray(0)
 
-                fun yieldMerged(passed: List<Leaf<*>>) {
+                fun yieldMerged(passed: List<Leaf>) {
                     passed.groupBy { it.path.toList() }.entries
                         .sortedByDescending { it.key.size }
                         .forEach { (_, atPath) ->
-                            atPath.map { it.pageMeta.page }
+                            atPath.map { it.page }
                                 .filter { it in mergedPages }
                                 .takeIf { it.isNotEmpty() }
                                 ?.let { tasks += Yield(it) }
@@ -162,9 +146,8 @@ object MergePlanner {
                     while (upcoming != null && path.isStrictPrefixOf(upcoming.path)) path += 0
 
                     if (pathPred == null || pathPred.test(path)) {
-                        filterPages.filterPages(covering.sortedWith(compareBy({ it.segIdx }, { it.trieOrder })).map { it.pageMeta })
+                        filterPages.filterPages(covering.sortedWith(compareBy({ it.segIdx }, { it.segOrder })).map { it.page })
                             ?.takeIf { it.isNotEmpty() }
-                            ?.map { it.page }
                             ?.let { pages ->
                                 tasks += Merge(path, pages)
                                 mergedPages += pages

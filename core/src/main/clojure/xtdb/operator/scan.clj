@@ -26,7 +26,7 @@
            (xtdb.database PartitionStorage)
            (xtdb.metadata MetadataPredicate)
            (xtdb.operator SelectionSpec$Factory)
-           (xtdb.operator.scan MultiIidSelector ScanCursor ScanMetrics SingleIidSelector)
+           (xtdb.operator.scan MultiIidSelector ScanCursor ScanMetrics ScanPageClassifier SingleIidSelector)
            (xtdb.query IQuerySource$QueryDatabase)
            (xtdb.segment BufferPoolSegment MergePlanner PageSelection)
            xtdb.api.TableRef
@@ -197,6 +197,7 @@
       (let [page-selection (PageSelection. temporal-bounds
                                            (boolean (some #{"_valid_from" "_valid_to" "_system_from" "_system_to"} col-names))
                                            (boolean (:clamp-valid-time? scan-opts)))
+            page-classifier (ScanPageClassifier. page-selection metadata-pred metrics)
             current-tries (cat/current-tries (.trieTableState snapshot table))
             filtered-tries (cat/filter-tries current-tries page-selection)]
 
@@ -206,7 +207,7 @@
 
         (let [slug (.slug snapshot table)]
           (doseq [{:keys [^String trie-key]} filtered-tries]
-            (.add !segments (BufferPoolSegment/openSync allocator buffer-pool metadata-mgr slug trie-key metadata-pred))))
+            (.add !segments (BufferPoolSegment/openSync allocator buffer-pool metadata-mgr slug trie-key))))
 
         (let [live-segments (for [^TableSnapshot live-table-snap (.table snapshot table)]
                               (.getSegment live-table-snap))
@@ -216,7 +217,7 @@
                                          (long (- (count pages) (count survivors)))
                                          (long (count survivors)))
                               survivors))
-              merge-tasks (MergePlanner/planSync (into (vec !segments) live-segments) (->path-pred iid-set) count-pages)]
+              merge-tasks (MergePlanner/planSync (into (vec !segments) live-segments) (->path-pred iid-set) page-classifier count-pages)]
 
           (ScanCursor. allocator (vec col-names) col-preds
                        temporal-bounds (boolean (:clamp-valid-time? scan-opts))

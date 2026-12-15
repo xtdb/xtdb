@@ -50,7 +50,7 @@ class MergePlannerTest {
             val log = seg("log", l(0))
             val log2 = seg("log2", b(null, null, l(0), l(1)))
 
-            MergePlanner.plan(listOf(t1, log, log2), null).render()
+            MergePlanner.plan(listOf(t1, log, log2), null, classifier = null).render()
                 .shouldBe(
                     listOf(
                         path(0, 0).pages("log" page 0),
@@ -75,7 +75,7 @@ class MergePlannerTest {
                 )
             )
 
-            MergePlanner.plan(listOf(t1, t2), null).render()
+            MergePlanner.plan(listOf(t1, t2), null, classifier = null).render()
                 .shouldBe(
                     listOf(
                         path(0, 0).pages("t2" page 0),
@@ -110,7 +110,7 @@ class MergePlannerTest {
         val a = seg("a", b(null, l(0), null, null))
         val b = seg("b", b(null, b(null, null, b(null, null, null, l(0)), null), null, null))
 
-        MergePlanner.plan(listOf(a, b), null).render()
+        MergePlanner.plan(listOf(a, b), null, classifier = null).render()
             .shouldBe(
                 listOf(
                     path(1, 0).pages("a" page 0),
@@ -147,7 +147,7 @@ class MergePlannerTest {
         val a = seg("a", r(b(l(0), l(1), null, null), l(2)))
         val root = seg("root", l(0))
 
-        MergePlanner.plan(listOf(a, root), null).render()
+        MergePlanner.plan(listOf(a, root), null, classifier = null).render()
             .shouldBe(
                 listOf(
                     path(0).pages("a" page 0, "a" page 2, "root" page 0),
@@ -163,7 +163,7 @@ class MergePlannerTest {
         val root = seg("root", l(0))
         val part = partSeg("part", listOf(1, 2), b(null, null, null, l(0)))
 
-        MergePlanner.plan(listOf(root, part), null).render()
+        MergePlanner.plan(listOf(root, part), null, classifier = null).render()
             .shouldBe(
                 listOf(
                     path(0).pages("root" page 0),
@@ -186,7 +186,7 @@ class MergePlannerTest {
         val t1 = seg("t1", b(l(0), null, b(l(1), l(2), null, null), null))
         val asked = mutableListOf<List<Byte>>()
 
-        MergePlanner.plan(listOf(root, t1), { path -> asked += path.toList(); path.firstOrNull() != 2.toByte() }).render()
+        MergePlanner.plan(listOf(root, t1), { path -> asked += path.toList(); path.firstOrNull() != 2.toByte() }, classifier = null).render()
             .shouldBe(
                 listOf(
                     path(0).pages("root" page 0, "t1" page 0),
@@ -205,7 +205,7 @@ class MergePlannerTest {
         val iids = listOf(byteArrayOf(0, 1, 2, 3, 0, 1, 2, 3), byteArrayOf(1, 3, 2, 1, 0, 0, 3, 2))
         val pathPred = Predicate<ByteArray> { path -> iids.any { it.size >= path.size && path.indices.all { i -> it[i] == path[i] } } }
 
-        MergePlanner.plan(listOf(root, t1), pathPred).render()
+        MergePlanner.plan(listOf(root, t1), pathPred, classifier = null).render()
             .shouldBe(listOf(path().pages("root" page 0)))
     }
 
@@ -218,7 +218,7 @@ class MergePlannerTest {
         val pathPred = Predicate<ByteArray> { path -> iids.any { it.size >= path.size && path.indices.all { i -> it[i] == path[i] } } }
         val filterCalls = mutableListOf<List<String>>()
 
-        MergePlanner.plan(listOf(root, t1, t2), pathPred) { pages -> filterCalls += pages.map { it.page.render() }; pages }.render()
+        MergePlanner.plan(listOf(root, t1, t2), pathPred, classifier = null) { pages -> filterCalls += pages.map { it.render() }; pages }.render()
             .shouldBe(
                 listOf(
                     path(0, 0).pages("root" page 0, "t1" page 0),
@@ -235,7 +235,7 @@ class MergePlannerTest {
         val outer = partSeg("outer", listOf(1), b(null, null, null, b(null, null, null, l(0))))
         val inner = partSeg("inner", listOf(1, 2), b(l(0), b(l(1), null, null, null), null, null))
 
-        MergePlanner.plan(listOf(root, outer, inner), null).renderWithYields()
+        MergePlanner.plan(listOf(root, outer, inner), null, classifier = null).renderWithYields()
             .shouldBe(
                 listOf(
                     "merge [0] [root/0]",
@@ -272,7 +272,7 @@ class MergePlannerTest {
         val root = seg("root", l(0))
         val off = seg("off", b(b(l(0), null, null, null), null, null, null))
 
-        MergePlanner.plan(listOf(root, off), partPred(1, 2)).render()
+        MergePlanner.plan(listOf(root, off), partPred(1, 2), classifier = null).render()
             .shouldBe(listOf(path().pages("root" page 0)))
     }
 
@@ -282,7 +282,7 @@ class MergePlannerTest {
         val off = seg("off", b(b(l(0), null, null, null), null, null, null))
         val part = partSeg("part", listOf(1, 2), b(null, l(0), null, null))
 
-        MergePlanner.plan(listOf(root, off, part), partPred(1, 2)).render()
+        MergePlanner.plan(listOf(root, off, part), partPred(1, 2), classifier = null).render()
             .shouldBe(
                 listOf(
                     path(1, 2, 0).pages("root" page 0),
@@ -299,12 +299,12 @@ class MergePlannerTest {
         val log = seg("log", l(0))
         val filterCalls = mutableListOf<List<String>>()
 
-        MergePlanner.plan(listOf(t1, log), null) { pages ->
-            val rendered = pages.map { it.page.render() }
+        MergePlanner.plan(listOf(t1, log), null, classifier = null) { pages ->
+            val rendered = pages.map { it.render() }
             filterCalls += rendered
             when {
                 "t1/0" in rendered -> null
-                "t1/1" in rendered -> pages.filter { it.page.render() != "log/0" }
+                "t1/1" in rendered -> pages.filter { it.render() != "log/0" }
                 "t1/2" in rendered -> emptyList()
                 else -> pages
             }
@@ -327,7 +327,7 @@ class MergePlannerTest {
         val t1 = seg("t1", b(b(null, l(0), null, l(1)), l(2), null, l(3)), closeLog)
         val log = seg("log", l(0), closeLog)
 
-        MergePlanner.plan(listOf(t1, log), null).renderWithYields(closeLog)
+        MergePlanner.plan(listOf(t1, log), null, classifier = null).renderWithYields(closeLog)
             .shouldBe(
                 listOf(
                     ByteArrayList.from(0, 0),
@@ -359,7 +359,7 @@ class MergePlannerTest {
             }
         }
 
-        MergePlanner.plan(listOf(t1, t2), null, dropT1Page0AfterT2Page0).renderWithYields(closeLog)
+        MergePlanner.plan(listOf(t1, t2), null, classifier = null, filterPages = dropT1Page0AfterT2Page0).renderWithYields(closeLog)
             .shouldBe(
                 listOf(
                     ByteArrayList.from(0, 0),
@@ -387,7 +387,7 @@ class MergePlannerTest {
             pages.filterNot { it is TestSegment.Page && it.name == "log" }
         }
 
-        MergePlanner.plan(listOf(t1, log), null, dropLog).renderWithYields(closeLog)
+        MergePlanner.plan(listOf(t1, log), null, classifier = null, filterPages = dropLog).renderWithYields(closeLog)
             .shouldBe(
                 listOf(
                     ByteArrayList.from(0),
@@ -400,14 +400,14 @@ class MergePlannerTest {
 
     @Test
     fun `a plan with no merges is empty`() = runTest {
-        MergePlanner.plan(emptyList(), null).shouldBe(emptyList())
-        MergePlanner.plan(listOf(seg("t1", b(l(0), l(1), null, null))), { it.isEmpty() }).shouldBe(emptyList())
+        MergePlanner.plan(emptyList(), null, classifier = null).shouldBe(emptyList())
+        MergePlanner.plan(listOf(seg("t1", b(l(0), l(1), null, null))), { it.isEmpty() }, classifier = null).shouldBe(emptyList())
     }
 
     @Test
     fun `a leaf past the last bucket fails the plan rather than joining no merge`() = runTest {
         val outOfRange = seg("t1", b(b(null, null, null, l(0), l(1)), l(2)))
 
-        shouldThrow<Fault> { MergePlanner.plan(listOf(outOfRange), null) }
+        shouldThrow<Fault> { MergePlanner.plan(listOf(outOfRange), null, classifier = null) }
     }
 }

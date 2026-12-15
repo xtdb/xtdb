@@ -1114,3 +1114,21 @@
                       (filter #(= :scan (:op %)))
                       first :attributes :scan-pages-pruned))
             "the v = 2 version lies between the v = 1 versions, overlapping neither"))))
+
+(t/deftest a-page-outside-the-query-s-valid-time-counts-as-pruned
+  (with-open [node (xtn/start-node {:indexer {:page-limit 16}, :compactor {:threads 0}})]
+    (xt/execute-tx node [(into [:put-docs {:into :docs, :valid-from #inst "2020-01-01", :valid-to #inst "2021-01-01"}]
+                               (for [i (range 100)] {:xt/id i}))
+                         [:put-docs {:into :docs, :valid-from #inst "2030-01-01"} {:xt/id 100}]])
+    (tu/flush-block! node)
+
+    (letfn [(scan-attrs [sql]
+              (->> (xt/q node (str "EXPLAIN ANALYZE " sql))
+                   (filter #(= :scan (:op %)))
+                   first :attributes))]
+      (let [page-count (:scan-pages-used (scan-attrs "SELECT _id FROM docs FOR ALL VALID_TIME"))]
+        (t/is (< 1 page-count))
+        (t/is (= {:scan-pages-pruned (dec page-count), :scan-pages-used 1}
+                 (-> (scan-attrs "SELECT _id FROM docs FOR VALID_TIME AS OF TIMESTAMP '2030-06-01Z'")
+                     (select-keys [:scan-pages-pruned :scan-pages-used])))
+              "only the 2030 version's page overlaps the query")))))

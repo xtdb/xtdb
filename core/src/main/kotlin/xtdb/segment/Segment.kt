@@ -5,8 +5,7 @@ import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.Schema
 import xtdb.arrow.RelationReader
 import xtdb.log.proto.TemporalMetadata
-import xtdb.segment.Segment.Page.Companion.page
-import xtdb.trie.HashTrie
+import xtdb.segment.PageSelection.PageClass
 import xtdb.trie.RecencyMicros
 import java.util.function.Predicate
 
@@ -21,28 +20,32 @@ interface Segment<L> : AutoCloseable {
      */
     val sameSystemTimeResolved: Boolean
 
-    fun openMetadataSync(pathPred: Predicate<ByteArray>?): Metadata<L> = runBlocking { openMetadata(pathPred) }
+    fun openMetadataSync(): Metadata<L> = runBlocking { openMetadata() }
 
-    /**
-     * @param pathPred where given, the metadata is asked only about leaves whose path, and each of their ancestors' paths, it admits;
-     *   where null, it may be asked about any leaf.
-     */
-    suspend fun openMetadata(pathPred: Predicate<ByteArray>?): Metadata<L>
+    suspend fun openMetadata(): Metadata<L>
 
     interface Metadata<L> : AutoCloseable {
-        val trie: HashTrie<L>
-
-        fun page(leaf: L): PageMeta<L>
-        fun testPage(leaf: L): Boolean
+        /**
+         * This segment's pages, one run per recency cell - a single run where the segment has none - each run in IID path order.
+         * A run holds the pages whose path, and each of their ancestors' paths, [pathPred] accepts, and that [classifier] classes non-null; no run is empty.
+         *
+         * Each call makes new pages.
+         *
+         * @param classifier called at most once, with the pages under [pathPred]; null to take every page as [PageClass.EMIT], as compaction does.
+         *   A segment MAY take every page as [PageClass.EMIT] without calling it, as one with no content metadata to give it does.
+         */
+        fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Page<L>>>
     }
 
-    interface Page<L> : AutoCloseable {
+    interface Page<L> : PageBounds, AutoCloseable {
         /**
          * The IID path of the trie leaf this page holds - every row's IID starts with it.
          */
         val path: ByteArray
 
         val sameSystemTimeResolved: Boolean
+
+        val classification: PageClass
 
         /**
          * A segment may load several of its pages into one relation,
@@ -60,38 +63,19 @@ interface Segment<L> : AutoCloseable {
             /**
              * A page that doesn't own what it loads, so [close] does nothing.
              */
-            fun <L> page(path: ByteArray, sameSystemTimeResolved: Boolean, load: suspend (BufferAllocator) -> RelationReader) =
+            fun <L> page(
+                path: ByteArray, sameSystemTimeResolved: Boolean,
+                temporalMetadata: TemporalMetadata, recency: RecencyMicros, classification: PageClass,
+                load: suspend (BufferAllocator) -> RelationReader
+            ) =
                 object : Page<L> {
                     override val path = path
                     override val sameSystemTimeResolved = sameSystemTimeResolved
+                    override val temporalMetadata = temporalMetadata
+                    override val recency = recency
+                    override val classification = classification
                     override suspend fun loadDataPage(al: BufferAllocator) = load(al)
                     override fun close() = Unit
-                }
-        }
-    }
-
-    interface PageMeta<L> {
-        /**
-         * The same page for the same leaf, for the lifetime of the segment —
-         * the merge planner closes a page after the last task that includes it.
-         */
-        val page: Page<L>
-        val temporalMetadata: TemporalMetadata
-        val recency: RecencyMicros
-
-        fun testMetadata(): Boolean
-
-        companion object {
-            fun <L> pageMeta(page: Page<L>, meta: Metadata<L>, leaf: L, temporalMetadata: TemporalMetadata, recency: RecencyMicros) =
-                object : PageMeta<L> {
-                    override val page get() = page
-                    override val temporalMetadata get() = temporalMetadata
-                    override val recency get() = recency
-
-                    private var testMetadata: Boolean? = null
-
-                    override fun testMetadata() =
-                        testMetadata ?: meta.testPage(leaf).also { testMetadata = it }
                 }
         }
     }
