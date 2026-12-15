@@ -5,8 +5,10 @@ import org.apache.arrow.vector.types.pojo.Schema
 import xtdb.trie.RecencyMicros
 import java.util.function.Predicate
 
-class TestSegment(val name: String, val trie: TestTrie, private val closeLog: MutableList<Page>? = null) : Segment<TestTrie.Leaf> {
-    override val part = null
+class TestSegment(
+    val name: String, val trie: TestTrie,
+    private val closeLog: MutableList<Page>? = null, override val part: ByteArray? = null
+) : Segment<TestTrie.Leaf> {
     override val sameSystemTimeResolved = true
     override val schema: Schema get() = error("schema")
 
