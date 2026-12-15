@@ -197,6 +197,9 @@ internal class LeaderLogProcessorTest : LeaderTermTest() {
 
     private fun record(msgId: Long, msg: ReplicaMessage) = Log.Record(0, msgId, Instant.now(), msg)
 
+    private suspend fun LeaderLogProcessor.applyReplicaMessage(record: Log.Record<ReplicaMessage>) =
+        withRunningTerm { it.applyReplicaMessage(record) }
+
     @Test
     fun `a record that fails to apply is named in the error that stops ingestion`() = runTest {
         val watchers = Watchers(latestTxId = -1, latestSourceMsgId = -1)

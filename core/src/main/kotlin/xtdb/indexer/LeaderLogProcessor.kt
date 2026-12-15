@@ -151,134 +151,141 @@ internal class LeaderLogProcessor(
         }
     }
 
-    suspend fun applyReplicaMessage(record: Log.Record<ReplicaMessage>) {
-        blockCutter.pendingBlock?.let { pending ->
-            val msg = record.message
-
-            if (msg is ReplicaMessage.BlockUploaded && blockCutter.closes(msg)) {
-                val held = blockCutter.closeBlock(msg, record.logTimestamp)
-                watchers.notifyApplied(msg.latestProcessedMsgId)
-                gc.signal()
-                srcLogProc.blockUploaded()
-                held.bufferedRecords.forEach { applyReplicaMessage(it) }
-            } else {
-                pending += record
-            }
-
-            return
-        }
-
-        try {
-            applyRecord(record)
-        } catch (e: Throwable) {
-            if (e.isShutdownSignal) throw e
-            throw IngestionStoppedException(record.msgId, e)
-        }
-    }
-
-    private suspend fun applyRecord(record: Log.Record<ReplicaMessage>) {
-        when (val msg = record.message) {
-            is ReplicaMessage.ResolvedTx -> {
-                // Ahead of the tx itself, so a caller that submitted an attach can use the database as
-                // soon as its transaction returns — and once, whichever way the tx below is applied.
-                // Nothing to guard on `committed`: a refused dbOp resolves to an abort carrying no dbOp.
-                applyDbOp(msg.dbOp)
-
-                // Below this term: a previous leader's, replayed from the block this term inherited, so never resolved here.
-                if (msg.termId < leaderTerm) {
-                    applyResolvedTx(msg)
-                } else {
-                    val head = txResolver.removeHead()
-                        ?: throw readBackMismatch(record, msg, resolvedTxId = null)
-
-                    head.use { tx ->
-                        if (tx.txKey.txId != msg.txId)
-                            throw readBackMismatch(record, msg, tx.txKey.txId)
-                                .also { tx.pending?.completeExceptionally(it) }
-
-                        applyResolvedTx(tx)
-                    }
-                }
-            }
-
-            is ReplicaMessage.TriesAdded -> {
-                if (msg.storageVersion == Storage.VERSION && msg.storageEpoch == bufferPool.epoch)
-                    partitionState.addTries(msg.tries, record.logTimestamp)
-
-                // Below the guard, not above it: the compactor awaits this watermark and then
-                // recalculates jobs off the catalog, so notifying first would have it re-select the
-                // job it has just published.
-                watchers.notifyApplied(msg.sourceMsgId)
-            }
-
-            is BlockBoundary -> {
-                // Produce only: the catalog refresh, the index roll, the source watermark and the
-                // resolution resume all wait for the `BlockUploaded` this appends to come back.
-                blockCutter.upload(PendingBlock(record.msgId, msg))
-            }
-
-            // Unreachable: this term's own upload is matched against the block it holds, a lower term's
-            // is fenced, and a higher term's resigns the term before it gets here.
-            is ReplicaMessage.BlockUploaded ->
-                error(
-                    "[$dbName] BlockUploaded b${msg.blockIndex.asLexHex} at ${record.msgId} " +
-                            "reached apply with no block in flight"
-                )
-
-            is ReplicaMessage.NoOp -> watchers.notifyApplied(msg.srcMsgId)
-
-            is ReplicaMessage.TriesDeleted -> gc.triesDeleted(msg)
-
-            is ReplicaMessage.OversizedMessage -> error(
-                "[$dbName] OversizedMessage at ${record.msgId} reached apply unresolved (payload=${msg.path})"
-            )
-        }
-    }
-
-    // ---- resolution ----
-
     /**
      * Run the term until it ends, fail everything staged on it, and raise the fault that stopped it.
      *
      * A resignation is not among those faults: it arrives as a cancellation of this term's job, from the
      * replica tail that read the superseding record.
      */
-    suspend fun runTerm(replicaMsgs: ReceiveChannel<ReplicaApply>, afterSourceMessageId: MessageId) {
-        coroutineScope {
+    suspend fun runTerm(replicaMsgs: ReceiveChannel<ReplicaApply>, afterSourceMessageId: MessageId) =
+        withRunningTerm { it.run(replicaMsgs, afterSourceMessageId) }
+
+    internal suspend fun <R> withRunningTerm(block: suspend (RunningTerm) -> R): R =
+        block(RunningTerm(gc, extSrcProc))
+
+    inner class RunningTerm(private val gc: GarbageCollector, private val extSrcProc: ExternalSourceProcessor?) {
+
+        suspend fun applyReplicaMessage(record: Log.Record<ReplicaMessage>) {
+            blockCutter.pendingBlock?.let { pending ->
+                val msg = record.message
+
+                if (msg is ReplicaMessage.BlockUploaded && blockCutter.closes(msg)) {
+                    val held = blockCutter.closeBlock(msg, record.logTimestamp)
+                    watchers.notifyApplied(msg.latestProcessedMsgId)
+                    gc.signal()
+                    srcLogProc.blockUploaded()
+                    held.bufferedRecords.forEach { applyReplicaMessage(it) }
+                } else {
+                    pending += record
+                }
+
+                return
+            }
+
             try {
-                launch { gc.runGc() }
-                launch(CoroutineName("$dbName-replica-appender")) { replicaAppender.run() }
-                launch(CoroutineName("$dbName-source-tail")) { sourceLog.tailAll(afterSourceMessageId, srcLogProc) }
+                applyRecord(record)
+            } catch (e: Throwable) {
+                if (e.isShutdownSignal) throw e
+                throw IngestionStoppedException(record.msgId, e)
+            }
+        }
 
-                extSrcProc?.let { extSrcProc -> launch(CoroutineName("$dbName-ext-source")) { extSrcProc.run() } }
+        private suspend fun applyRecord(record: Log.Record<ReplicaMessage>) {
+            when (val msg = record.message) {
+                is ReplicaMessage.ResolvedTx -> {
+                    // Ahead of the tx itself, so a caller that submitted an attach can use the database as
+                    // soon as its transaction returns — and once, whichever way the tx below is applied.
+                    // Nothing to guard on `committed`: a refused dbOp resolves to an abort carrying no dbOp.
+                    applyDbOp(msg.dbOp)
 
-                while (true) {
-                    // Ahead of the arming below, not after it: a filled block must admit nothing else, and
-                    // the GC clause would otherwise slip a TriesDeleted in ahead of the boundary.
-                    if (blockCutter.isFull)
-                        blockCutter.cut(txResolver.resolvedSrcMsgId, txResolver.resolvedExtToken)
+                    // Below this term: a previous leader's, replayed from the block this term inherited, so never resolved here.
+                    if (msg.termId < leaderTerm) {
+                        applyResolvedTx(msg)
+                    } else {
+                        val head = txResolver.removeHead()
+                            ?: throw readBackMismatch(record, msg, resolvedTxId = null)
 
-                    selectUnbiased {
-                        replicaMsgs.onReceive { pending ->
-                            try {
-                                applyReplicaMessage(pending.record)
-                                pending.applied.complete(Unit)
-                            } catch (t: Throwable) {
-                                pending.applied.completeExceptionally(t.asCancellation())
-                                throw t
-                            }
-                        }
+                        head.use { tx ->
+                            if (tx.txKey.txId != msg.txId)
+                                throw readBackMismatch(record, msg, tx.txKey.txId)
+                                    .also { tx.pending?.completeExceptionally(it) }
 
-                        if (blockCutter.acceptingResolution) {
-                            srcLogProc.run { armSelect() }
-                            extSrcProc?.run { armSelect() }
-                            gc.run { armSelect() }
+                            applyResolvedTx(tx)
                         }
                     }
                 }
-            } finally {
-                txResolver.cancel()
-                srcLogProc.cancel()
+
+                is ReplicaMessage.TriesAdded -> {
+                    if (msg.storageVersion == Storage.VERSION && msg.storageEpoch == bufferPool.epoch)
+                        partitionState.addTries(msg.tries, record.logTimestamp)
+
+                    // Below the guard, not above it: the compactor awaits this watermark and then
+                    // recalculates jobs off the catalog, so notifying first would have it re-select the
+                    // job it has just published.
+                    watchers.notifyApplied(msg.sourceMsgId)
+                }
+
+                is BlockBoundary -> {
+                    // Produce only: the catalog refresh, the index roll, the source watermark and the
+                    // resolution resume all wait for the `BlockUploaded` this appends to come back.
+                    blockCutter.upload(PendingBlock(record.msgId, msg))
+                }
+
+                // Unreachable: this term's own upload is matched against the block it holds, a lower term's
+                // is fenced, and a higher term's resigns the term before it gets here.
+                is ReplicaMessage.BlockUploaded ->
+                    error(
+                        "[$dbName] BlockUploaded b${msg.blockIndex.asLexHex} at ${record.msgId} " +
+                                "reached apply with no block in flight"
+                    )
+
+                is ReplicaMessage.NoOp -> watchers.notifyApplied(msg.srcMsgId)
+
+                is ReplicaMessage.TriesDeleted -> gc.triesDeleted(msg)
+
+                is ReplicaMessage.OversizedMessage -> error(
+                    "[$dbName] OversizedMessage at ${record.msgId} reached apply unresolved (payload=${msg.path})"
+                )
+            }
+        }
+
+        suspend fun run(replicaMsgs: ReceiveChannel<ReplicaApply>, afterSourceMessageId: MessageId) {
+            coroutineScope {
+                try {
+                    launch { gc.runGc() }
+                    launch(CoroutineName("$dbName-replica-appender")) { replicaAppender.run() }
+                    launch(CoroutineName("$dbName-source-tail")) { sourceLog.tailAll(afterSourceMessageId, srcLogProc) }
+
+                    extSrcProc?.let { extSrcProc -> launch(CoroutineName("$dbName-ext-source")) { extSrcProc.run() } }
+
+                    while (true) {
+                        // Ahead of the arming below, not after it: a filled block must admit nothing else, and
+                        // the GC clause would otherwise slip a TriesDeleted in ahead of the boundary.
+                        if (blockCutter.isFull)
+                            blockCutter.cut(txResolver.resolvedSrcMsgId, txResolver.resolvedExtToken)
+
+                        selectUnbiased {
+                            replicaMsgs.onReceive { pending ->
+                                try {
+                                    applyReplicaMessage(pending.record)
+                                    pending.applied.complete(Unit)
+                                } catch (t: Throwable) {
+                                    pending.applied.completeExceptionally(t.asCancellation())
+                                    throw t
+                                }
+                            }
+
+                            if (blockCutter.acceptingResolution) {
+                                srcLogProc.run { armSelect() }
+                                extSrcProc?.run { armSelect() }
+                                gc.run { armSelect() }
+                            }
+                        }
+                    }
+                } finally {
+                    txResolver.cancel()
+                    srcLogProc.cancel()
+                }
             }
         }
     }
