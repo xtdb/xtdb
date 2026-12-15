@@ -14,6 +14,7 @@ import xtdb.metadata.PageMetadata
 import xtdb.segment.PageSelection.PageClass
 import xtdb.storage.BufferPool
 import xtdb.table.TableSlug
+import xtdb.trie.ArrowHashTrie
 import xtdb.trie.Trie
 import xtdb.trie.RecencyMicros
 import xtdb.trie.TrieKey
@@ -65,18 +66,29 @@ class BufferPoolSegment private constructor(
     private val relPool: IntObjectMap<PooledRelation> = IntObjectHashMap()
 
     private inner class DataPage(
-        override val path: ByteArray, val dataPageIndex: Int, private val recencyCell: Int,
+        val leaf: ArrowHashTrie.Leaf,
         override val temporalMetadata: TemporalMetadata, override val recency: RecencyMicros,
         override val classification: PageClass,
     ) : Segment.Page {
+        override val path get() = leaf.path
+        val dataPageIndex get() = leaf.dataPageIndex
+
         override val sameSystemTimeResolved get() = this@BufferPoolSegment.sameSystemTimeResolved
 
         override suspend fun loadDataPage(al: BufferAllocator): RelationReader =
-            (relPool.get(recencyCell) ?: PooledRelation().also { relPool.put(recencyCell, it) }).load(this)
+            (relPool.get(leaf.recencyCell) ?: PooledRelation().also { relPool.put(leaf.recencyCell, it) }).load(this)
 
         override fun close() {
-            relPool.get(recencyCell)?.release(this)
+            relPool.get(leaf.recencyCell)?.release(this)
         }
+    }
+
+    private inner class DataFile(al: BufferAllocator, loader: Relation.Loader) : Segment.OpenDataFile {
+        private val rels = RecencyCellRelations(al, loader)
+
+        override fun loadPage(page: Segment.Page) = rels.load((page as DataPage).leaf)
+
+        override fun close() = rels.close()
     }
 
     inner class Metadata(private val pageMetadata: PageMetadata) : Segment.Metadata {
@@ -101,10 +113,7 @@ class BufferPoolSegment private constructor(
                     val dataPageIndex = leaf.dataPageIndex
                     val classification = if (classes == null) PageClass.EMIT else classes[dataPageIndex] ?: return@mapNotNull null
 
-                    DataPage(
-                        leaf.path, dataPageIndex, leaf.recencyCell,
-                        content.temporalMetadata(dataPageIndex), content.recency(dataPageIndex, recency), classification
-                    )
+                    DataPage(leaf, content.temporalMetadata(dataPageIndex), content.recency(dataPageIndex, recency), classification)
                 }.takeIf { it.isNotEmpty() }
             }
         }
@@ -113,6 +122,9 @@ class BufferPoolSegment private constructor(
     }
 
     override suspend fun openMetadata(): Metadata = Metadata(mm.openPageMetadata(slug.metaFilePath(trieKey)))
+
+    override suspend fun openDataFile(al: BufferAllocator): Segment.OpenDataFile =
+        bp.openDataFileLoader(al, dataFilePath).closeOnCatch { DataFile(al, it) }
 
     override fun close() {
         relPool.closeAll()

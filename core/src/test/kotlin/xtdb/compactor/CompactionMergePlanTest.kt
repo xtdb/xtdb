@@ -10,10 +10,8 @@ import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import xtdb.compactor.CompactionMerge.HasPath
 import xtdb.compactor.CompactionMerge.Merge
-import xtdb.metadata.UNBOUND_TEMPORAL_METADATA
-import xtdb.segment.PageSelection.PageClass
-import xtdb.segment.Segment
 import xtdb.trie.DEFAULT_LEVEL_WIDTH
 import java.util.Arrays
 import kotlin.random.Random
@@ -23,14 +21,7 @@ private fun List<Byte>.isStrictPrefixOf(other: List<Byte>) = size < other.size &
 
 class CompactionMergePlanTest {
 
-    private class TestPage(val id: Int, override val path: ByteArray) : Segment.Page {
-        override val sameSystemTimeResolved = true
-        override val classification = PageClass.EMIT
-        override val temporalMetadata = UNBOUND_TEMPORAL_METADATA
-        override val recency = Long.MAX_VALUE
-        override suspend fun loadDataPage(al: BufferAllocator) = error("loadDataPage")
-        override fun close() = Unit
-
+    private class TestPage(val id: Int, override val path: ByteArray) : HasPath {
         override fun toString() = "p$id@${path.toList()}"
     }
 
@@ -79,7 +70,7 @@ class CompactionMergePlanTest {
 
     private fun Case.plan() = compactionMerge.plan(pages, root.toByteArray())
 
-    private fun checkPlans(assertPlan: (Case, List<Merge>) -> Unit) = runTest {
+    private fun checkPlans(assertPlan: (Case, List<Merge<TestPage>>) -> Unit) = runTest {
         checkAll(ITERATIONS, cases) { case ->
             withClue(case) { assertPlan(case, case.plan()) }
         }

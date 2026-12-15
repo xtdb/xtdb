@@ -1,10 +1,28 @@
 package xtdb.util
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CompletableFuture
 
 class IOUtilTest {
+    @Test
+    fun `a resource that arrives after its awaiter is cancelled is closed`() = runBlocking {
+        val future = CompletableFuture<AutoCloseable>()
+        var closed = false
+
+        val awaiter = async(start = CoroutineStart.UNDISPATCHED) { future.awaitClosingIfCancelled() }
+        awaiter.cancelAndJoin()
+        future.complete(AutoCloseable { closed = true })
+
+        assertTrue(closed)
+    }
+
     @Test
     fun `closeAll closes every element when some throw, surfacing the first failure with the rest suppressed`() {
         val closed = mutableListOf<Int>()

@@ -56,6 +56,11 @@ internal class MemoryStorage(
         }
     }
 
+    override suspend fun openDataFileLoader(al: BufferAllocator, key: Path): Relation.Loader =
+        synchronized(memoryStore) {
+            Relation.loader(memoryStore[key] ?: throw objectMissingException(key))
+        }
+
     override suspend fun putObject(key: Path, buffer: ByteBuffer) {
         synchronized(memoryStore) {
             memoryStore.put(key, buffer.openArrowBufView(allocator))?.close()

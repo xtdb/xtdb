@@ -1,5 +1,7 @@
 package xtdb.storage
 
+import kotlinx.coroutines.runBlocking
+import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
@@ -11,13 +13,18 @@ import xtdb.api.error.Incorrect
 import xtdb.api.storage.ObjectStore.StoredObject
 import xtdb.arrow.IntVector
 import xtdb.arrow.Relation
+import xtdb.arrow.VectorType.Companion.I32
+import xtdb.arrow.VectorType.Companion.ofType
 import xtdb.util.StringUtil.asLexHex
 import xtdb.util.asPath
+import xtdb.util.openChildAllocator
 import java.nio.ByteBuffer
 import java.time.Duration
 
 abstract class StorageTest {
     abstract fun storage(): BufferPool
+
+    protected abstract val allocator: BufferAllocator
 
     /**
      * A pool for one partition of a multi-partition database.
@@ -119,6 +126,43 @@ abstract class StorageTest {
                     writer.writePage()
                     assertEquals(526, writer.endSync())
                 }
+            }
+        }
+    }
+
+    @Test
+    fun `a data file's loader reads every page as the memory cache serves it`() {
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+        val bp = storage()
+
+        allocator.openChildAllocator("data-file-loader-test").use { al ->
+            Relation(al, "a" ofType I32).use { rel ->
+                bp.openArrowWriter(key, rel).use { writer ->
+                    repeat(3) { page ->
+                        repeat(4) { rel["a"].writeInt(page * 10 + it); rel.endRow() }
+                        writer.writePage()
+                        rel.clear()
+                    }
+                    writer.endSync()
+                }
+            }
+
+            val cachedPages = runBlocking {
+                (0 until 3).map { idx ->
+                    bp.getRecordBatch(key, idx).use { rb ->
+                        Relation.fromRecordBatch(al, bp.getFooter(key).schema, rb).use { it.asMaps }
+                    }
+                }
+            }
+
+            for (pool in listOf(bp, ReadOnlyBufferPool(bp))) {
+                val loadedPages = runBlocking {
+                    pool.openDataFileLoader(al, key).use { loader ->
+                        (0 until loader.pageCount).map { idx -> loader.loadPage(idx, al).use { it.asMaps } }
+                    }
+                }
+
+                assertEquals(cachedPages, loadedPages, pool::class.simpleName)
             }
         }
     }

@@ -1,6 +1,8 @@
 package xtdb.compactor
 
 import com.carrotsearch.hppc.ByteArrayList
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
@@ -11,17 +13,21 @@ import xtdb.arrow.MergeFields.Companion.mergeFields
 import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
 import xtdb.arrow.RunEndWidth
+import xtdb.arrow.unsupported
 import xtdb.bitemporal.PolygonCalculator
 import xtdb.compactor.OutWriter.OutWriters
 import xtdb.compactor.OutWriter.OutWriters.RecencyColumn
 import xtdb.compactor.RecencyPartition.WEEK
+import xtdb.log.proto.TemporalMetadata
 import xtdb.metadata.PageMetadata
 import xtdb.metadata.UNBOUND_TEMPORAL_METADATA
 import xtdb.segment.PageClassifier
 import xtdb.segment.PageSelection.PageClass
+import xtdb.segment.RecencyCellRelations
 import xtdb.segment.Segment
 import xtdb.table.TableSlug
 import xtdb.table.fromSchemaAndTable
+import xtdb.trie.ArrowHashTrie
 import xtdb.trie.DEFAULT_LEVEL_WIDTH
 import xtdb.trie.EventRowPointer
 import xtdb.trie.LeafHeap
@@ -164,7 +170,17 @@ internal class CompactionMerge(
 
     private val outWriters = OutWriters(al)
 
-    internal class Merge(val path: ByteArray, val pages: List<Segment.Page>)
+    private class InputPage(val page: Segment.Page, private val dataFile: Segment.OpenDataFile) : HasPath {
+        override val path get() = page.path
+
+        fun load() = dataFile.loadPage(page)
+    }
+
+    internal interface HasPath {
+        val path: ByteArray
+    }
+
+    internal class Merge<P>(val path: ByteArray, val pages: List<P>)
 
     /**
      * The merges of [pages] at or beneath [root], in IID order.
@@ -172,8 +188,8 @@ internal class CompactionMerge(
      *
      * @param pages each path either a prefix of [root] or beneath it; in the order each merge holds them in.
      */
-    internal fun plan(pages: List<Segment.Page>, root: ByteArray): List<Merge> = buildList {
-        fun walk(path: ByteArray, covering: List<IndexedValue<Segment.Page>>, beneath: List<IndexedValue<Segment.Page>>) {
+    internal fun <P : HasPath> plan(pages: List<P>, root: ByteArray): List<Merge<P>> = buildList {
+        fun walk(path: ByteArray, covering: List<IndexedValue<P>>, beneath: List<IndexedValue<P>>) {
             if (beneath.isEmpty()) {
                 if (covering.isNotEmpty()) add(Merge(path, covering.sortedBy { it.index }.map { it.value }))
                 return
@@ -191,13 +207,13 @@ internal class CompactionMerge(
         walk(root, covering, beneath)
     }
 
-    private suspend fun Merge.merge(outWriter: OutWriter) {
+    private fun Merge<InputPage>.merge(outWriter: OutWriter) {
         val resolvedRels = mutableListOf<Relation>()
 
         try {
             val rels = pages.map { page ->
-                val rel = page.loadDataPage(al)
-                if (page.sameSystemTimeResolved) rel
+                val rel = page.load()
+                if (page.page.sameSystemTimeResolved) rel
                 else Relation(al, rel.schema).also { resolvedRels.add(it) }.let { resolveSameSystemTimeEvents(rel, it) }
             }
 
@@ -270,16 +286,27 @@ internal class CompactionMerge(
             }
         }
 
-        return outWriter.use {
-            val pathPred = pathFilter?.toPathPredicate()
-            val pages = segments.flatMap { seg -> seg.openMetadata().use { meta -> meta.pages(pathPred, null).flatten() } }
+        val pathPred = pathFilter?.toPathPredicate()
+        val dataFiles = mutableListOf<Segment.OpenDataFile>()
 
-            for (merge in plan(pages, pathFilter ?: byteArrayOf())) {
-                if (Thread.interrupted()) throw InterruptedException()
-                merge.merge(it)
+        return dataFiles.useAll { _ ->
+            outWriter.use {
+                val pages = segments.flatMap { seg ->
+                    val segPages = seg.openMetadata().use { meta -> meta.pages(pathPred, null).flatten() }
+                    if (segPages.isEmpty()) return@flatMap emptyList()
+
+                    val dataFile = seg.openDataFile(al).also { dataFiles += it }
+                    segPages.map { InputPage(it, dataFile) }
+                }
+
+                for (merge in plan(pages, pathFilter ?: byteArrayOf())) {
+                    if (Thread.interrupted()) throw InterruptedException()
+                    currentCoroutineContext().ensureActive()
+                    merge.merge(it)
+                }
+
+                it.end()
             }
-
-            it.end()
         }
     }
 
@@ -299,20 +326,23 @@ private class LocalSegment(
     private val parsedTrieKey = Trie.parseKey(trieKey)
     private val recency: RecencyMicros = parsedTrieKey.recency?.atStartOfDay()?.asMicros ?: Long.MAX_VALUE
 
+    private inner class LeafPage(val leaf: ArrowHashTrie.Leaf) : Segment.Page {
+        override val path get() = leaf.path
+        override val sameSystemTimeResolved get() = this@LocalSegment.sameSystemTimeResolved
+        override val temporalMetadata: TemporalMetadata get() = UNBOUND_TEMPORAL_METADATA
+        override val recency get() = this@LocalSegment.recency
+        override val classification get() = PageClass.EMIT
+
+        override suspend fun loadDataPage(al: BufferAllocator) = unsupported("loadDataPage")
+
+        override fun close() = Unit
+    }
+
     inner class Metadata : Segment.Metadata {
         private val pageMetadata = PageMetadata.open(al, metaFile)
 
-        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Segment.Page>> {
-            // in the utility, we keep the Segments open throughout,
-            // so can be excused for the dataLoader being used 'outside its lifetime'
-            return pageMetadata.trie.leafRuns(pathPred).map { run ->
-                run.map { leaf ->
-                    Segment.Page.page(leaf.path, sameSystemTimeResolved, UNBOUND_TEMPORAL_METADATA, recency, PageClass.EMIT) { al ->
-                        dataLoader.loadPage(leaf.dataPageIndex, al)
-                    }
-                }
-            }
-        }
+        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Segment.Page>> =
+            pageMetadata.trie.leafRuns(pathPred).map { run -> run.map { leaf -> LeafPage(leaf) } }
 
         override fun close() = pageMetadata.close()
     }
@@ -322,12 +352,21 @@ private class LocalSegment(
 
     override suspend fun openMetadata(): Metadata = Metadata()
 
-    private val dataLoader = Relation.loader(al, dataFile)
-    override val schema: Schema get() = dataLoader.schema
+    override suspend fun openDataFile(al: BufferAllocator): Segment.OpenDataFile {
+        val rels = openLoader(al).closeOnCatch { RecencyCellRelations(al, it) }
 
-    override fun close() {
-        dataLoader.close()
+        return object : Segment.OpenDataFile {
+            override fun loadPage(page: Segment.Page) = rels.load((page as LeafPage).leaf)
+
+            override fun close() = rels.close()
+        }
     }
+
+    private fun openLoader(al: BufferAllocator) = dataFile.openReadableChannel().closeOnCatch { Relation.loader(al, it) }
+
+    override val schema: Schema = openLoader(al).use { it.schema }
+
+    override fun close() = Unit
 }
 
 internal fun main() = runBlocking {

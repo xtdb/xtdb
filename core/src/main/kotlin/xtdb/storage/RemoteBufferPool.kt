@@ -39,6 +39,7 @@ import xtdb.util.*
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.channels.SeekableByteChannel
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.*
 import kotlin.io.path.deleteIfExists
@@ -172,6 +173,20 @@ internal class RemoteBufferPool(
                 "Failed opening record batch '$key' at block-idx $idx"
             )
         }
+    }
+
+    override suspend fun openDataFileLoader(al: BufferAllocator, key: Path): Relation.Loader {
+        val entry = diskCache.get(key) { k, tmpFile ->
+            diskCacheMisses?.increment()
+            getObject(k, tmpFile)
+        }.awaitClosingIfCancelled()
+
+        val ch = entry.closeOnCatch { it.path.openReadableChannel() }
+        val pinningCh = object : SeekableByteChannel by ch {
+            override fun close() = ch.use { entry.close() }
+        }
+
+        return pinningCh.closeOnCatch { Relation.loader(al, it) }
     }
 
     override fun listAllObjects() = objectStore.listAllObjects()

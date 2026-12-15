@@ -19,7 +19,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.readBytes
 
 class LocalStorageTest : PartitionedStorageTest() {
-    private lateinit var allocator: BufferAllocator
+    override lateinit var allocator: BufferAllocator
     private lateinit var memoryCache: MemoryCache
     private lateinit var localBufferPool: BufferPool
 

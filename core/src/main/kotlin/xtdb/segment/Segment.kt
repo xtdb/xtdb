@@ -24,6 +24,19 @@ interface Segment : AutoCloseable {
 
     suspend fun openMetadata(): Metadata
 
+    /**
+     * Opens this segment's data to read its pages straight from storage, outside the memory cache, until the caller closes it.
+     */
+    suspend fun openDataFile(al: BufferAllocator): OpenDataFile
+
+    interface OpenDataFile : AutoCloseable {
+        /**
+         * @param page one of this segment's pages.
+         *   The pages of one run load into one relation, so a page's relation mustn't be used once another page of its run has loaded.
+         */
+        fun loadPage(page: Page): RelationReader
+    }
+
     interface Metadata : AutoCloseable {
         /**
          * This segment's pages, one run per recency cell - a single run where the segment has none - each run in IID path order.
@@ -54,7 +67,7 @@ interface Segment : AutoCloseable {
         suspend fun loadDataPage(al: BufferAllocator): RelationReader
 
         /**
-         * Scan calls it at this page's [xtdb.operator.scan.MergeTask.Yield], after every [xtdb.operator.scan.MergeTask.Merge] that includes it; compaction never does, per [loadDataPage].
+         * Scan calls it at this page's [xtdb.operator.scan.MergeTask.Yield], after every [xtdb.operator.scan.MergeTask.Merge] that includes it.
          * The relation [loadDataPage] returned mustn't be used afterwards.
          */
         override fun close()

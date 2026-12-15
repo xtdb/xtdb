@@ -1,14 +1,21 @@
 package xtdb.compactor
 
 import clojure.lang.Keyword
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.runTest
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
+import org.apache.arrow.vector.types.pojo.Schema
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import xtdb.TaggedValue
@@ -18,11 +25,14 @@ import xtdb.arrow.Relation
 import xtdb.arrow.RunEndEncodedVector
 import xtdb.arrow.VectorType.Companion.INSTANT
 import xtdb.arrow.VectorType.Companion.ofType
-import org.apache.arrow.vector.types.pojo.Schema
+import xtdb.cache.MemoryCache
 import xtdb.compactor.CompactionMerge.RecencyPartitioning
 import xtdb.indexer.LiveTable
 import xtdb.kw
+import xtdb.metadata.PageMetadata
+import xtdb.segment.BufferPoolSegment
 import xtdb.segment.MemorySegment
+import xtdb.storage.LocalStorage
 import xtdb.storage.MemoryStorage
 import xtdb.table.TableSlug
 import xtdb.time.InstantUtil.asMicros
@@ -34,11 +44,15 @@ import xtdb.trie.Trie
 import xtdb.util.asIid
 import xtdb.util.safeMap
 import xtdb.util.useAll
+import java.lang.foreign.Arena
 import java.nio.ByteBuffer
+import java.nio.file.Path
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.lang.foreign.MemorySegment as MappedSegment
 
 class CompactionMergeTest {
 
@@ -148,6 +162,73 @@ class CompactionMergeTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun `merging buffer-pool segments reads none of their data files through the memory cache`(@TempDir rootPath: Path) = runTest {
+        val mappedPaths = ConcurrentLinkedQueue<Path>()
+        val pathLoader = object : MemoryCache.PathLoader by MemoryCache.PathLoader() {
+            override fun load(path: Path, arena: Arena): MappedSegment =
+                MemoryCache.PathLoader().load(path, arena).also { mappedPaths.add(path) }
+        }
+
+        MemoryCache(al, 1L shl 24, pathLoader).use { memoryCache ->
+            LocalStorage(al, memoryCache.openForDatabase(null), epoch = 0, rootPath = rootPath).use { bp ->
+                val slug = TableSlug.of(foo)
+
+                val trieKeys = listOf(
+                    LiveTable.open(al, foo, 0L)
+                        .indexTx(Instant.parse("2020-01-01T00:00:00Z"), "foo" to 0L, "bar" to 0L)
+                        .indexTx(Instant.parse("2021-01-01T00:00:00Z"), "bar" to 1L),
+                    LiveTable.open(al, foo, 1L)
+                        .indexTx(Instant.parse("2022-01-01T00:00:00Z"), "foo" to 1L)
+                        .indexTx(Instant.parse("2023-01-01T00:00:00Z"), "foo" to 2L, "bar" to 2L)
+                ).mapIndexed { blockIdx, lt -> lt.use { it.finishBlock(bp, slug, blockIdx.toLong()).writtenTrie!!.trieKey } }
+
+                PageMetadata.Factory(al, bp, 1024).use { mm ->
+                    trieKeys.safeMap { BufferPoolSegment.open(al, bp, mm, slug, it) }.useAll { segments ->
+                        CompactionMerge(al, writesRecency = false).use { segMerge ->
+                            segMerge.mergeSegments(segments, null, RecencyPartitioning.Preserve(null)).use { results ->
+                                assertEquals(
+                                    listOf(
+                                        listOf(
+                                            put("bar", 2, 2023), put("bar", 1, 2021), put("bar", 0, 2020),
+                                            put("foo", 2, 2023), put("foo", 1, 2022), put("foo", 0, 2020)
+                                        )
+                                    ),
+                                    results.map { segMerge.rowsOf(it) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                assertEquals(
+                    trieKeys.map { rootPath.resolve(slug.metaFilePath(it)) }.toSet(),
+                    mappedPaths.toSet(),
+                    "the memory cache maps the segments' meta files and none of their data files"
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a merge whose coroutine is cancelled throws rather than running to the end`() = withSegments { segments ->
+        var returned = false
+
+        CompactionMerge(al, writesRecency = false).use { segMerge ->
+            val res = runCatching {
+                coroutineScope {
+                    cancel()
+                    segMerge.mergeSegments(segments, null, RecencyPartitioning.Preserve(null)).close()
+                    returned = true
+                }
+            }
+
+            assertInstanceOf(CancellationException::class.java, res.exceptionOrNull())
+        }
+
+        assertFalse(returned)
     }
 
     @Test

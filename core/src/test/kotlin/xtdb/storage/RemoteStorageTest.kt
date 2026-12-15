@@ -1,7 +1,13 @@
 package xtdb.storage
 
 import java.net.URI
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import org.apache.arrow.memory.BufferAllocator
 import org.junit.jupiter.api.AfterEach
@@ -40,13 +46,14 @@ import java.nio.ByteBuffer
 import java.nio.file.Path
 import kotlin.io.path.listDirectoryEntries
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import com.google.protobuf.Any as ProtoAny
 
 @ExtendWith(AllocatorResolver::class)
 class RemoteStorageTest : PartitionedStorageTest() {
     override fun storage(): BufferPool = remoteBufferPool
 
-    private lateinit var allocator: BufferAllocator
+    override lateinit var allocator: BufferAllocator
     private lateinit var memoryCache: MemoryCache
     private lateinit var diskCache: DiskCache
     private lateinit var remoteBufferPool: RemoteBufferPool
@@ -199,6 +206,73 @@ class RemoteStorageTest : PartitionedStorageTest() {
         openPool(PrefixingObjectStoreFactory(InMemoryBucket())).use { y ->
             y.writeRows(key, 3)
             assertEquals(3, y.rowCount(key))
+        }
+    }
+
+    private suspend fun awaitUnpinned() {
+        withTimeout(5.seconds) {
+            while (diskCache.pinningCache.stats0.pinnedBytes != 0L) delay(10.milliseconds)
+        }
+    }
+
+    @Test
+    fun `a data file's loader pins its disk-cache entry until it closes`() {
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+        remoteBufferPool.writeRows(key, 10)
+
+        runBlocking {
+            remoteBufferPool.openDataFileLoader(allocator, key).use { loader ->
+                assertTrue(diskCache.pinningCache.stats0.pinnedBytes > 0)
+                loader.loadPage(0, allocator).use { assertEquals(10, it.rowCount) }
+            }
+
+            awaitUnpinned()
+        }
+    }
+
+    @Test
+    fun `a data file whose loader fails to open leaves its disk-cache entry unpinned`() {
+        val key = "tables/foo/data/not-arrow.arrow".asPath
+        remoteBufferPool.putObjectSync(key, ByteBuffer.wrap(ByteArray(64)))
+
+        assertThrows(Exception::class.java) { runBlocking { remoteBufferPool.openDataFileLoader(allocator, key) } }
+
+        runBlocking { awaitUnpinned() }
+    }
+
+    @Test
+    fun `a data file's disk-cache entry arriving after its opener is cancelled is unpinned`() {
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+        remoteBufferPool.writeRows(key, 10)
+
+        val fetchGate = CompletableDeferred<Unit>()
+
+        val gatedFactory = object : ObjectStore.Factory by LocationlessObjectStoreFactory(xtdbBucket) {
+            override fun openObjectStore(storageRoot: Path, remotes: Map<RemoteAlias, Remote>): ObjectStore {
+                val store = LocationlessObjectStoreFactory(xtdbBucket).openObjectStore(storageRoot, remotes)
+
+                return object : ObjectStore by store {
+                    override suspend fun getObject(k: Path, outPath: Path): Path {
+                        fetchGate.await()
+                        return store.getObject(k, outPath)
+                    }
+                }
+            }
+        }
+
+        val evictableBeforeFetch = diskCache.pinningCache.stats0.evictableBytes
+
+        openPool(gatedFactory).use { bp ->
+            runBlocking {
+                val opener = launch(start = CoroutineStart.UNDISPATCHED) { bp.openDataFileLoader(allocator, key).close() }
+                opener.cancelAndJoin()
+                fetchGate.complete(Unit)
+
+                withTimeout(5.seconds) {
+                    while (diskCache.pinningCache.stats0.evictableBytes == evictableBeforeFetch) delay(10.milliseconds)
+                }
+                awaitUnpinned()
+            }
         }
     }
 

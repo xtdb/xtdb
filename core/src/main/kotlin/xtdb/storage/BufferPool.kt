@@ -3,6 +3,7 @@ package xtdb.storage
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
 import kotlinx.coroutines.runBlocking
+import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.ipc.message.ArrowFooter
 import org.apache.arrow.vector.ipc.message.ArrowRecordBatch
 import xtdb.ArrowWriter
@@ -46,6 +47,16 @@ interface BufferPool : AutoCloseable {
     fun getRecordBatchSync(key: Path, idx: Int): ArrowRecordBatch = runBlocking { getRecordBatch(key, idx) }
 
     suspend fun getRecordBatch(key: Path, idx: Int): ArrowRecordBatch
+
+    /**
+     * Opens the given arrow file to read its pages straight from storage, bypassing the memory cache.
+     *
+     * The pool holds what the file needs to stay readable until the caller closes the returned loader.
+     * A page the pool has to copy out of storage is copied into [al].
+     *
+     * Throws if not an arrow file.
+     */
+    suspend fun openDataFileLoader(al: BufferAllocator, key: Path): Relation.Loader
 
     /**
      * Stores an object in the buffer pool.
@@ -96,6 +107,7 @@ interface BufferPool : AutoCloseable {
             override fun getByteArray(key: Path) = unsupported("getByteArray")
             override suspend fun getFooter(key: Path) = unsupported("getFooter")
             override suspend fun getRecordBatch(key: Path, idx: Int) = unsupported("getRecordBatch")
+            override suspend fun openDataFileLoader(al: BufferAllocator, key: Path) = unsupported("openDataFileLoader")
             override suspend fun putObject(key: Path, buffer: ByteBuffer) = unsupported("putObject")
             override fun listAllObjects() = unsupported("listAllObjects")
             override fun listAllObjects(dir: Path) = unsupported("listAllObjects")
@@ -152,6 +164,8 @@ class ReadOnlyBufferPool(private val delegate: BufferPool) : BufferPool {
     override suspend fun getFooter(key: Path): ArrowFooter = delegate.getFooter(key)
 
     override suspend fun getRecordBatch(key: Path, idx: Int): ArrowRecordBatch = delegate.getRecordBatch(key, idx)
+
+    override suspend fun openDataFileLoader(al: BufferAllocator, key: Path) = delegate.openDataFileLoader(al, key)
 
     override suspend fun putObject(key: Path, buffer: ByteBuffer) {
         throw Fault("Attempted write to read-only storage: $key")

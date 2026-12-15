@@ -13,7 +13,7 @@ class MemoryStorageTest : StorageTest() {
     override fun openPartitionedStorage(partition: Int, totalPartitions: Int): BufferPool =
         Storage.inMemory().open(allocator, memoryCache, null, "xtdb", partition, totalPartitions)
 
-    private lateinit var allocator: BufferAllocator
+    override lateinit var allocator: BufferAllocator
     private lateinit var memoryCache: MemoryCache
     private lateinit var memoryStorage: MemoryStorage
 

@@ -42,6 +42,8 @@ class TestSegment(
         override fun close() = Unit
     }
 
+    override suspend fun openDataFile(al: BufferAllocator) = error("openDataFile")
+
     override fun close() = Unit
 
     companion object {
