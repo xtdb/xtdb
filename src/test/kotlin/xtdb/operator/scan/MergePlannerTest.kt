@@ -251,7 +251,7 @@ class MergePlannerTest {
                 )
             )
 
-        (metrics.pagesPruned to metrics.pagesUsed) shouldBe (0L to 4L)
+        (metrics.pagesPruned to metrics.pagesUsed) shouldBe (0L to 3L)
     }
 
     @Test
@@ -307,7 +307,24 @@ class MergePlannerTest {
                 )
             )
 
-        (metrics.pagesPruned to metrics.pagesUsed) shouldBe (5L to 2L)
+        (metrics.pagesPruned to metrics.pagesUsed) shouldBe (2L to 2L)
+    }
+
+    @Test
+    fun `a page in several merges counts once, as used if any of them kept it`() = runTest {
+        val root = seg("root", TestTrie.l(0), pageMetas = mapOf(0 to mayAffect))
+        val t1 = seg("t1", b(TestTrie.l(0), null, null, TestTrie.l(1)), pageMetas = mapOf(0 to emit, 1 to emitElsewhen))
+        val metrics = ScanMetrics("xtdb", "test")
+
+        MergePlanner.plan(listOf(root, t1), null, scanClassifier(metrics)).render()
+            .shouldBe(
+                listOf(
+                    RenderedMergeTask.path(0).pages("t1" page 0, "root" page 0),
+                    RenderedMergeTask.path(3).pages("t1" page 1),
+                )
+            )
+
+        (metrics.pagesPruned to metrics.pagesUsed) shouldBe (0L to 3L)
     }
 
     @Test

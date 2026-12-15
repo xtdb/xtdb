@@ -11,7 +11,7 @@ import xtdb.trie.RecencyMicros
 
 /**
  * A scan's [PageClassifier]: each page's class under [selection], given whether [contentPredicate] may match it.
- * Counts each page it classifies null as pruned in [metrics], as [selectMerge] does each page of a merge it drops.
+ * Counts each page it classifies null as pruned in [metrics], and each page the plan passes as pruned or used - see [countPassed].
  */
 class ScanPageClassifier(
     private val selection: PageSelection,
@@ -32,9 +32,13 @@ class ScanPageClassifier(
     }
 
     /**
-     * The pages of one merge the scan reads - see [PageSelection.select] - counting the rest as pruned and these as used.
-     * A page in several merges is counted at each.
+     * The pages of one merge the scan reads - see [PageSelection.select].
      */
-    fun selectMerge(pages: List<Segment.Page>): List<Segment.Page> =
-        selection.select(pages).also { metrics.addPages(pruned = (pages.size - it.size).toLong(), used = it.size.toLong()) }
+    fun selectMerge(pages: List<Segment.Page>): List<Segment.Page> = selection.select(pages)
+
+    /**
+     * Counts a page the scan's plan has passed: as used if any merge kept it, as pruned otherwise.
+     */
+    fun countPassed(kept: Boolean) =
+        if (kept) metrics.addPages(pruned = 0, used = 1) else metrics.addPages(pruned = 1, used = 0)
 }

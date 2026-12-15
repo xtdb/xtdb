@@ -72,6 +72,7 @@ object MergePlanner {
      *   It drops the leaves and merges at the paths it rejects, so a merge's path may be shallower than if those leaves were there - its pages are the same.
      * @param classifier passed to each segment's [Segment.Metadata.pages]; a page it classes null is dropped as a rejected leaf is.
      *   Each merge then holds only the pages [ScanPageClassifier.selectMerge] keeps, and is dropped if it keeps none.
+     *   Each page is [ScanPageClassifier.countPassed] once, as the sweep passes its leaf's range.
      */
     suspend fun plan(
         segments: List<Segment>,
@@ -97,7 +98,9 @@ object MergePlanner {
                 var nextIdx = 0
                 var point: ByteArray? = ByteArray(0)
 
-                fun yieldMerged(passed: List<Leaf>) {
+                fun retire(passed: List<Leaf>) {
+                    passed.forEach { classifier.countPassed(kept = it.page in mergedPages) }
+
                     passed.groupBy { it.path.toList() }.entries
                         .sortedByDescending { it.key.size }
                         .forEach { (_, atPath) ->
@@ -112,7 +115,7 @@ object MergePlanner {
                     val pos = point ?: break
                     val passed = covering.filter { it.path.rangeRelationTo(pos) == BEFORE }
                     covering -= passed.toSet()
-                    yieldMerged(passed)
+                    retire(passed)
 
                     while (nextIdx < leaves.size) {
                         val leaf = leaves[nextIdx]
@@ -148,7 +151,7 @@ object MergePlanner {
                     point = path.end()
                 }
 
-                yieldMerged(covering)
+                retire(covering)
                 tasks
             }
 }
