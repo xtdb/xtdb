@@ -9,7 +9,6 @@ import xtdb.api.ICursor
 import xtdb.arrow.RelationReader
 import xtdb.operator.SelectionSpec
 import xtdb.operator.scan.BitemporalConsumer.RelBuilder
-import xtdb.segment.MergeTask
 import xtdb.segment.Segment
 import xtdb.trie.ColumnName
 import xtdb.trie.EventRowPointer

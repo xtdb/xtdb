@@ -1,12 +1,13 @@
-package xtdb.segment
+package xtdb.operator.scan
 
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.types.pojo.Schema
 import xtdb.log.proto.TemporalMetadata
 import xtdb.metadata.MetadataPredicate
-import xtdb.operator.scan.ScanMetrics
-import xtdb.operator.scan.ScanPageClassifier
+import xtdb.segment.PageClassifier
+import xtdb.segment.PageSelection
 import xtdb.segment.PageSelection.PageClass
+import xtdb.segment.Segment
 import xtdb.trie.RecencyMicros
 import xtdb.util.TemporalBounds
 import java.util.function.Predicate

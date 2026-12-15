@@ -54,7 +54,7 @@ interface Segment : AutoCloseable {
         suspend fun loadDataPage(al: BufferAllocator): RelationReader
 
         /**
-         * Scan calls it at this page's [MergeTask.Yield], after every [MergeTask.Merge] that includes it; compaction never does, per [loadDataPage].
+         * Scan calls it at this page's [xtdb.operator.scan.MergeTask.Yield], after every [xtdb.operator.scan.MergeTask.Merge] that includes it; compaction never does, per [loadDataPage].
          * The relation [loadDataPage] returned mustn't be used afterwards.
          */
         override fun close()

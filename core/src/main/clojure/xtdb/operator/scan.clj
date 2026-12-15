@@ -26,9 +26,9 @@
            (xtdb.database PartitionStorage)
            (xtdb.metadata MetadataPredicate)
            (xtdb.operator SelectionSpec$Factory)
-           (xtdb.operator.scan MultiIidSelector ScanCursor ScanMetrics ScanPageClassifier SingleIidSelector)
+           (xtdb.operator.scan MergePlanner MultiIidSelector ScanCursor ScanMetrics ScanPageClassifier SingleIidSelector)
            (xtdb.query IQuerySource$QueryDatabase)
-           (xtdb.segment BufferPoolSegment MergePlanner PageSelection)
+           (xtdb.segment BufferPoolSegment PageSelection)
            xtdb.api.TableRef
            (xtdb.trie Bucketer)
            (xtdb.util Iid TemporalBounds TemporalDimension)))

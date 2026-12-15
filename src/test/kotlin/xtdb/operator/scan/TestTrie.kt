@@ -1,4 +1,4 @@
-package xtdb.segment
+package xtdb.operator.scan
 
 import xtdb.trie.HashTrie
 

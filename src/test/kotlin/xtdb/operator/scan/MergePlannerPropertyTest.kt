@@ -1,21 +1,18 @@
-package xtdb.segment
+package xtdb.operator.scan
 
 import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
-import io.kotest.property.Arb
 import io.kotest.property.arbitrary.arbitrary
 import io.kotest.property.checkAll
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import xtdb.segment.MergeTask.Merge
-import xtdb.segment.MergeTask.Yield
+import xtdb.operator.scan.MergeTask.Merge
+import xtdb.operator.scan.MergeTask.Yield
 import xtdb.segment.PageSelection.PageClass
-import xtdb.segment.TestSegment.Companion.scanClassifier
-import xtdb.segment.TestSegment.Companion.tm
-import xtdb.segment.TestTrie.Companion.Builder
-import xtdb.segment.TestTrie.Companion.b
-import xtdb.segment.TestTrie.Companion.l
-import xtdb.segment.TestTrie.Companion.r
+import xtdb.operator.scan.TestSegment.Companion.scanClassifier
+import xtdb.operator.scan.TestSegment.Companion.tm
+import xtdb.segment.PageSelection
+import xtdb.segment.Segment
 import xtdb.trie.DEFAULT_LEVEL_WIDTH
 import xtdb.util.TemporalBounds
 import java.util.Arrays
@@ -23,10 +20,10 @@ import java.util.Objects
 import java.util.function.Predicate
 import kotlin.random.Random
 
-private fun Builder.render(): String = when (this) {
-    is Builder.Branch -> children.joinToString(", ", "b(", ")") { it?.render() ?: "_" }
-    is Builder.Recency -> buckets.joinToString(", ", "r(", ")") { it.render() }
-    is Builder.Leaf -> "l($pageIdx)"
+private fun TestTrie.Companion.Builder.render(): String = when (this) {
+    is TestTrie.Companion.Builder.Branch -> children.joinToString(", ", "b(", ")") { it?.render() ?: "_" }
+    is TestTrie.Companion.Builder.Recency -> buckets.joinToString(", ", "r(", ")") { it.render() }
+    is TestTrie.Companion.Builder.Leaf -> "l($pageIdx)"
 }
 
 private fun List<Byte>.isPrefixOf(other: List<Byte>) = size <= other.size && other.subList(0, size) == this
@@ -40,13 +37,13 @@ class MergePlannerPropertyTest {
 
     private class Leaf(val segIdx: Int, val id: String, val pageIdx: Int, val path: List<Byte>)
 
-    private class SegSpec(val name: String, val part: List<Byte>?, val trie: Builder) {
+    private class SegSpec(val name: String, val part: List<Byte>?, val trie: TestTrie.Companion.Builder) {
         fun leaves(segIdx: Int): List<Leaf> = buildList {
-            fun walk(node: Builder, path: List<Byte>) {
+            fun walk(node: TestTrie.Companion.Builder, path: List<Byte>) {
                 when (node) {
-                    is Builder.Branch -> node.children.forEachIndexed { idx, child -> child?.let { walk(it, path + idx.toByte()) } }
-                    is Builder.Recency -> node.buckets.forEach { walk(it, path) }
-                    is Builder.Leaf -> add(Leaf(segIdx, "$name/${node.pageIdx}", node.pageIdx, path))
+                    is TestTrie.Companion.Builder.Branch -> node.children.forEachIndexed { idx, child -> child?.let { walk(it, path + idx.toByte()) } }
+                    is TestTrie.Companion.Builder.Recency -> node.buckets.forEach { walk(it, path) }
+                    is TestTrie.Companion.Builder.Leaf -> add(Leaf(segIdx, "$name/${node.pageIdx}", node.pageIdx, path))
                 }
             }
 
@@ -97,7 +94,8 @@ class MergePlannerPropertyTest {
         override fun toString() = seed?.let { "page classes $it" } ?: "every page EMIT"
 
         companion object {
-            private val selection = PageSelection(TemporalBounds(), projectsTemporalCols = false, clampValidTime = false)
+            private val selection =
+                PageSelection(TemporalBounds(), projectsTemporalCols = false, clampValidTime = false)
         }
     }
 
@@ -113,15 +111,20 @@ class MergePlannerPropertyTest {
         private const val ITERATIONS = 500
         private const val MAX_DEPTH = 5
 
-        private fun Random.node(depth: Int, nextPageIdx: () -> Int, recencyAllowed: Boolean = true): Builder = when {
-            depth >= MAX_DEPTH || nextInt(3) == 0 -> l(nextPageIdx())
+        private fun Random.node(depth: Int, nextPageIdx: () -> Int, recencyAllowed: Boolean = true): TestTrie.Companion.Builder = when {
+            depth >= MAX_DEPTH || nextInt(3) == 0 -> TestTrie.l(nextPageIdx())
 
             recencyAllowed && nextInt(6) == 0 ->
-                r(*Array(1 + nextInt(2)) { node(depth, nextPageIdx, recencyAllowed = false) })
+                TestTrie.r(*Array(1 + nextInt(2)) { node(depth, nextPageIdx, recencyAllowed = false) })
 
             else -> {
                 val forced = nextInt(DEFAULT_LEVEL_WIDTH)
-                b(*Array(DEFAULT_LEVEL_WIDTH) { if (it == forced || nextBoolean()) node(depth + 1, nextPageIdx) else null })
+                TestTrie.b(*Array(DEFAULT_LEVEL_WIDTH) {
+                    if (it == forced || nextBoolean()) node(
+                        depth + 1,
+                        nextPageIdx
+                    ) else null
+                })
             }
         }
 
@@ -135,7 +138,7 @@ class MergePlannerPropertyTest {
             return SegSpec(
                 "s$idx", part,
                 part?.indices?.reversed()?.fold(subtree) { child, depth ->
-                    b(*Array(DEFAULT_LEVEL_WIDTH) { if (it == part[depth].toInt()) child else null })
+                    TestTrie.b(*Array(DEFAULT_LEVEL_WIDTH) { if (it == part[depth].toInt()) child else null })
                 } ?: subtree
             )
         }

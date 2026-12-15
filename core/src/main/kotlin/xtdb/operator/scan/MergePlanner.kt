@@ -1,13 +1,13 @@
-package xtdb.segment
+package xtdb.operator.scan
 
 import kotlinx.coroutines.runBlocking
 import xtdb.api.error.Fault
-import xtdb.operator.scan.ScanPageClassifier
-import xtdb.segment.MergePlanner.RangeRelation.AFTER
-import xtdb.segment.MergePlanner.RangeRelation.BEFORE
-import xtdb.segment.MergePlanner.RangeRelation.CONTAINS
-import xtdb.segment.MergeTask.Merge
-import xtdb.segment.MergeTask.Yield
+import xtdb.operator.scan.MergePlanner.RangeRelation.AFTER
+import xtdb.operator.scan.MergePlanner.RangeRelation.BEFORE
+import xtdb.operator.scan.MergePlanner.RangeRelation.CONTAINS
+import xtdb.operator.scan.MergeTask.Merge
+import xtdb.operator.scan.MergeTask.Yield
+import xtdb.segment.Segment
 import xtdb.trie.DEFAULT_LEVEL_WIDTH
 import xtdb.util.safeMap
 import xtdb.util.useAll

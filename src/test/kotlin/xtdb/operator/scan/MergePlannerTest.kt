@@ -1,4 +1,4 @@
-package xtdb.segment
+package xtdb.operator.scan
 
 import com.carrotsearch.hppc.ByteArrayList
 import io.kotest.assertions.throwables.shouldThrow
@@ -7,18 +7,14 @@ import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import xtdb.api.error.Fault
-import xtdb.segment.MergePlannerTest.RenderedMergeTask.Companion.page
-import xtdb.segment.MergePlannerTest.RenderedMergeTask.Companion.path
-import xtdb.segment.MergePlannerTest.RenderedMergeTask.Companion.render
-import xtdb.operator.scan.ScanMetrics
+import xtdb.operator.scan.MergePlannerTest.RenderedMergeTask.Companion.page
+import xtdb.operator.scan.MergePlannerTest.RenderedMergeTask.Companion.render
 import xtdb.segment.PageSelection.PageClass
-import xtdb.segment.TestSegment.Companion.scanClassifier
-import xtdb.segment.TestSegment.Companion.seg
-import xtdb.segment.TestSegment.Companion.tm
-import xtdb.segment.TestTrie.Companion.Builder
-import xtdb.segment.TestTrie.Companion.b
-import xtdb.segment.TestTrie.Companion.l
-import xtdb.segment.TestTrie.Companion.r
+import xtdb.operator.scan.TestSegment.Companion.scanClassifier
+import xtdb.operator.scan.TestSegment.Companion.seg
+import xtdb.operator.scan.TestSegment.Companion.tm
+import xtdb.segment.Segment
+import xtdb.operator.scan.TestTrie.Companion.b
 import xtdb.trie.DEFAULT_LEVEL_WIDTH
 import xtdb.util.closeAll
 import java.util.function.Predicate
@@ -55,49 +51,58 @@ class MergePlannerTest {
     @Test
     fun `test merge plan with null nodes #2700`() = runTest {
         withClue("part 1") {
-            val t1 = seg("t1", b(b(null, l(0), null, l(1)), l(2), null, l(3)))
-            val log = seg("log", l(0))
-            val log2 = seg("log2", b(null, null, l(0), l(1)))
+            val t1 = seg("t1",
+                b(b(null, TestTrie.l(0), null, TestTrie.l(1)), TestTrie.l(2), null, TestTrie.l(3))
+            )
+            val log = seg("log", TestTrie.l(0))
+            val log2 = seg("log2", b(null, null, TestTrie.l(0), TestTrie.l(1)))
 
             MergePlanner.plan(listOf(t1, log, log2), null, scanClassifier()).render()
                 .shouldBe(
                     listOf(
-                        path(0, 0).pages("log" page 0),
-                        path(0, 1).pages("t1" page 0, "log" page 0),
-                        path(0, 2).pages("log" page 0),
-                        path(0, 3).pages("t1" page 1, "log" page 0),
-                        path(1).pages("t1" page 2, "log" page 0),
-                        path(2).pages("log" page 0, "log2" page 0),
-                        path(3).pages("t1" page 3, "log" page 0, "log2" page 1)
+                        RenderedMergeTask.path(0, 0).pages("log" page 0),
+                        RenderedMergeTask.path(0, 1).pages("t1" page 0, "log" page 0),
+                        RenderedMergeTask.path(0, 2).pages("log" page 0),
+                        RenderedMergeTask.path(0, 3).pages("t1" page 1, "log" page 0),
+                        RenderedMergeTask.path(1).pages("t1" page 2, "log" page 0),
+                        RenderedMergeTask.path(2).pages("log" page 0, "log2" page 0),
+                        RenderedMergeTask.path(3).pages("t1" page 3, "log" page 0, "log2" page 1)
                     )
                 )
         }
 
         withClue("part 2") {
-            val t1 = seg("t1", b(b(null, l(0), null, l(1)), l(2), null, l(3)))
+            val t1 = seg("t1",
+                b(b(null, TestTrie.l(0), null, TestTrie.l(1)), TestTrie.l(2), null, TestTrie.l(3))
+            )
             val t2 = seg(
                 "t2",
                 b(
-                    b(l(0), l(1), null, b(null, l(2), null, l(3))),
+                    b(
+                        TestTrie.l(0),
+                        TestTrie.l(1),
+                        null,
+                        b(null, TestTrie.l(2), null, TestTrie.l(3))
+                    ),
                     null, null,
-                    b(null, l(4), null, l(5))
+                    b(null, TestTrie.l(4), null, TestTrie.l(5))
                 )
             )
 
             MergePlanner.plan(listOf(t1, t2), null, scanClassifier()).render()
                 .shouldBe(
                     listOf(
-                        path(0, 0).pages("t2" page 0),
-                        path(0, 1).pages("t1" page 0, "t2" page 1),
-                        path(0, 3, 0).pages("t1" page 1),
-                        path(0, 3, 1).pages("t1" page 1, "t2" page 2),
-                        path(0, 3, 2).pages("t1" page 1),
-                        path(0, 3, 3).pages("t1" page 1, "t2" page 3),
-                        path(1).pages("t1" page 2),
-                        path(3, 0).pages("t1" page 3),
-                        path(3, 1).pages("t1" page 3, "t2" page 4),
-                        path(3, 2).pages("t1" page 3),
-                        path(3, 3).pages("t1" page 3, "t2" page 5)
+                        RenderedMergeTask.path(0, 0).pages("t2" page 0),
+                        RenderedMergeTask.path(0, 1).pages("t1" page 0, "t2" page 1),
+                        RenderedMergeTask.path(0, 3, 0).pages("t1" page 1),
+                        RenderedMergeTask.path(0, 3, 1).pages("t1" page 1, "t2" page 2),
+                        RenderedMergeTask.path(0, 3, 2).pages("t1" page 1),
+                        RenderedMergeTask.path(0, 3, 3).pages("t1" page 1, "t2" page 3),
+                        RenderedMergeTask.path(1).pages("t1" page 2),
+                        RenderedMergeTask.path(3, 0).pages("t1" page 3),
+                        RenderedMergeTask.path(3, 1).pages("t1" page 3, "t2" page 4),
+                        RenderedMergeTask.path(3, 2).pages("t1" page 3),
+                        RenderedMergeTask.path(3, 3).pages("t1" page 3, "t2" page 5)
                     )
                 )
         }
@@ -116,24 +121,26 @@ class MergePlannerTest {
 
     @Test
     fun `a shallower leaf joins a merge at each path another segment splits beneath it`() = runTest {
-        val a = seg("a", b(null, l(0), null, null))
-        val b = seg("b", b(null, b(null, null, b(null, null, null, l(0)), null), null, null))
+        val a = seg("a", b(null, TestTrie.l(0), null, null))
+        val b = seg("b",
+            b(null, b(null, null, b(null, null, null, TestTrie.l(0)), null), null, null)
+        )
 
         MergePlanner.plan(listOf(a, b), null, scanClassifier()).render()
             .shouldBe(
                 listOf(
-                    path(1, 0).pages("a" page 0),
-                    path(1, 1).pages("a" page 0),
-                    path(1, 2, 0).pages("a" page 0),
-                    path(1, 2, 1).pages("a" page 0),
-                    path(1, 2, 2).pages("a" page 0),
-                    path(1, 2, 3).pages("a" page 0, "b" page 0),
-                    path(1, 3).pages("a" page 0),
+                    RenderedMergeTask.path(1, 0).pages("a" page 0),
+                    RenderedMergeTask.path(1, 1).pages("a" page 0),
+                    RenderedMergeTask.path(1, 2, 0).pages("a" page 0),
+                    RenderedMergeTask.path(1, 2, 1).pages("a" page 0),
+                    RenderedMergeTask.path(1, 2, 2).pages("a" page 0),
+                    RenderedMergeTask.path(1, 2, 3).pages("a" page 0, "b" page 0),
+                    RenderedMergeTask.path(1, 3).pages("a" page 0),
                 )
             )
     }
 
-    private fun partSeg(name: String, part: List<Byte>, subtree: Builder) =
+    private fun partSeg(name: String, part: List<Byte>, subtree: TestTrie.Companion.Builder) =
         TestSegment(
             name,
             TestTrie(part.indices.reversed().fold(subtree) { child, depth ->
@@ -153,54 +160,54 @@ class MergePlannerTest {
 
     @Test
     fun `leaves in overlapping recency buckets each join the merges they cover, ordered by segment then trie`() = runTest {
-        val a = seg("a", r(b(l(0), l(1), null, null), l(2)))
-        val root = seg("root", l(0))
+        val a = seg("a", TestTrie.r(b(TestTrie.l(0), TestTrie.l(1), null, null), TestTrie.l(2)))
+        val root = seg("root", TestTrie.l(0))
 
         MergePlanner.plan(listOf(a, root), null, scanClassifier()).render()
             .shouldBe(
                 listOf(
-                    path(0).pages("a" page 0, "a" page 2, "root" page 0),
-                    path(1).pages("a" page 1, "a" page 2, "root" page 0),
-                    path(2).pages("a" page 2, "root" page 0),
-                    path(3).pages("a" page 2, "root" page 0),
+                    RenderedMergeTask.path(0).pages("a" page 0, "a" page 2, "root" page 0),
+                    RenderedMergeTask.path(1).pages("a" page 1, "a" page 2, "root" page 0),
+                    RenderedMergeTask.path(2).pages("a" page 2, "root" page 0),
+                    RenderedMergeTask.path(3).pages("a" page 2, "root" page 0),
                 )
             )
     }
 
     @Test
     fun `a part segment's leaves split the merges above its part`() = runTest {
-        val root = seg("root", l(0))
-        val part = partSeg("part", listOf(1, 2), b(null, null, null, l(0)))
+        val root = seg("root", TestTrie.l(0))
+        val part = partSeg("part", listOf(1, 2), b(null, null, null, TestTrie.l(0)))
 
         MergePlanner.plan(listOf(root, part), null, scanClassifier()).render()
             .shouldBe(
                 listOf(
-                    path(0).pages("root" page 0),
-                    path(1, 0).pages("root" page 0),
-                    path(1, 1).pages("root" page 0),
-                    path(1, 2, 0).pages("root" page 0),
-                    path(1, 2, 1).pages("root" page 0),
-                    path(1, 2, 2).pages("root" page 0),
-                    path(1, 2, 3).pages("root" page 0, "part" page 0),
-                    path(1, 3).pages("root" page 0),
-                    path(2).pages("root" page 0),
-                    path(3).pages("root" page 0),
+                    RenderedMergeTask.path(0).pages("root" page 0),
+                    RenderedMergeTask.path(1, 0).pages("root" page 0),
+                    RenderedMergeTask.path(1, 1).pages("root" page 0),
+                    RenderedMergeTask.path(1, 2, 0).pages("root" page 0),
+                    RenderedMergeTask.path(1, 2, 1).pages("root" page 0),
+                    RenderedMergeTask.path(1, 2, 2).pages("root" page 0),
+                    RenderedMergeTask.path(1, 2, 3).pages("root" page 0, "part" page 0),
+                    RenderedMergeTask.path(1, 3).pages("root" page 0),
+                    RenderedMergeTask.path(2).pages("root" page 0),
+                    RenderedMergeTask.path(3).pages("root" page 0),
                 )
             )
     }
 
     @Test
     fun `the path predicate is never asked about a path beneath one it rejected`() = runTest {
-        val root = seg("root", l(0))
-        val t1 = seg("t1", b(l(0), null, b(l(1), l(2), null, null), null))
+        val root = seg("root", TestTrie.l(0))
+        val t1 = seg("t1", b(TestTrie.l(0), null, b(TestTrie.l(1), TestTrie.l(2), null, null), null))
         val asked = mutableListOf<List<Byte>>()
 
         MergePlanner.plan(listOf(root, t1), { path -> asked += path.toList(); path.firstOrNull() != 2.toByte() }, scanClassifier()).render()
             .shouldBe(
                 listOf(
-                    path(0).pages("root" page 0, "t1" page 0),
-                    path(1).pages("root" page 0),
-                    path(3).pages("root" page 0),
+                    RenderedMergeTask.path(0).pages("root" page 0, "t1" page 0),
+                    RenderedMergeTask.path(1).pages("root" page 0),
+                    RenderedMergeTask.path(3).pages("root" page 0),
                 )
             )
 
@@ -209,20 +216,29 @@ class MergePlannerTest {
 
     @Test
     fun `under an IID-set predicate, one merge spans the paths a rejected subtree would have split`() = runTest {
-        val root = seg("root", l(0))
-        val t1 = seg("t1", b(null, null, b(l(0), l(1), null, null), null))
+        val root = seg("root", TestTrie.l(0))
+        val t1 = seg("t1", b(null, null, b(TestTrie.l(0), TestTrie.l(1), null, null), null))
         val iids = listOf(byteArrayOf(0, 1, 2, 3, 0, 1, 2, 3), byteArrayOf(1, 3, 2, 1, 0, 0, 3, 2))
         val pathPred = Predicate<ByteArray> { path -> iids.any { it.size >= path.size && path.indices.all { i -> it[i] == path[i] } } }
 
         MergePlanner.plan(listOf(root, t1), pathPred, scanClassifier()).render()
-            .shouldBe(listOf(path().pages("root" page 0)))
+            .shouldBe(listOf(RenderedMergeTask.path().pages("root" page 0)))
     }
 
     @Test
     fun `under an IID-set predicate, accepted leaves merge at their own paths, and a run split only by a rejected leaf merges once`() = runTest {
-        val root = seg("root", l(0))
-        val t1 = seg("t1", b(b(l(0), l(1), null, null), null, b(l(2), null, null, null), null))
-        val t2 = seg("t2", b(b(b(null, null, null, l(0)), null, null, null), null, null, null))
+        val root = seg("root", TestTrie.l(0))
+        val t1 = seg("t1",
+            b(
+                b(TestTrie.l(0), TestTrie.l(1), null, null),
+                null,
+                b(TestTrie.l(2), null, null, null),
+                null
+            )
+        )
+        val t2 = seg("t2",
+            b(b(b(null, null, null, TestTrie.l(0)), null, null, null), null, null, null)
+        )
         val iids = listOf(byteArrayOf(0, 0, 0, 1, 2, 3, 0, 1), byteArrayOf(0, 0, 1, 3, 2, 1, 0, 0), byteArrayOf(0, 1, 2, 0, 3, 3, 1, 2))
         val pathPred = Predicate<ByteArray> { path -> iids.any { it.size >= path.size && path.indices.all { i -> it[i] == path[i] } } }
         val metrics = ScanMetrics("xtdb", "test")
@@ -230,8 +246,8 @@ class MergePlannerTest {
         MergePlanner.plan(listOf(root, t1, t2), pathPred, scanClassifier(metrics)).render()
             .shouldBe(
                 listOf(
-                    path(0, 0).pages("root" page 0, "t1" page 0),
-                    path(0, 1).pages("root" page 0, "t1" page 1),
+                    RenderedMergeTask.path(0, 0).pages("root" page 0, "t1" page 0),
+                    RenderedMergeTask.path(0, 1).pages("root" page 0, "t1" page 1),
                 )
             )
 
@@ -240,9 +256,13 @@ class MergePlannerTest {
 
     @Test
     fun `part segments at nested parts each split the merges above their part`() = runTest {
-        val root = seg("root", l(0))
-        val outer = partSeg("outer", listOf(1), b(null, null, null, b(null, null, null, l(0))))
-        val inner = partSeg("inner", listOf(1, 2), b(l(0), b(l(1), null, null, null), null, null))
+        val root = seg("root", TestTrie.l(0))
+        val outer = partSeg("outer", listOf(1),
+            b(null, null, null, b(null, null, null, TestTrie.l(0)))
+        )
+        val inner = partSeg("inner", listOf(1, 2),
+            b(TestTrie.l(0), b(TestTrie.l(1), null, null, null), null, null)
+        )
 
         MergePlanner.plan(listOf(root, outer, inner), null, scanClassifier()).renderWithYields()
             .shouldBe(
@@ -273,8 +293,9 @@ class MergePlannerTest {
 
     @Test
     fun `a merge with no emit page is dropped, and pages are yielded after the merges that kept them`() = runTest {
-        val t1 = seg("t1", b(l(0), l(1), l(2), null), pageMetas = mapOf(0 to mayAffect, 1 to emit, 2 to mayAffect))
-        val log = seg("log", l(0), pageMetas = mapOf(0 to mayAffect))
+        val t1 = seg("t1",
+            b(TestTrie.l(0), TestTrie.l(1), TestTrie.l(2), null), pageMetas = mapOf(0 to mayAffect, 1 to emit, 2 to mayAffect))
+        val log = seg("log", TestTrie.l(0), pageMetas = mapOf(0 to mayAffect))
         val metrics = ScanMetrics("xtdb", "test")
 
         MergePlanner.plan(listOf(t1, log), null, scanClassifier(metrics)).renderWithYields()
@@ -292,8 +313,9 @@ class MergePlannerTest {
     @Test
     fun `each merged page is yielded once the plan leaves its leaf's range`() = runTest {
         val closeLog = mutableListOf<TestSegment.Page>()
-        val t1 = seg("t1", b(b(null, l(0), null, l(1)), l(2), null, l(3)), closeLog)
-        val log = seg("log", l(0), closeLog)
+        val t1 = seg("t1",
+            b(b(null, TestTrie.l(0), null, TestTrie.l(1)), TestTrie.l(2), null, TestTrie.l(3)), closeLog)
+        val log = seg("log", TestTrie.l(0), closeLog)
 
         MergePlanner.plan(listOf(t1, log), null, scanClassifier()).renderWithYields(closeLog)
             .shouldBe(
@@ -317,8 +339,9 @@ class MergePlannerTest {
     @Test
     fun `a page is yielded at its range's end even when later merges in the range drop it`() = runTest {
         val closeLog = mutableListOf<TestSegment.Page>()
-        val t1 = seg("t1", b(l(0), null, null, l(1)), closeLog, pageMetas = mapOf(0 to mayAffect))
-        val t2 = seg("t2", b(b(l(0), l(1), l(2), l(3)), null, null, null), closeLog, pageMetas = mapOf(1 to emitElsewhen, 2 to emitElsewhen, 3 to emitElsewhen))
+        val t1 = seg("t1", b(TestTrie.l(0), null, null, TestTrie.l(1)), closeLog, pageMetas = mapOf(0 to mayAffect))
+        val t2 = seg("t2",
+            b(b(TestTrie.l(0), TestTrie.l(1), TestTrie.l(2), TestTrie.l(3)), null, null, null), closeLog, pageMetas = mapOf(1 to emitElsewhen, 2 to emitElsewhen, 3 to emitElsewhen))
 
         MergePlanner.plan(listOf(t1, t2), null, scanClassifier()).renderWithYields(closeLog)
             .shouldBe(
@@ -341,8 +364,9 @@ class MergePlannerTest {
     @Test
     fun `a page no merge includes is never yielded`() = runTest {
         val closeLog = mutableListOf<TestSegment.Page>()
-        val t1 = seg("t1", b(l(0), null, null, l(1)), closeLog, pageMetas = mapOf(0 to emit, 1 to emit))
-        val log = seg("log", l(0), closeLog, pageMetas = mapOf(0 to mayAffectElsewhen))
+        val t1 = seg("t1",
+            b(TestTrie.l(0), null, null, TestTrie.l(1)), closeLog, pageMetas = mapOf(0 to emit, 1 to emit))
+        val log = seg("log", TestTrie.l(0), closeLog, pageMetas = mapOf(0 to mayAffectElsewhen))
 
         MergePlanner.plan(listOf(t1, log), null, scanClassifier()).renderWithYields(closeLog)
             .shouldBe(
@@ -358,12 +382,14 @@ class MergePlannerTest {
     @Test
     fun `a plan with no merges is empty`() = runTest {
         MergePlanner.plan(emptyList(), null, scanClassifier()).shouldBe(emptyList())
-        MergePlanner.plan(listOf(seg("t1", b(l(0), l(1), null, null))), { it.isEmpty() }, scanClassifier()).shouldBe(emptyList())
+        MergePlanner.plan(listOf(seg("t1", b(TestTrie.l(0), TestTrie.l(1), null, null))), { it.isEmpty() }, scanClassifier()).shouldBe(emptyList())
     }
 
     @Test
     fun `a leaf past the last bucket fails the plan rather than joining no merge`() = runTest {
-        val outOfRange = seg("t1", b(b(null, null, null, l(0), l(1)), l(2)))
+        val outOfRange = seg("t1",
+            b(b(null, null, null, TestTrie.l(0), TestTrie.l(1)), TestTrie.l(2))
+        )
 
         shouldThrow<Fault> { MergePlanner.plan(listOf(outOfRange), null, scanClassifier()) }
     }
