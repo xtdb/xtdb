@@ -40,7 +40,7 @@ class MemorySegment(val trie: MemoryHashTrie, val rel: RelationReader) : Segment
     override suspend fun openMetadata(): Metadata = Metadata()
 
     override suspend fun openDataFile(al: BufferAllocator) = object : Segment.OpenDataFile {
-        override fun loadPage(page: Segment.Page) = (page as LeafPage).load()
+        override suspend fun loadPage(page: Segment.Page) = (page as LeafPage).load()
 
         override fun close() = Unit
     }

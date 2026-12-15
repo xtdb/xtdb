@@ -3,7 +3,15 @@ title: Storage
 ---
 
 <details>
-<summary>Changelog (last updated v2.2.1)</summary>
+<summary>Changelog (last updated v2.2.2)</summary>
+
+v2.2.2: data pages are read straight from storage, outside the memory cache
+
+: Queries and compaction read data pages straight from the data files on local disk or in the disk cache, and the memory cache holds metadata only — see [Data pages](#data-pages).
+
+  Previously data files were mapped into the memory cache alongside metadata files, sharing its `maxSizeBytes`.
+
+  No configuration changes are needed.
 
 v2.2.1: size the memory cache smaller than the disk cache
 
@@ -170,3 +178,11 @@ Each Object Store implementation is configured separately - see the individual c
 - [AWS](../aws#storage)
 - [Azure](../azure#storage)
 - [Google Cloud](../google-cloud#storage)
+
+## Data pages
+
+The memory cache holds metadata files only.
+Queries and compaction read each data page straight from its data file — on local disk, or in the disk cache with remote storage — into the memory of the query or compaction job reading it.
+
+- A data file is held open only while a page is read from it.
+- With remote storage, a data file's disk-cache copy is kept from eviction only while a page is read from it.

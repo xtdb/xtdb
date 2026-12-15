@@ -136,7 +136,7 @@ abstract class StorageTest {
     }
 
     @Test
-    fun `a data file's loader reads every page as the memory cache serves it`() {
+    fun `a data file reads every page as the memory cache serves it`() {
         val key = "tables/foo/data/l00-rc-b00.arrow".asPath
         val bp = storage()
 
@@ -162,8 +162,12 @@ abstract class StorageTest {
 
             for (pool in listOf(bp, ReadOnlyBufferPool(bp))) {
                 val loadedPages = runBlocking {
-                    pool.openDataFileLoader(al, key).use { loader ->
-                        (0 until loader.pageCount).map { idx -> loader.loadPage(idx, al).use { it.asMaps } }
+                    pool.openDataFile(key).use { dataFile ->
+                        dataFile.footer.recordBatches.indices.map { idx ->
+                            dataFile.getRecordBatch(idx).use { rb ->
+                                Relation.fromRecordBatch(al, dataFile.footer.schema, rb).use { it.asMaps }
+                            }
+                        }
                     }
                 }
 

@@ -39,7 +39,6 @@ import xtdb.util.*
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.channels.SeekableByteChannel
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.*
 import kotlin.io.path.deleteIfExists
@@ -175,18 +174,25 @@ internal class RemoteBufferPool(
         }
     }
 
-    override suspend fun openDataFileLoader(al: BufferAllocator, key: Path): Relation.Loader {
-        val entry = diskCache.get(key) { k, tmpFile ->
-            diskCacheMisses?.increment()
-            getObject(k, tmpFile)
-        }.awaitClosingIfCancelled()
+    override suspend fun openDataFile(key: Path): DataFile {
+        val footer = getFooter(key)
 
-        val ch = entry.closeOnCatch { it.path.openReadableChannel() }
-        val pinningCh = object : SeekableByteChannel by ch {
-            override fun close() = ch.use { entry.close() }
+        return object : DataFile {
+            override val footer = footer
+
+            override suspend fun getRecordBatch(idx: Int): ArrowRecordBatch {
+                recordBatchRequests?.increment()
+
+                val entry = diskCache.get(key) { k, tmpFile ->
+                    diskCacheMisses?.increment()
+                    getObject(k, tmpFile)
+                }.awaitClosingIfCancelled()
+
+                return entry.use { it.path.openReadableChannel().use { ch -> ch.readRecordBatch(allocator, footer, idx) } }
+            }
+
+            override fun close() = Unit
         }
-
-        return pinningCh.closeOnCatch { Relation.loader(al, it) }
     }
 
     override fun listAllObjects() = objectStore.listAllObjects()

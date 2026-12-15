@@ -109,7 +109,7 @@ interface Compactor : AutoCloseable {
                             try {
                                 val slug = tableCat.snap().slug(job.table)
 
-                                job.trieKeys.map { BufferPoolSegment.open(al, bp, mm, slug, it) }.useAll { segs ->
+                                job.trieKeys.safeMap { BufferPoolSegment.open(al, bp, mm, slug, it) }.useAll { segs ->
                                     val recencyPartitioning =
                                         if (job.partitionedByRecency) CompactionMerge.RecencyPartitioning.Partition
                                         else CompactionMerge.RecencyPartitioning.Preserve(job.outputTrieKey.recency)

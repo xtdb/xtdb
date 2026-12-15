@@ -56,10 +56,20 @@ internal class MemoryStorage(
         }
     }
 
-    override suspend fun openDataFileLoader(al: BufferAllocator, key: Path): Relation.Loader =
-        synchronized(memoryStore) {
-            Relation.loader(memoryStore[key] ?: throw objectMissingException(key))
+    override suspend fun openDataFile(key: Path): DataFile {
+        val footer = getFooter(key)
+
+        return object : DataFile {
+            override val footer = footer
+
+            override suspend fun getRecordBatch(idx: Int): ArrowRecordBatch =
+                synchronized(memoryStore) {
+                    (memoryStore[key] ?: throw objectMissingException(key)).toArrowRecordBatchView(footer.block(idx))
+                }
+
+            override fun close() = Unit
         }
+    }
 
     override suspend fun putObject(key: Path, buffer: ByteBuffer) {
         synchronized(memoryStore) {

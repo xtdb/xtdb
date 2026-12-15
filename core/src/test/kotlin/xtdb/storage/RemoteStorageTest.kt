@@ -44,8 +44,11 @@ import xtdb.cache.MemoryCache
 import xtdb.test.AllocatorResolver
 import xtdb.util.asPath
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readBytes
+import kotlin.io.path.writeBytes
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import com.google.protobuf.Any as ProtoAny
@@ -217,26 +220,47 @@ class RemoteStorageTest : PartitionedStorageTest() {
     }
 
     @Test
-    fun `a data file's loader pins its disk-cache entry until it closes`() {
+    fun `a data file pins its disk-cache entry only while a read runs`() {
         val key = "tables/foo/data/l00-rc-b00.arrow".asPath
         remoteBufferPool.writeRows(key, 10)
 
         runBlocking {
-            remoteBufferPool.openDataFileLoader(allocator, key).use { loader ->
-                assertTrue(diskCache.pinningCache.stats0.pinnedBytes > 0)
-                loader.loadPage(0, allocator).use { assertEquals(10, it.rowCount) }
-            }
+            remoteBufferPool.openDataFile(key).use { dataFile ->
+                awaitUnpinned()
 
-            awaitUnpinned()
+                dataFile.getRecordBatch(0).use { rb ->
+                    assertEquals(10, rb.length)
+                    awaitUnpinned()
+                }
+            }
         }
     }
 
     @Test
-    fun `a data file whose loader fails to open leaves its disk-cache entry unpinned`() {
+    fun `a data file's failed read leaves its disk-cache entry unpinned`() {
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+        remoteBufferPool.writeRows(key, 10)
+
+        runBlocking {
+            remoteBufferPool.openDataFile(key).use { dataFile ->
+                val cached = Files.walk(diskCache.rootPath).use { paths ->
+                    paths.filter { it.endsWith(key) }.toList().single()
+                }
+                cached.writeBytes(cached.readBytes().copyOf(16))
+
+                assertThrows(Exception::class.java) { runBlocking { dataFile.getRecordBatch(0) } }
+
+                awaitUnpinned()
+            }
+        }
+    }
+
+    @Test
+    fun `a data file that fails to open leaves its disk-cache entry unpinned`() {
         val key = "tables/foo/data/not-arrow.arrow".asPath
         remoteBufferPool.putObjectSync(key, ByteBuffer.wrap(ByteArray(64)))
 
-        assertThrows(Exception::class.java) { runBlocking { remoteBufferPool.openDataFileLoader(allocator, key) } }
+        assertThrows(Exception::class.java) { runBlocking { remoteBufferPool.openDataFile(key) } }
 
         runBlocking { awaitUnpinned() }
     }
@@ -265,7 +289,7 @@ class RemoteStorageTest : PartitionedStorageTest() {
 
         openPool(gatedFactory).use { bp ->
             runBlocking {
-                val opener = launch(start = CoroutineStart.UNDISPATCHED) { bp.openDataFileLoader(allocator, key).close() }
+                val opener = launch(start = CoroutineStart.UNDISPATCHED) { bp.openDataFile(key).close() }
                 opener.cancelAndJoin()
                 fetchGate.complete(Unit)
 

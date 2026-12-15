@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import xtdb.api.storage.Storage
@@ -105,6 +106,75 @@ class LocalStorageTest : PartitionedStorageTest() {
         }
 
         assertEquals(emptyList<Path>(), openFilesUnder(rootPath))
+    }
+
+    @Test
+    fun `an open data file reads its pages outside the memory cache`() {
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+
+        Relation(allocator, "a" ofType I32).use { rel ->
+            localBufferPool.openArrowWriter(key, rel).use { writer ->
+                repeat(4) { rel["a"].writeInt(it); rel.endRow() }
+                writer.writePage()
+                writer.endSync()
+            }
+        }
+
+        runBlocking {
+            localBufferPool.openDataFile(key).use { dataFile ->
+                dataFile.getRecordBatch(0).use { rb ->
+                    assertEquals(4, rb.length)
+                    assertEquals(0, memoryCache.stats0.usedBytes)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an open data file holds its file open only while a read runs`() {
+        val rootPath = (localBufferPool as LocalStorage).rootPath
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+
+        Relation(allocator, "a" ofType I32).use { rel ->
+            localBufferPool.openArrowWriter(key, rel).use { writer ->
+                rel["a"].writeInt(1); rel.endRow()
+                writer.writePage()
+                writer.endSync()
+            }
+        }
+
+        assumeTrue(openFilesUnder(rootPath) != null, "needs /proc/self/fd")
+
+        runBlocking {
+            localBufferPool.openDataFile(key).use { dataFile ->
+                dataFile.getRecordBatch(0).use { assertEquals(emptyList<Path>(), openFilesUnder(rootPath)) }
+            }
+        }
+    }
+
+    @Test
+    fun `an interrupted data-file read throws InterruptedException`() {
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+
+        Relation(allocator, "a" ofType I32).use { rel ->
+            localBufferPool.openArrowWriter(key, rel).use { writer ->
+                rel["a"].writeInt(1); rel.endRow()
+                writer.writePage()
+                writer.endSync()
+            }
+        }
+
+        runBlocking {
+            localBufferPool.openDataFile(key).use { dataFile ->
+                Thread.currentThread().interrupt()
+                try {
+                    val thrown = runCatching { dataFile.getRecordBatch(0).close() }.exceptionOrNull()
+                    assertInstanceOf(InterruptedException::class.java, thrown)
+                } finally {
+                    Thread.interrupted()
+                }
+            }
+        }
     }
 
     @Test

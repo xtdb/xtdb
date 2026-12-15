@@ -24,7 +24,7 @@ import xtdb.util.closeOnCatch
 import java.util.function.Predicate
 
 class BufferPoolSegment private constructor(
-    private val al: BufferAllocator, private val bp: BufferPool, private val mm: PageMetadata.Factory,
+    private val al: BufferAllocator, private val mm: PageMetadata.Factory,
     val slug: TableSlug, val trieKey: TrieKey, private val dataFile: DataFile,
 ) : Segment {
     val dataFilePath = slug.dataFilePath(trieKey)
@@ -83,14 +83,6 @@ class BufferPoolSegment private constructor(
         }
     }
 
-    private inner class LoaderDataFile(al: BufferAllocator, loader: Relation.Loader) : Segment.OpenDataFile {
-        private val rels = RecencyCellRelations(al, loader)
-
-        override fun loadPage(page: Segment.Page) = rels.load((page as DataPage).leaf)
-
-        override fun close() = rels.close()
-    }
-
     inner class Metadata(private val pageMetadata: PageMetadata) : Segment.Metadata {
 
         override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Segment.Page>> {
@@ -123,15 +115,20 @@ class BufferPoolSegment private constructor(
 
     override suspend fun openMetadata(): Metadata = Metadata(mm.openPageMetadata(slug.metaFilePath(trieKey)))
 
-    override suspend fun openDataFile(al: BufferAllocator): Segment.OpenDataFile =
-        bp.openDataFileLoader(al, dataFilePath).closeOnCatch { LoaderDataFile(al, it) }
+    override suspend fun openDataFile(al: BufferAllocator): Segment.OpenDataFile = object : Segment.OpenDataFile {
+        private val rels = RecencyCellRelations(al, dataFile)
+
+        override suspend fun loadPage(page: Segment.Page) = rels.load((page as DataPage).leaf)
+
+        override fun close() = rels.close()
+    }
 
     override fun close() = dataFile.use { relPool.closeAll() }
 
     companion object {
         suspend fun open(al: BufferAllocator, bp: BufferPool, mm: PageMetadata.Factory, slug: TableSlug, trieKey: TrieKey) =
             bp.openDataFile(slug.dataFilePath(trieKey)).closeOnCatch { dataFile ->
-                BufferPoolSegment(al, bp, mm, slug, trieKey, dataFile)
+                BufferPoolSegment(al, mm, slug, trieKey, dataFile)
             }
 
         @JvmStatic

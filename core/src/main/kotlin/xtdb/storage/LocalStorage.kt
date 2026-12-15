@@ -97,9 +97,8 @@ internal class LocalStorage(
         }
     }
 
-    override suspend fun openDataFileLoader(al: BufferAllocator, key: Path): Relation.Loader =
-        rootPath.resolve(key).orThrowIfMissing(key).openReadableChannel()
-            .closeOnCatch { Relation.loader(al, it) }
+    override suspend fun openDataFile(key: Path): DataFile =
+        PathDataFile(allocator, rootPath.resolve(key), getFooter(key), recordBatchRequests)
 
     private fun ByteBuffer.writeToPath(path: Path) {
         newByteChannel(path, WRITE, TRUNCATE_EXISTING, CREATE).use { channel ->

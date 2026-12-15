@@ -111,34 +111,30 @@ class SegmentDataFileTest {
     }
 
     @Test
-    fun `closing a remote segment's data file releases its disk-cache pin`(@TempDir diskCachePath: Path) = runBlocking {
+    fun `a remote segment pins its data file's disk-cache entry only while it reads a page`(@TempDir diskCachePath: Path) = runBlocking {
         MemoryCache.Factory().open(al).use { memoryCache ->
             val diskCache = DiskCache.Factory(diskCachePath).build()
 
             remote(PrefixingObjectStoreFactory(InMemoryBucket())).open(al, memoryCache, diskCache, "xtdb").use { bp ->
                 val trieKey = bp.writeL0()
+                fun pinnedBytes() = diskCache.pinningCache.stats0.pinnedBytes
+
+                val metaFileSize = bp.listAllObjects().single { it.key.endsWith(slug.metaFilePath(trieKey)) }.size
+
+                suspend fun awaitOnlyMetaFilePinned() =
+                    withTimeout(5.seconds) {
+                        while (pinnedBytes() != metaFileSize) delay(10.milliseconds)
+                    }
 
                 PageMetadata.Factory(al, bp, 1024).use { mm ->
                     BufferPoolSegment.open(al, bp, mm, slug, trieKey).use { seg ->
                         val pages = seg.pages()
-                        fun pinnedBytes() = diskCache.pinningCache.stats0.pinnedBytes
-
-                        // the meta file stays pinned while the memory cache has it mapped
-                        val metaFileSize = bp.listAllObjects().single { it.key.endsWith(slug.metaFilePath(trieKey)) }.size
-
-                        suspend fun awaitOnlyMetaFilePinned() =
-                            withTimeout(5.seconds) {
-                                while (pinnedBytes() != metaFileSize) delay(10.milliseconds)
-                            }
-
                         awaitOnlyMetaFilePinned()
 
                         seg.openDataFile(al).use { dataFile ->
-                            assertTrue(pinnedBytes() > metaFileSize)
                             assertTrue(dataFile.loadPage(pages.first()).rowCount > 0)
+                            awaitOnlyMetaFilePinned()
                         }
-
-                        awaitOnlyMetaFilePinned()
                     }
                 }
             }

@@ -8,6 +8,7 @@ import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.memory.util.ArrowBufPointer
 import org.apache.arrow.vector.types.pojo.Schema
+import xtdb.arrow.ArrowUtil.readArrowFooter
 import xtdb.arrow.Encoding
 import xtdb.arrow.MergeFields.Companion.mergeFields
 import xtdb.arrow.Relation
@@ -25,6 +26,7 @@ import xtdb.segment.PageClassifier
 import xtdb.segment.PageSelection.PageClass
 import xtdb.segment.RecencyCellRelations
 import xtdb.segment.Segment
+import xtdb.storage.PathDataFile
 import xtdb.table.TableSlug
 import xtdb.table.fromSchemaAndTable
 import xtdb.trie.ArrowHashTrie
@@ -173,7 +175,7 @@ internal class CompactionMerge(
     private class InputPage(val page: Segment.Page, private val dataFile: Segment.OpenDataFile) : HasPath {
         override val path get() = page.path
 
-        fun load() = dataFile.loadPage(page)
+        suspend fun load() = dataFile.loadPage(page)
     }
 
     internal interface HasPath {
@@ -207,7 +209,7 @@ internal class CompactionMerge(
         walk(root, covering, beneath)
     }
 
-    private fun Merge<InputPage>.merge(outWriter: OutWriter) {
+    private suspend fun Merge<InputPage>.merge(outWriter: OutWriter) {
         val resolvedRels = mutableListOf<Relation>()
 
         try {
@@ -353,18 +355,18 @@ private class LocalSegment(
     override suspend fun openMetadata(): Metadata = Metadata()
 
     override suspend fun openDataFile(al: BufferAllocator): Segment.OpenDataFile {
-        val rels = openLoader(al).closeOnCatch { RecencyCellRelations(al, it) }
+        val rels = RecencyCellRelations(al, PathDataFile(al, dataFile, footer, null))
 
         return object : Segment.OpenDataFile {
-            override fun loadPage(page: Segment.Page) = rels.load((page as LeafPage).leaf)
+            override suspend fun loadPage(page: Segment.Page) = rels.load((page as LeafPage).leaf)
 
             override fun close() = rels.close()
         }
     }
 
-    private fun openLoader(al: BufferAllocator) = dataFile.openReadableChannel().closeOnCatch { Relation.loader(al, it) }
+    private val footer = dataFile.openReadableChannel().use { it.readArrowFooter() }
 
-    override val schema: Schema = openLoader(al).use { it.schema }
+    override val schema: Schema = footer.schema
 
     override fun close() = Unit
 }

@@ -25,7 +25,7 @@ interface Segment : AutoCloseable {
     suspend fun openMetadata(): Metadata
 
     /**
-     * Opens this segment's data to read its pages straight from storage, outside the memory cache, until the caller closes it.
+     * Opens relations in [al] for this segment's pages to load into, which the caller closes.
      */
     suspend fun openDataFile(al: BufferAllocator): OpenDataFile
 
@@ -34,7 +34,7 @@ interface Segment : AutoCloseable {
          * @param page one of this segment's pages.
          *   The pages of one run load into one relation, so a page's relation mustn't be used once another page of its run has loaded.
          */
-        fun loadPage(page: Page): RelationReader
+        suspend fun loadPage(page: Page): RelationReader
     }
 
     interface Metadata : AutoCloseable {
