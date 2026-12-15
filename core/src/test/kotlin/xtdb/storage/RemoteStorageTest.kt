@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -274,6 +275,18 @@ class RemoteStorageTest : PartitionedStorageTest() {
                 awaitUnpinned()
             }
         }
+    }
+
+    @Test
+    fun `reading a data file's footer leaves no file open`() {
+        val key = "tables/foo/data/l00-rc-b00.arrow".asPath
+        remoteBufferPool.writeRows(key, 10)
+
+        assumeTrue(openFilesUnder(diskCache.rootPath) != null, "needs /proc/self/fd")
+
+        runBlocking { remoteBufferPool.getFooter(key) }
+
+        assertEquals(emptyList<Path>(), openFilesUnder(diskCache.rootPath))
     }
 
     @Test

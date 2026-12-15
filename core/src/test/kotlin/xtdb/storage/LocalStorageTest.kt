@@ -1,5 +1,6 @@
 package xtdb.storage
 
+import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.AfterEach
@@ -8,7 +9,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import xtdb.api.storage.Storage
+import xtdb.arrow.Relation
+import xtdb.arrow.VectorType.Companion.I32
+import xtdb.arrow.VectorType.Companion.ofType
 import xtdb.cache.MemoryCache
 import xtdb.util.asPath
 import java.nio.ByteBuffer
@@ -74,6 +79,32 @@ class LocalStorageTest : PartitionedStorageTest() {
             partitionedPath.resolve(Storage.storageRoot(Storage.VERSION, 0))
                 .resolve("blocks/b00.binpb").exists()
         )
+    }
+
+    @Test
+    fun `reading a data file's footer leaves no file open`() {
+        val rootPath = (localBufferPool as LocalStorage).rootPath
+        val footerKey = "tables/foo/data/l00-rc-b00.arrow".asPath
+        val batchKey = "tables/foo/data/l00-rc-b01.arrow".asPath
+
+        for (key in listOf(footerKey, batchKey)) {
+            Relation(allocator, "a" ofType I32).use { rel ->
+                localBufferPool.openArrowWriter(key, rel).use { writer ->
+                    rel["a"].writeInt(1); rel.endRow()
+                    writer.writePage()
+                    writer.endSync()
+                }
+            }
+        }
+
+        assumeTrue(openFilesUnder(rootPath) != null, "needs /proc/self/fd")
+
+        runBlocking {
+            localBufferPool.getFooter(footerKey)
+            localBufferPool.getRecordBatch(batchKey, 0).close()
+        }
+
+        assertEquals(emptyList<Path>(), openFilesUnder(rootPath))
     }
 
     @Test

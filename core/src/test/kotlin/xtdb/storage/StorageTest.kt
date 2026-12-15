@@ -18,8 +18,13 @@ import xtdb.arrow.VectorType.Companion.ofType
 import xtdb.util.StringUtil.asLexHex
 import xtdb.util.asPath
 import xtdb.util.openChildAllocator
+import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readSymbolicLink
 
 abstract class StorageTest {
     abstract fun storage(): BufferPool
@@ -172,5 +177,19 @@ abstract class StorageTest {
         assertThrows(Incorrect::class.java) { openPartitionedStorage(2, 2) }
         assertThrows(Incorrect::class.java) { openPartitionedStorage(-1, 1) }
         assertThrows(Incorrect::class.java) { openPartitionedStorage(0, 0) }
+    }
+}
+
+internal fun openFilesUnder(dir: Path): List<Path>? {
+    val fdDir = Path.of("/proc/self/fd")
+    if (!fdDir.exists()) return null
+    val root = dir.toRealPath()
+
+    return fdDir.listDirectoryEntries().mapNotNull { fd ->
+        try {
+            fd.readSymbolicLink().takeIf { it.startsWith(root) }
+        } catch (_: IOException) {
+            null
+        }
     }
 }
