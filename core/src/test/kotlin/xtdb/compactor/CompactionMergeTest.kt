@@ -1,7 +1,7 @@
 package xtdb.compactor
 
 import clojure.lang.Keyword
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.RootAllocator
 import org.junit.jupiter.api.AfterEach
@@ -108,7 +108,7 @@ class CompactionMergeTest {
             }
         }
 
-    private fun withSegments(recencies: List<Int?> = listOf(null, null), block: (List<MemorySegment>) -> Unit) {
+    private fun withSegments(recencies: List<Int?> = listOf(null, null), block: suspend (List<MemorySegment>) -> Unit) = runTest {
         LiveTable.open(al, foo, 0L)
             .indexTx(Instant.parse("2020-01-01T00:00:00Z"), "foo" to 0L, "bar" to 0L)
             .indexTx(Instant.parse("2021-01-01T00:00:00Z"), "bar" to 1L)
@@ -128,7 +128,7 @@ class CompactionMergeTest {
                                     }
                                 MemorySegment(lt.trie.compactLogs().withIidReader(rel["_iid"]), rel)
                             }
-                            .useAll(block)
+                            .useAll { block(it) }
                     }
             }
     }
@@ -136,7 +136,7 @@ class CompactionMergeTest {
     @Test
     fun `merging segments yields each iid's events newest first`() = withSegments { segments ->
         CompactionMerge(al, writesRecency = false).use { segMerge ->
-            segMerge.mergeSegmentsSync(segments, null, RecencyPartitioning.Preserve(null)).use { results ->
+            segMerge.mergeSegments(segments, null, RecencyPartitioning.Preserve(null)).use { results ->
                 assertEquals(
                     listOf(
                         listOf(
@@ -153,7 +153,7 @@ class CompactionMergeTest {
     @Test
     fun `a path filter restricts the merge to the iids under that path`() = withSegments { segments ->
         CompactionMerge(al, writesRecency = false).use { segMerge ->
-            segMerge.mergeSegmentsSync(segments, byteArrayOf(2), RecencyPartitioning.Preserve(null)).use { results ->
+            segMerge.mergeSegments(segments, byteArrayOf(2), RecencyPartitioning.Preserve(null)).use { results ->
                 assertEquals(
                     listOf(listOf(put("bar", 2, 2023), put("bar", 1, 2021), put("bar", 0, 2020))),
                     results.map { segMerge.rowsOf(it) }
@@ -166,7 +166,7 @@ class CompactionMergeTest {
     @Test
     fun `partitioning by recency splits superseded events into weekly files`() = withSegments { segments ->
         CompactionMerge(al, writesRecency = false).use { segMerge ->
-            segMerge.mergeSegmentsSync(segments, null, RecencyPartitioning.Partition).use { results ->
+            segMerge.mergeSegments(segments, null, RecencyPartitioning.Partition).use { results ->
                 assertEquals(
                     mapOf(
                         "r20210104.arrow" to listOf(put("bar", 0, 2020)),
@@ -191,8 +191,8 @@ class CompactionMergeTest {
     fun `with the iid run-end encoded, a historical merge writes the same rows as one run per entity`() = withSegments { segments ->
         CompactionMerge(al).use { plain ->
             CompactionMerge(al, reeIids = true).use { encoded ->
-                plain.mergeSegmentsSync(segments, null, historical).use { plainResults ->
-                    encoded.mergeSegmentsSync(segments, null, historical).use { encodedResults ->
+                plain.mergeSegments(segments, null, historical).use { plainResults ->
+                    encoded.mergeSegments(segments, null, historical).use { encodedResults ->
                         assertEquals(plainResults.map { plain.rowsOf(it) }, encodedResults.map { encoded.rowsOf(it) })
                         assertEquals(listOf(listOf(3, 6)), encodedResults.map { encoded.iidRunEndsOf(it) })
                     }
@@ -204,7 +204,7 @@ class CompactionMergeTest {
     @Test
     fun `with the iid run-end encoded, a current-tier merge still stores its iids plain`() = withSegments { segments ->
         CompactionMerge(al, reeIids = true).use { encoded ->
-            encoded.mergeSegmentsSync(segments, null, RecencyPartitioning.Preserve(null)).use { results ->
+            encoded.mergeSegments(segments, null, RecencyPartitioning.Preserve(null)).use { results ->
                 assertEquals(listOf(null), results.map { encoded.iidRunEndsOf(it) })
             }
         }
@@ -214,8 +214,8 @@ class CompactionMergeTest {
     fun `with the iid run-end encoded, each weekly file holds its own runs and the current file stays plain`() = withSegments { segments ->
         CompactionMerge(al).use { plain ->
             CompactionMerge(al, reeIids = true).use { encoded ->
-                plain.mergeSegmentsSync(segments, null, RecencyPartitioning.Partition).use { plainResults ->
-                    encoded.mergeSegmentsSync(segments, null, RecencyPartitioning.Partition).use { encodedResults ->
+                plain.mergeSegments(segments, null, RecencyPartitioning.Partition).use { plainResults ->
+                    encoded.mergeSegments(segments, null, RecencyPartitioning.Partition).use { encodedResults ->
                         assertEquals(
                             plainResults.associate { it.path.fileName.toString() to plain.rowsOf(it) },
                             encodedResults.associate { it.path.fileName.toString() to encoded.rowsOf(it) }
@@ -243,12 +243,12 @@ class CompactionMergeTest {
                 val slug = TableSlug.of(foo)
                 val trieWriter = PageTrieWriter(al, bp, calculateBlooms = true)
 
-                fun writeTrie(reeIids: Boolean, trieKey: String, pageSize: Int) =
+                suspend fun writeTrie(reeIids: Boolean, trieKey: String, pageSize: Int) =
                     CompactionMerge(al, reeIids).use { segMerge ->
-                        segMerge.mergeSegmentsSync(segments, null, historical).use { results ->
+                        segMerge.mergeSegments(segments, null, historical).use { results ->
                             val result = results.single()
                             Relation.loader(al, result.openForRead()).use { loader ->
-                                runBlocking { trieWriter.writePageTree(slug, trieKey, loader, result.leaves, pageSize, part = null) }
+                                trieWriter.writePageTree(slug, trieKey, loader, result.leaves, pageSize, part = null)
                             }
                         }
                     }
@@ -297,11 +297,11 @@ class CompactionMergeTest {
                 val trieKey = "l02-r20250106-p2-b00"
 
                 CompactionMerge(al, writesRecency = withRecency).use { segMerge ->
-                    segMerge.mergeSegmentsSync(segments, part, RecencyPartitioning.Preserve(LocalDate.of(2025, 1, 6))).use { results ->
+                    segMerge.mergeSegments(segments, part, RecencyPartitioning.Preserve(LocalDate.of(2025, 1, 6))).use { results ->
                         val result = results.single()
                         Relation.loader(al, result.openForRead()).use { loader ->
                             assertEquals(withRecency, loader.schema.fields.any { it.name == Trie.RECENCY_COL })
-                            runBlocking { PageTrieWriter(al, bp, calculateBlooms = true).writePageTree(slug, trieKey, loader, result.leaves, 1024, part) }
+                            PageTrieWriter(al, bp, calculateBlooms = true).writePageTree(slug, trieKey, loader, result.leaves, 1024, part)
                         }
                     }
                 }
@@ -320,7 +320,7 @@ class CompactionMergeTest {
     @Test
     fun `writing recency, each superseded event carries its recency into its weekly file`() = withSegments { segments ->
         CompactionMerge(al, writesRecency = true).use { segMerge ->
-            segMerge.mergeSegmentsSync(segments, null, RecencyPartitioning.Partition).use { results ->
+            segMerge.mergeSegments(segments, null, RecencyPartitioning.Partition).use { results ->
                 assertEquals(
                     mapOf(
                         "r20210104.arrow" to listOf(put("bar", 0, 2020) + recency(2021)),
@@ -335,7 +335,7 @@ class CompactionMergeTest {
     }
 
     @Test
-    fun `a same-transaction event overridden by a later one is resolved away before partitioning by recency`() {
+    fun `a same-transaction event overridden by a later one is resolved away before partitioning by recency`() = runTest {
         LiveTable.open(al, foo, 0L).indexTxEvents(
             Instant.parse("2020-01-01T00:00:00Z"),
             Triple(1L, 2023, 2024), Triple(2L, 2022, 2025)
@@ -343,7 +343,7 @@ class CompactionMergeTest {
             val rel = lt.relation.openSlice(al)
             MemorySegment(lt.trie.compactLogs().withIidReader(rel["_iid"]), rel).use { segment ->
                 CompactionMerge(al, writesRecency = false).use { segMerge ->
-                    segMerge.mergeSegmentsSync(listOf(segment), null, RecencyPartitioning.Partition).use { results ->
+                    segMerge.mergeSegments(listOf(segment), null, RecencyPartitioning.Partition).use { results ->
                         assertEquals(
                             mapOf(
                                 "r20250106.arrow" to listOf(
@@ -363,7 +363,7 @@ class CompactionMergeTest {
     fun `a historical merge carries each row's recency when every input carries it`() =
         withSegments(recencies = listOf(2024, 2025)) { segments ->
             CompactionMerge(al, writesRecency = true).use { segMerge ->
-                segMerge.mergeSegmentsSync(segments, null, RecencyPartitioning.Preserve(LocalDate.of(2025, 1, 6))).use { results ->
+                segMerge.mergeSegments(segments, null, RecencyPartitioning.Preserve(LocalDate.of(2025, 1, 6))).use { results ->
                     assertEquals(
                         listOf(
                             listOf(
@@ -388,7 +388,7 @@ class CompactionMergeTest {
     fun `not writing recency, a historical merge drops it even when every input carries it`() =
         withSegments(recencies = listOf(2024, 2025)) { segments ->
             CompactionMerge(al, writesRecency = false).use { segMerge ->
-                segMerge.mergeSegmentsSync(segments, null, RecencyPartitioning.Preserve(LocalDate.of(2025, 1, 6))).use { results ->
+                segMerge.mergeSegments(segments, null, RecencyPartitioning.Preserve(LocalDate.of(2025, 1, 6))).use { results ->
                     assertEquals(
                         listOf(
                             listOf(
@@ -406,7 +406,7 @@ class CompactionMergeTest {
     fun `a historical merge drops recency when any input lacks it`() =
         withSegments(recencies = listOf(2024, null)) { segments ->
             CompactionMerge(al, writesRecency = true).use { segMerge ->
-                segMerge.mergeSegmentsSync(segments, null, RecencyPartitioning.Preserve(LocalDate.of(2025, 1, 6))).use { results ->
+                segMerge.mergeSegments(segments, null, RecencyPartitioning.Preserve(LocalDate.of(2025, 1, 6))).use { results ->
                     assertEquals(
                         listOf(
                             listOf(

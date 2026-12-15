@@ -207,14 +207,6 @@ internal class CompactionMerge(
         class Preserve(val recency: LocalDate?) : RecencyPartitioning
     }
 
-    @JvmOverloads
-    fun mergeSegmentsSync(
-        segments: List<Segment>,
-        pathFilter: ByteArray?,
-        recencyPartitioning: RecencyPartitioning,
-        recencyPartition: RecencyPartition? = WEEK
-    ) = runBlocking { mergeSegments(segments, pathFilter, recencyPartitioning, recencyPartition) }
-
     suspend fun mergeSegments(
         segments: List<Segment>,
         pathFilter: ByteArray?,
@@ -315,7 +307,7 @@ private class LocalSegment(
     }
 }
 
-internal fun main() {
+internal fun main() = runBlocking {
     val dir = "/tmp/downloads/compactor-error".asPath
     val slug = TableSlug.of(fromSchemaAndTable("foo"))
     val trieKeys = listOf("l01-rc-b2c74", "l00-rc-b2c75")
@@ -326,7 +318,7 @@ internal fun main() {
                 trieKeys
                     .safeMap { trieKey -> LocalSegment(al, slug, dir, trieKey) }
                     .useAll { segments ->
-                        segMerge.mergeSegmentsSync(
+                        segMerge.mergeSegments(
                             segments, null, CompactionMerge.RecencyPartitioning.Partition
                         ).use { results ->
                             with(segMerge) {
