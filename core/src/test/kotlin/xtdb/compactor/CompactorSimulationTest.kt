@@ -229,7 +229,7 @@ class CompactorMockDriverFactory(
             LOGGER.debug("[publishTries completed] systemId=$systemId")
         }
 
-        // No-op: the mock owns no resources — the real driver closes its allocator + SegmentMerge here.
+        // No-op: the mock owns no resources — the real driver closes its allocator + CompactionMerge here.
         override fun close() = Unit
     }
 }

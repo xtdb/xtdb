@@ -22,7 +22,6 @@ import xtdb.segment.MergeTask
 import xtdb.segment.PageClassifier
 import xtdb.segment.PageSelection.PageClass
 import xtdb.segment.Segment
-import xtdb.api.TableRef
 import xtdb.table.TableSlug
 import xtdb.table.fromSchemaAndTable
 import xtdb.trie.EventRowPointer
@@ -126,7 +125,7 @@ private val IID_RUNS = Encoding.RunEnd(RunEndWidth.I32)
  *   computed as rows leave the current tier, and copied through a historical merge whose inputs all carry it.
  *   Off, every output drops the column.
  */
-internal class SegmentMerge(
+internal class CompactionMerge(
     private val al: BufferAllocator,
     private val reeIids: Boolean = false,
     // TODO(#6263): goes once recency branching is unconditional
@@ -273,7 +272,7 @@ internal class SegmentMerge(
 }
 
 /*
- *  Utilities to call SegmentMerge manually
+ *  Utilities to call CompactionMerge manually
  */
 
 private class LocalSegment(
@@ -323,12 +322,12 @@ internal fun main() {
 
     try {
         RootAllocator().use { al ->
-            SegmentMerge(al, writesRecency = false).use { segMerge ->
+            CompactionMerge(al, writesRecency = false).use { segMerge ->
                 trieKeys
                     .safeMap { trieKey -> LocalSegment(al, slug, dir, trieKey) }
                     .useAll { segments ->
                         segMerge.mergeSegmentsSync(
-                            segments, null, SegmentMerge.RecencyPartitioning.Partition
+                            segments, null, CompactionMerge.RecencyPartitioning.Partition
                         ).use { results ->
                             with(segMerge) {
                                 // here's probably where you want to do something other than printing the schema :)

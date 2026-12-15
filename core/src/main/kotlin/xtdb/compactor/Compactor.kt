@@ -91,7 +91,7 @@ interface Compactor : AutoCloseable {
                         private val tableCat = partitionState.tableCatalog
 
                         private val trieWriter = PageTrieWriter(al, bp, calculateBlooms = true)
-                        private val segMerge = SegmentMerge(al, reeIids, writesRecency)
+                        private val segMerge = CompactionMerge(al, reeIids, writesRecency)
 
                         private fun Job.trieDetails(
                             trieKey: TrieKey,
@@ -111,8 +111,8 @@ interface Compactor : AutoCloseable {
 
                                 job.trieKeys.map { BufferPoolSegment.open(al, bp, mm, slug, it) }.useAll { segs ->
                                     val recencyPartitioning =
-                                        if (job.partitionedByRecency) SegmentMerge.RecencyPartitioning.Partition
-                                        else SegmentMerge.RecencyPartitioning.Preserve(job.outputTrieKey.recency)
+                                        if (job.partitionedByRecency) CompactionMerge.RecencyPartitioning.Partition
+                                        else CompactionMerge.RecencyPartitioning.Preserve(job.outputTrieKey.recency)
 
                                     val addedTries =
                                         segMerge.mergeSegments(segs, job.part, recencyPartitioning, recencyPartition)

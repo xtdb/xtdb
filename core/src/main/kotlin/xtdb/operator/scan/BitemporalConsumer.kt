@@ -92,7 +92,7 @@ class BitemporalConsumer(private val rels: List<RelBuilder>) {
             val putReader =
                 // an erase-only leaf writes `put` as an empty struct (see #4577) — treat that as
                 // "no puts here" rather than merging its absent columns in. Checked via the struct's
-                // children rather than `_id`-presence, matching SegmentMerge's emptiness test: not
+                // children rather than `_id`-presence, matching CompactionMerge's emptiness test: not
                 // every table mandates an `_id`, and the two predicates agree for every one that does.
                 opRdr.legForOrNull("put")?.vector
                     ?.takeIf { putVec -> !putVec.fieldNames.isNullOrEmpty() }

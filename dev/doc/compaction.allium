@@ -187,7 +187,7 @@ config {
 
 contract OutputSegmentLayout {
     -- What a compaction job's output data and meta files hold, and how the meta file's trie branches.
-    -- See: compactor/OutWriter.kt, compactor/SegmentMerge.kt, trie/PageTrieWriter.kt, trie/RecencyCells.kt, trie/StreamingIidTrie.kt, trie/MetadataFileWriter.kt
+    -- See: compactor/OutWriter.kt, compactor/CompactionMerge.kt, trie/PageTrieWriter.kt, trie/RecencyCells.kt, trie/StreamingIidTrie.kt, trie/MetadataFileWriter.kt
 
     @invariant HistoricalRowsCarryComputedRecency
         -- With `opt_in_221` on, a job that partitions by recency (L0 → L1C + L1H) writes, for every row of each historical (L1H) output, the recency the merge computes for that row into a `_recency` column.

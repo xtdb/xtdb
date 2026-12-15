@@ -632,7 +632,7 @@
          (into #{}))))
 
 (t/deftest test-compactor-does-not-leak-tmp-merge-dirs
-  ;; Bug: Compactor.executeJob uses .useAll on the SegmentMerge.Results, which
+  ;; Bug: Compactor.executeJob uses .useAll on the CompactionMerge.Results, which
   ;; only closes each Result (deleting the per-recency .arrow files) but skips
   ;; Results.close() — so the merged-segments-{random}/ parent directory leaks
   ;; under the compactor's tempDir for every L0->L1 (partitioned) job, until

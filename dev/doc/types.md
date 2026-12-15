@@ -135,7 +135,7 @@ Code references are by name; Kotlin paths are under `api/src/main/kotlin/xtdb/` 
     Set operators, the nullable side of an outer join (`types/with-nullable-types`, i.e. `maybe`), `apply`, `unnest`, `table`.
 
 - **`MergeFields` is a second implementation of the join, and it has drifted from the first.**
-  `MergeFields.mergeFields` (`arrow/MergeFields.kt`) joins Arrow `Field`s rather than `VectorType`s, for compaction (`SegmentMerge`).
+  `MergeFields.mergeFields` (`arrow/MergeFields.kt`) joins Arrow `Field`s rather than `VectorType`s, for compaction (`CompactionMerge`).
 
   - **It doesn't support maps.**
     Its `Map` visitor is a `TODO`, where `MergeTypes` merges a map like any other `Listy`.

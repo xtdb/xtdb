@@ -9,7 +9,7 @@ import xtdb.arrow.RelationWriter
 import xtdb.arrow.VectorType.Companion.INSTANT
 import xtdb.arrow.VectorType.Companion.ofType
 import xtdb.compactor.RecencyPartition.*
-import xtdb.compactor.SegmentMerge.Results
+import xtdb.compactor.CompactionMerge.Results
 import xtdb.time.microsAsInstant
 import xtdb.trie.RecencyRange
 import xtdb.trie.Trie
@@ -167,7 +167,7 @@ internal interface OutWriter : AutoCloseable {
 
             override fun end(): Results {
                 unloader.end()
-                return Results(listOf(SegmentMerge.Result(outPath, recency, leaves)))
+                return Results(listOf(CompactionMerge.Result(outPath, recency, leaves)))
             }
 
             override fun close() {
