@@ -262,37 +262,6 @@ class MergePlannerTest {
             )
     }
 
-    private fun partPred(vararg part: Byte) = Predicate<ByteArray> { path ->
-        val len = minOf(path.size, part.size)
-        (0..<len).all { path[it] == part[it] }
-    }
-
-    @Test
-    fun `under a part's predicate, a subtree off the part leaves one merge above the part`() = runTest {
-        val root = seg("root", l(0))
-        val off = seg("off", b(b(l(0), null, null, null), null, null, null))
-
-        MergePlanner.plan(listOf(root, off), partPred(1, 2), classifier = null).render()
-            .shouldBe(listOf(path().pages("root" page 0)))
-    }
-
-    @Test
-    fun `under a part's predicate, merges beneath the part sit at their exact paths`() = runTest {
-        val root = seg("root", l(0))
-        val off = seg("off", b(b(l(0), null, null, null), null, null, null))
-        val part = partSeg("part", listOf(1, 2), b(null, l(0), null, null))
-
-        MergePlanner.plan(listOf(root, off, part), partPred(1, 2), classifier = null).render()
-            .shouldBe(
-                listOf(
-                    path(1, 2, 0).pages("root" page 0),
-                    path(1, 2, 1).pages("root" page 0, "part" page 0),
-                    path(1, 2, 2).pages("root" page 0),
-                    path(1, 2, 3).pages("root" page 0),
-                )
-            )
-    }
-
     @Test
     fun `a merge the page filter leaves empty is dropped, and pages are yielded after the merges that kept them`() = runTest {
         val t1 = seg("t1", b(l(0), l(1), l(2), null))

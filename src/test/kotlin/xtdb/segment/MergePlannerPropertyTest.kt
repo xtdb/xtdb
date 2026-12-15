@@ -69,11 +69,6 @@ class MergePlannerPropertyTest {
 
             override fun toString() = "IIDs $iids"
         }
-
-        class Part(val part: List<Byte>) : PathPredSpec {
-            override val pred = Predicate<ByteArray> { path -> (0..<minOf(path.size, part.size)).all { path[it] == part[it] } }
-            override fun toString() = "part $part"
-        }
     }
 
     private class PageFilterSpec(val seed: Int?) {
@@ -126,10 +121,9 @@ class MergePlannerPropertyTest {
             )
         }
 
-        private fun Random.pathPred(): PathPredSpec = when (nextInt(3)) {
+        private fun Random.pathPred(): PathPredSpec = when (nextInt(2)) {
             0 -> PathPredSpec.Unpruned
-            1 -> PathPredSpec.Iids(List(1 + nextInt(3)) { List(8) { nextInt(DEFAULT_LEVEL_WIDTH).toByte() } })
-            else -> PathPredSpec.Part(part())
+            else -> PathPredSpec.Iids(List(1 + nextInt(3)) { List(8) { nextInt(DEFAULT_LEVEL_WIDTH).toByte() } })
         }
 
         private val cases = arbitrary { rs ->

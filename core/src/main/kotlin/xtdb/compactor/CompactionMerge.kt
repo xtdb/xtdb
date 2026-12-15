@@ -17,13 +17,12 @@ import xtdb.compactor.OutWriter.OutWriters.RecencyColumn
 import xtdb.compactor.RecencyPartition.WEEK
 import xtdb.metadata.PageMetadata
 import xtdb.metadata.UNBOUND_TEMPORAL_METADATA
-import xtdb.segment.MergePlanner
-import xtdb.segment.MergeTask
 import xtdb.segment.PageClassifier
 import xtdb.segment.PageSelection.PageClass
 import xtdb.segment.Segment
 import xtdb.table.TableSlug
 import xtdb.table.fromSchemaAndTable
+import xtdb.trie.DEFAULT_LEVEL_WIDTH
 import xtdb.trie.EventRowPointer
 import xtdb.trie.LeafHeap
 import xtdb.trie.LeafPointer
@@ -165,9 +164,34 @@ internal class CompactionMerge(
 
     private val outWriters = OutWriters(al)
 
-    private suspend fun MergeTask.Merge.merge(outWriter: OutWriter, pathFilter: ByteArray?) {
-        val path = path.let { if (pathFilter == null || it.size > pathFilter.size) it else pathFilter }
+    internal class Merge(val path: ByteArray, val pages: List<Segment.Page>)
 
+    /**
+     * The merges of [pages] at or beneath [root], in IID order.
+     * A merge sits at the shallowest path with no page strictly beneath it, and holds every page whose path is a prefix of its own.
+     *
+     * @param pages each path either a prefix of [root] or beneath it; in the order each merge holds them in.
+     */
+    internal fun plan(pages: List<Segment.Page>, root: ByteArray): List<Merge> = buildList {
+        fun walk(path: ByteArray, covering: List<IndexedValue<Segment.Page>>, beneath: List<IndexedValue<Segment.Page>>) {
+            if (beneath.isEmpty()) {
+                if (covering.isNotEmpty()) add(Merge(path, covering.sortedBy { it.index }.map { it.value }))
+                return
+            }
+
+            val byBucket = beneath.groupBy { it.value.path[path.size] }
+
+            for (bucket in 0..<DEFAULT_LEVEL_WIDTH) {
+                val (atChild, belowChild) = byBucket[bucket.toByte()].orEmpty().partition { it.value.path.size == path.size + 1 }
+                walk(path + bucket.toByte(), covering + atChild, belowChild)
+            }
+        }
+
+        val (covering, beneath) = pages.withIndex().partition { it.value.path.size <= root.size }
+        walk(root, covering, beneath)
+    }
+
+    private suspend fun Merge.merge(outWriter: OutWriter) {
         val resolvedRels = mutableListOf<Relation>()
 
         try {
@@ -247,13 +271,12 @@ internal class CompactionMerge(
         }
 
         return outWriter.use {
-            for (task in MergePlanner.plan(segments, pathFilter?.toPathPredicate(), classifier = null)) {
-                if (Thread.interrupted()) throw InterruptedException()
+            val pathPred = pathFilter?.toPathPredicate()
+            val pages = segments.flatMap { seg -> seg.openMetadata().use { meta -> meta.pages(pathPred, null).flatten() } }
 
-                when (task) {
-                    is MergeTask.Merge -> task.merge(it, pathFilter)
-                    is MergeTask.Yield -> task.pages.closeAll()
-                }
+            for (merge in plan(pages, pathFilter ?: byteArrayOf())) {
+                if (Thread.interrupted()) throw InterruptedException()
+                merge.merge(it)
             }
 
             it.end()

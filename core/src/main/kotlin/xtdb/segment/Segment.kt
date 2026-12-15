@@ -48,14 +48,14 @@ interface Segment : AutoCloseable {
         val classification: PageClass
 
         /**
-         * A segment may load several of its pages into one relation,
-         * so a page mustn't load while another sharing it is still open - closing each page as [close] says ensures that.
+         * A segment may load the pages of one run into one relation, so a page's relation mustn't be used once another page of its run has loaded.
+         * Closing each page as [close] says ensures that, as does finishing with each page before the next of its run loads.
          */
         suspend fun loadDataPage(al: BufferAllocator): RelationReader
 
         /**
-         * Called at this page's [MergeTask.Yield], after every [MergeTask.Merge] that includes it;
-         * the relation [loadDataPage] returned mustn't be used afterwards.
+         * Scan calls it at this page's [MergeTask.Yield], after every [MergeTask.Merge] that includes it; compaction never does, per [loadDataPage].
+         * The relation [loadDataPage] returned mustn't be used afterwards.
          */
         override fun close()
 
