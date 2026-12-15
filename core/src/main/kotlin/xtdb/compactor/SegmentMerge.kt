@@ -166,7 +166,7 @@ internal class SegmentMerge(
 
     private val outWriters = OutWriters(al)
 
-    private suspend fun MergeTask.merge(outWriter: OutWriter, pathFilter: ByteArray?) {
+    private suspend fun MergeTask.Merge.merge(outWriter: OutWriter, pathFilter: ByteArray?) {
         val path = path.let { if (pathFilter == null || it.size > pathFilter.size) it else pathFilter }
 
         val resolvedRels = mutableListOf<Relation>()
@@ -199,7 +199,6 @@ internal class SegmentMerge(
             outWriter.endPage(ByteArrayList.from(*path))
         } finally {
             resolvedRels.closeAll()
-            this.close()
         }
     }
 
@@ -257,10 +256,13 @@ internal class SegmentMerge(
         }
 
         return outWriter.use {
-            MergePlanner.plan(segments, pathFilter?.toPathPredicate())?.tasks()?.forEach { task ->
+            for (task in MergePlanner.plan(segments, pathFilter?.toPathPredicate())) {
                 if (Thread.interrupted()) throw InterruptedException()
 
-                task.merge(it, pathFilter)
+                when (task) {
+                    is MergeTask.Merge -> task.merge(it, pathFilter)
+                    is MergeTask.Yield -> task.pages.closeAll()
+                }
             }
 
             it.end()

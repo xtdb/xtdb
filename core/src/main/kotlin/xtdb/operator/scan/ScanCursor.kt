@@ -9,7 +9,6 @@ import xtdb.api.ICursor
 import xtdb.arrow.RelationReader
 import xtdb.operator.SelectionSpec
 import xtdb.operator.scan.BitemporalConsumer.RelBuilder
-import xtdb.segment.MergePlan
 import xtdb.segment.MergeTask
 import xtdb.segment.Segment
 import xtdb.trie.ColumnName
@@ -27,12 +26,12 @@ class ScanCursor(
     private val temporalBounds: TemporalBounds, private val clampValidTime: Boolean,
 
     private val ownedSegments: List<Segment<*>>,
-    mergePlan: MergePlan?,
+    mergeTasks: List<MergeTask>,
 
     private val metrics: ScanMetrics
 ) : ICursor {
 
-    private val mergeTasks = mergePlan?.tasks() ?: Collections.emptyIterator()
+    private val mergeTasks = mergeTasks.iterator()
 
     override val cursorType get() = "scan"
     override val childCursors get() = emptyList<ICursor>()
@@ -89,27 +88,36 @@ class ScanCursor(
             ?.let { bufferedRels.add(it.openSlice(al)) }
     }
 
+    private fun merge(task: MergeTask.Merge) {
+        val resolver = openResolver()
+        val pages = open(task.pages)
+
+        // rows physically read off the pages we loaded — the scan's throughput denominator,
+        // before iid-selection and bitemporal resolution whittle them down to the emitted rows
+        metrics.addRowsRead(pages.sumOf { it.loadedRowCount.toLong() })
+
+        val pointers = pages.mapIndexedNotNull { idx, page ->
+            EventRowPointer(page.rel, task.path).takeIf { it.isValid() }?.let { LeafPointer(it, idx) }
+        }
+
+        val merge = EntityMerge(pointers)
+        val out = BitemporalConsumer(pages.map { it.out })
+
+        while (merge.nextEntity())
+            resolver.resolveEntity(merge, out)
+    }
+
+    private fun yield(task: MergeTask.Yield) {
+        for (page in task.pages)
+            openPages.remove(page)!!.use { emitPage(it) }
+
+        task.pages.closeAll()
+    }
+
     private fun bufferTask(task: MergeTask) {
-        task.use {
-            val resolver = openResolver()
-            val pages = open(task.pages)
-
-            // rows physically read off the pages we loaded — the scan's throughput denominator,
-            // before iid-selection and bitemporal resolution whittle them down to the emitted rows
-            metrics.addRowsRead(pages.sumOf { it.loadedRowCount.toLong() })
-
-            val pointers = pages.mapIndexedNotNull { idx, page ->
-                EventRowPointer(page.rel, task.path).takeIf { it.isValid() }?.let { LeafPointer(it, idx) }
-            }
-
-            val merge = EntityMerge(pointers)
-            val out = BitemporalConsumer(pages.map { it.out })
-
-            while (merge.nextEntity())
-                resolver.resolveEntity(merge, out)
-
-            for (page in task.lastUsedPages)
-                openPages.remove(page)!!.use { emitPage(it) }
+        when (task) {
+            is MergeTask.Merge -> merge(task)
+            is MergeTask.Yield -> yield(task)
         }
     }
 

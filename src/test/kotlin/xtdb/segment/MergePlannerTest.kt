@@ -1,7 +1,6 @@
 package xtdb.segment
 
 import com.carrotsearch.hppc.ByteArrayList
-import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.test.runTest
@@ -9,10 +8,10 @@ import org.junit.jupiter.api.Test
 import xtdb.segment.MergePlannerTest.RenderedMergeTask.Companion.page
 import xtdb.segment.MergePlannerTest.RenderedMergeTask.Companion.path
 import xtdb.segment.MergePlannerTest.RenderedMergeTask.Companion.render
-import xtdb.segment.MergePlannerTest.RenderedMergeTask.Companion.taskList
 import xtdb.segment.TestSegment.Companion.seg
 import xtdb.segment.TestTrie.Companion.b
 import xtdb.segment.TestTrie.Companion.l
+import xtdb.util.closeAll
 
 class MergePlannerTest {
 
@@ -27,9 +26,7 @@ class MergePlannerTest {
             fun path(vararg path: Byte) = RenderedMergeTask(ByteArrayList.from(*path), emptyList())
             infix fun String.page(pageIdx: Int) = Page(this, pageIdx)
 
-            fun MergePlan?.taskList(): List<MergeTask> = this?.tasks()?.asSequence()?.toList().orEmpty()
-
-            fun MergePlan?.render(): List<RenderedMergeTask> = taskList().map { task ->
+            fun List<MergeTask>.render(): List<RenderedMergeTask> = filterIsInstance<MergeTask.Merge>().map { task ->
                 RenderedMergeTask(
                     ByteArrayList.from(*task.path),
                     task.pages.map { page -> (page as TestSegment.Page).let { Page(it.name, it.pageIdx) } }
@@ -91,66 +88,97 @@ class MergePlannerTest {
         }
     }
 
+    private fun List<MergeTask>.renderWithYields(closeLog: MutableList<TestSegment.Page>) = map { task ->
+        when (task) {
+            is MergeTask.Merge -> ByteArrayList.from(*task.path)
+            is MergeTask.Yield -> {
+                closeLog.clear()
+                task.pages.closeAll()
+                closeLog.map { RenderedMergeTask.Page(it.name, it.pageIdx) }
+            }
+        }
+    }
+
     @Test
-    fun `each page is closed after the last task that includes it`() = runTest {
+    fun `each merged page is yielded once the plan leaves its leaf's range`() = runTest {
         val closeLog = mutableListOf<TestSegment.Page>()
         val t1 = seg("t1", b(b(null, l(0), null, l(1)), l(2), null, l(3)), closeLog)
         val log = seg("log", l(0), closeLog)
 
-        MergePlanner.plan(listOf(t1, log), null).taskList()
-            .map { task ->
-                closeLog.clear()
-                task.close()
-                ByteArrayList.from(*task.path) to closeLog.map { RenderedMergeTask.Page(it.name, it.pageIdx) }
-            }
+        MergePlanner.plan(listOf(t1, log), null).renderWithYields(closeLog)
             .shouldBe(
                 listOf(
-                    ByteArrayList.from(0, 0) to emptyList(),
-                    ByteArrayList.from(0, 1) to listOf("t1" page 0),
-                    ByteArrayList.from(0, 2) to emptyList(),
-                    ByteArrayList.from(0, 3) to listOf("t1" page 1),
-                    ByteArrayList.from(1) to listOf("t1" page 2),
-                    ByteArrayList.from(2) to emptyList(),
-                    ByteArrayList.from(3) to listOf("t1" page 3, "log" page 0),
+                    ByteArrayList.from(0, 0),
+                    ByteArrayList.from(0, 1),
+                    listOf("t1" page 0),
+                    ByteArrayList.from(0, 2),
+                    ByteArrayList.from(0, 3),
+                    listOf("t1" page 1),
+                    ByteArrayList.from(1),
+                    listOf("t1" page 2),
+                    ByteArrayList.from(2),
+                    ByteArrayList.from(3),
+                    listOf("t1" page 3),
+                    listOf("log" page 0),
                 )
             )
     }
 
     @Test
-    fun `the plan nests each task under the path prefixes it was split on`() = runTest {
-        fun MergePlan.shape(): Any = when (this) {
-            is MergePlan.Branch -> children.map { it.shape() }
-            is MergeTask -> ByteArrayList.from(*path)
+    fun `a page is yielded at its range's end even when later merges in the range drop it`() = runTest {
+        val closeLog = mutableListOf<TestSegment.Page>()
+        val t1 = seg("t1", b(l(0), null, null, l(1)), closeLog)
+        val t2 = seg("t2", b(b(l(0), l(1), l(2), l(3)), null, null, null), closeLog)
+
+        val dropT1Page0AfterT2Page0 = MergePlanner.PagesFilter { pages ->
+            pages.filterNot { page ->
+                page is TestSegment.Page && page.name == "t1" && page.pageIdx == 0
+                    && pages.none { it is TestSegment.Page && it.name == "t2" && it.pageIdx == 0 }
+            }
         }
 
-        val t1 = seg("t1", b(b(null, l(0), null, l(1)), l(2), null, l(3)))
-        val t2 = seg("t2", b(b(l(0), l(1), null, b(null, l(2), null, l(3))), null, null, b(null, l(4), null, l(5))))
-
-        MergePlanner.plan(listOf(t1, t2), null)!!.shape()
+        MergePlanner.plan(listOf(t1, t2), null, dropT1Page0AfterT2Page0).renderWithYields(closeLog)
             .shouldBe(
                 listOf(
-                    listOf(
-                        ByteArrayList.from(0, 0),
-                        ByteArrayList.from(0, 1),
-                        listOf(ByteArrayList.from(0, 3, 0), ByteArrayList.from(0, 3, 1), ByteArrayList.from(0, 3, 2), ByteArrayList.from(0, 3, 3)),
-                    ),
-                    ByteArrayList.from(1),
-                    listOf(ByteArrayList.from(3, 0), ByteArrayList.from(3, 1), ByteArrayList.from(3, 2), ByteArrayList.from(3, 3)),
+                    ByteArrayList.from(0, 0),
+                    listOf("t2" page 0),
+                    ByteArrayList.from(0, 1),
+                    listOf("t2" page 1),
+                    ByteArrayList.from(0, 2),
+                    listOf("t2" page 2),
+                    ByteArrayList.from(0, 3),
+                    listOf("t2" page 3),
+                    listOf("t1" page 0),
+                    ByteArrayList.from(3),
+                    listOf("t1" page 1),
                 )
             )
-
-        MergePlanner.plan(listOf(seg("log", l(0))), null)!!.shape()
-            .shouldBe(ByteArrayList.from())
     }
 
     @Test
-    fun `a plan with no tasks is null`() = runTest {
-        MergePlanner.plan(emptyList(), null).shouldBe(null)
-        MergePlanner.plan(listOf(seg("t1", b(l(0), l(1), null, null))), { it.isEmpty() }).shouldBe(null)
+    fun `a page no merge includes is never yielded`() = runTest {
+        val closeLog = mutableListOf<TestSegment.Page>()
+        val t1 = seg("t1", b(l(0), null, null, l(1)), closeLog)
+        val log = seg("log", l(0), closeLog)
+
+        val dropLog = MergePlanner.PagesFilter { pages ->
+            pages.filterNot { it is TestSegment.Page && it.name == "log" }
+        }
+
+        MergePlanner.plan(listOf(t1, log), null, dropLog).renderWithYields(closeLog)
+            .shouldBe(
+                listOf(
+                    ByteArrayList.from(0),
+                    listOf("t1" page 0),
+                    ByteArrayList.from(3),
+                    listOf("t1" page 1),
+                )
+            )
     }
 
     @Test
-    fun `a branch has at least one child`() {
-        shouldThrow<IllegalArgumentException> { MergePlan.Branch(emptyList()) }
+    fun `a plan with no merges is empty`() = runTest {
+        MergePlanner.plan(emptyList(), null).shouldBe(emptyList())
+        MergePlanner.plan(listOf(seg("t1", b(l(0), l(1), null, null))), { it.isEmpty() }).shouldBe(emptyList())
     }
 }

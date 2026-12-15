@@ -51,7 +51,7 @@ interface Segment<L> : AutoCloseable {
         suspend fun loadDataPage(al: BufferAllocator): RelationReader
 
         /**
-         * Called once the last [MergeTask] that includes this page has finished with it;
+         * Called at this page's [MergeTask.Yield], after every [MergeTask.Merge] that includes it;
          * the relation [loadDataPage] returned mustn't be used afterwards.
          */
         override fun close()
