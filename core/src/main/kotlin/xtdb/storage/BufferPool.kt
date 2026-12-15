@@ -49,6 +49,13 @@ interface BufferPool : AutoCloseable {
     suspend fun getRecordBatch(key: Path, idx: Int): ArrowRecordBatch
 
     /**
+     * Opens the given arrow file to read its data pages, until the returned [DataFile] is closed.
+     *
+     * Throws if not an arrow file.
+     */
+    suspend fun openDataFile(key: Path): DataFile = PerPageDataFile(this, key, getFooter(key))
+
+    /**
      * Opens the given arrow file to read its pages straight from storage, bypassing the memory cache.
      *
      * The pool holds what the file needs to stay readable until the caller closes the returned loader.
@@ -164,6 +171,8 @@ class ReadOnlyBufferPool(private val delegate: BufferPool) : BufferPool {
     override suspend fun getFooter(key: Path): ArrowFooter = delegate.getFooter(key)
 
     override suspend fun getRecordBatch(key: Path, idx: Int): ArrowRecordBatch = delegate.getRecordBatch(key, idx)
+
+    override suspend fun openDataFile(key: Path): DataFile = delegate.openDataFile(key)
 
     override suspend fun openDataFileLoader(al: BufferAllocator, key: Path) = delegate.openDataFileLoader(al, key)
 

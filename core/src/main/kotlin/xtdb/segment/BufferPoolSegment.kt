@@ -4,7 +4,6 @@ import com.carrotsearch.hppc.IntObjectHashMap
 import com.carrotsearch.hppc.IntObjectMap
 import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
-import org.apache.arrow.vector.ipc.message.ArrowFooter
 import org.apache.arrow.vector.types.pojo.Schema
 import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
@@ -13,6 +12,7 @@ import xtdb.log.proto.TemporalMetadata
 import xtdb.metadata.PageMetadata
 import xtdb.segment.PageSelection.PageClass
 import xtdb.storage.BufferPool
+import xtdb.storage.DataFile
 import xtdb.table.TableSlug
 import xtdb.trie.ArrowHashTrie
 import xtdb.trie.Trie
@@ -25,7 +25,7 @@ import java.util.function.Predicate
 
 class BufferPoolSegment private constructor(
     private val al: BufferAllocator, private val bp: BufferPool, private val mm: PageMetadata.Factory,
-    val slug: TableSlug, val trieKey: TrieKey, private val footer: ArrowFooter,
+    val slug: TableSlug, val trieKey: TrieKey, private val dataFile: DataFile,
 ) : Segment {
     val dataFilePath = slug.dataFilePath(trieKey)
     private val parsedTrieKey = Trie.parseKey(trieKey)
@@ -36,7 +36,7 @@ class BufferPoolSegment private constructor(
 
     override val sameSystemTimeResolved = parsedTrieKey.level != 0L
 
-    override val schema: Schema = footer.schema
+    override val schema: Schema = dataFile.footer.schema
 
     private inner class PooledRelation : AutoCloseable {
         private val rel = Relation(al, schema)
@@ -47,7 +47,7 @@ class BufferPoolSegment private constructor(
             if (loadedPage === page) return rel
 
             rel.closeOnCatch { rel ->
-                bp.getRecordBatch(dataFilePath, page.dataPageIndex).use { rb -> rel.load(rb) }
+                dataFile.getRecordBatch(page.dataPageIndex).use { rb -> rel.load(rb) }
             }
             loadedPage = page
             return rel
@@ -83,7 +83,7 @@ class BufferPoolSegment private constructor(
         }
     }
 
-    private inner class DataFile(al: BufferAllocator, loader: Relation.Loader) : Segment.OpenDataFile {
+    private inner class LoaderDataFile(al: BufferAllocator, loader: Relation.Loader) : Segment.OpenDataFile {
         private val rels = RecencyCellRelations(al, loader)
 
         override fun loadPage(page: Segment.Page) = rels.load((page as DataPage).leaf)
@@ -124,15 +124,15 @@ class BufferPoolSegment private constructor(
     override suspend fun openMetadata(): Metadata = Metadata(mm.openPageMetadata(slug.metaFilePath(trieKey)))
 
     override suspend fun openDataFile(al: BufferAllocator): Segment.OpenDataFile =
-        bp.openDataFileLoader(al, dataFilePath).closeOnCatch { DataFile(al, it) }
+        bp.openDataFileLoader(al, dataFilePath).closeOnCatch { LoaderDataFile(al, it) }
 
-    override fun close() {
-        relPool.closeAll()
-    }
+    override fun close() = dataFile.use { relPool.closeAll() }
 
     companion object {
         suspend fun open(al: BufferAllocator, bp: BufferPool, mm: PageMetadata.Factory, slug: TableSlug, trieKey: TrieKey) =
-            BufferPoolSegment(al, bp, mm, slug, trieKey, bp.getFooter(slug.dataFilePath(trieKey)))
+            bp.openDataFile(slug.dataFilePath(trieKey)).closeOnCatch { dataFile ->
+                BufferPoolSegment(al, bp, mm, slug, trieKey, dataFile)
+            }
 
         @JvmStatic
         fun openSync(al: BufferAllocator, bp: BufferPool, mm: PageMetadata.Factory, slug: TableSlug, trieKey: TrieKey) =
