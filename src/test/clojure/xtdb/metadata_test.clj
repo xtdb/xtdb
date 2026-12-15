@@ -134,7 +134,7 @@
         (t/testing "L0"
           (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l0-trie-key 0))]
             (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-              (t/is (= 4 (.rowIndex page-metadata "_id" 0)))
+              (t/is (= 4 (.rowIndex (.getContent page-metadata) "_id" 0)))
 
               (let [selected-pages (.select literal-selector (.getContent page-metadata))]
                 (doseq [page-idx relevant-pages]
@@ -159,7 +159,7 @@
     (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
       (let [sys-time-micros (time/instant->micros #xt/instant "2020-01-01T00:00:00.000000Z")
             temporal-metadata (tu/->temporal-metadata sys-time-micros Long/MAX_VALUE sys-time-micros sys-time-micros)]
-        (t/is (= temporal-metadata (.temporalMetadata page-metadata 0)))))))
+        (t/is (= temporal-metadata (.temporalMetadata (.getContent page-metadata) 0)))))))
 
 (t/deftest test-boolean-metadata
   (xt/submit-tx tu/*node* [[:put-docs :xt_docs {:xt/id 1 :boolean-or-int true}]])
@@ -172,7 +172,7 @@
       (let [meta-file-path (.metaFilePath (TableSlug. "public$xt_docs") ^String (trie/->l0-trie-key 0))]
         (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
           (let [selected-pages (.select true-selector (.getContent page-metadata))]
-            (t/is (= 5 (.rowIndex page-metadata "boolean_or_int" 0)))
+            (t/is (= 5 (.rowIndex (.getContent page-metadata) "boolean_or_int" 0)))
 
             (t/is (true? (.isSet selected-pages 0)))))))
 
@@ -182,7 +182,7 @@
       (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 0))]
         (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
           (let [selected-pages (.select true-selector (.getContent page-metadata))]
-            (t/is (= 5 (.rowIndex page-metadata "boolean_or_int" 0)))
+            (t/is (= 5 (.rowIndex (.getContent page-metadata) "boolean_or_int" 0)))
 
             (t/is (true? (.isSet selected-pages 0)))))))))
 
@@ -207,12 +207,12 @@
           (t/testing "L0"
             (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l0-trie-key 0))]
               (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-                (t/is (= 6 (.rowIndex page-metadata "colours" 0))))))
+                (t/is (= 6 (.rowIndex (.getContent page-metadata) "colours" 0))))))
 
           (t/testing "L1"
             (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 0))]
               (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-                (t/is (= 6 (.rowIndex page-metadata "colours" 0)))))))))))
+                (t/is (= 6 (.rowIndex (.getContent page-metadata) "colours" 0)))))))))))
 
 (t/deftest test-duration-metadata-4198
   (let [node-dir (util/->path "target/test-duration-metadata")]
@@ -237,7 +237,7 @@
 
         (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 0))]
           (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-            (t/is (= 5 (.rowIndex page-metadata "duration" 0)))))))))
+            (t/is (= 5 (.rowIndex (.getContent page-metadata) "duration" 0)))))))))
 
 (t/deftest test-missing-type-metadata-4665
   (xt/execute-tx tu/*node* [[:put-docs :xt_docs {:xt/id "foo", :foo 4}]])

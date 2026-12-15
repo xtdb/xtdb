@@ -70,7 +70,7 @@
                                    recency-vec (.vectorFor data-rel "_recency")]]
                          {:page-idx page-idx
                           :bound bound
-                          :max-recency (.maxRecency page-meta page-idx)
+                          :max-recency (.maxRecency (.getContent page-meta) page-idx)
                           :newest (reduce max Long/MIN_VALUE
                                           (map #(.getLong recency-vec %) (range (.getRowCount data-rel))))}))]
         {:recency-branched? (contains? (set (.getLegNames nodes)) "branch-recency")

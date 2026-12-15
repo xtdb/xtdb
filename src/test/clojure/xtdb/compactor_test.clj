@@ -270,10 +270,10 @@
 
               #_ ; TODO discarded — enabling it needs the doseq's assertions checked over
               (doseq [{:keys [^String trie-key]} (map trie/parse-trie-file-path meta-files)]
-                (util/with-open [seg (BufferPoolSegment/openSync tu/*allocator* bp meta-mgr slug trie-key nil)
-                                 seg-meta (.openMetadataSync seg nil)]
-                  (doseq [leaf (.getLeaves (.getTrie seg-meta))
-                          :let [page (.getPage (.page seg-meta leaf))]]
+                (util/with-open [seg (BufferPoolSegment/openSync tu/*allocator* bp meta-mgr slug trie-key)
+                                 seg-meta (.openMetadataSync seg)]
+                  (doseq [run (.pages seg-meta nil nil)
+                          page run]
                     (try
                       (t/is (pos? (.getRowCount (.loadDataPage page tu/*allocator*))))
                       (finally (.close page)))))))))))))

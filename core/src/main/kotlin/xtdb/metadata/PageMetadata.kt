@@ -70,6 +70,58 @@ class ContentMetadata internal constructor(
     private val pageIdxs: Map<ColumnName, PageRows>,
 ) {
     internal fun rowsOf(columnName: String): PageRows? = pageIdxs[columnName]
+
+    private val minReader: VectorReader?
+    private val maxReader: VectorReader?
+
+    init {
+        val temporalColTypesReader = columns.fieldVectorOrNull("date-times")
+
+        minReader = temporalColTypesReader?.fieldVectorOrNull("min")
+        maxReader = temporalColTypesReader?.fieldVectorOrNull("max")
+    }
+
+    fun rowIndex(columnName: String, pageIdx: Int) = rowsOf(columnName)?.rowOf(pageIdx) ?: -1
+
+    fun temporalMetadata(pageIdx: Int): TemporalMetadata {
+        val minReader = requireNotNull(minReader)
+        val maxReader = requireNotNull(maxReader)
+
+        val systemFromIdx = rowIndex("_system_from", pageIdx).coerceAtLeast(0)
+        val validFromIdx = rowIndex("_valid_from", pageIdx).coerceAtLeast(0)
+        val validToIdx = rowIndex("_valid_to", pageIdx).coerceAtLeast(0)
+
+        // a 0-row page (e.g. an empty table) writes its temporal columns' metadata but no min/max,
+        // so the bounds are absent. Report the empty-set (proto defaults, min > max): the page then
+        // matches no temporal predicate and is skipped, rather than dereferencing the missing value.
+        if (minReader.isNull(validFromIdx)) return TemporalMetadata.newBuilder().build()
+
+        return TemporalMetadata.newBuilder()
+            .setMinValidFrom(floor(minReader.getDouble(validFromIdx) * MICRO_HZ).toLong())
+            .setMaxValidFrom(ceil(maxReader.getDouble(validFromIdx) * MICRO_HZ).toLong())
+            .setMinValidTo(floor(minReader.getDouble(validToIdx) * MICRO_HZ).toLong())
+            .setMaxValidTo(ceil(maxReader.getDouble(validToIdx) * MICRO_HZ).toLong())
+            .setMinSystemFrom(floor(minReader.getDouble(systemFromIdx) * MICRO_HZ).toLong())
+            .setMaxSystemFrom(ceil(maxReader.getDouble(systemFromIdx) * MICRO_HZ).toLong())
+            .build()
+    }
+
+    /**
+     * The newest `_recency` on the page, rounded up to the microsecond so that it stays an upper bound;
+     * null when the data carries no `_recency`.
+     */
+    fun maxRecency(pageIdx: Int): RecencyMicros? {
+        val maxReader = maxReader ?: return null
+        val idx = rowIndex(Trie.RECENCY_COL, pageIdx)
+        if (idx < 0 || maxReader.isNull(idx)) return null
+        return ceil(maxReader.getDouble(idx) * MICRO_HZ).toLong()
+    }
+
+    /**
+     * The page's [maxRecency], no later than [fileRecency], the recency of the file it is in.
+     */
+    fun recency(pageIdx: Int, fileRecency: RecencyMicros): RecencyMicros =
+        minOf(fileRecency, maxRecency(pageIdx) ?: Long.MAX_VALUE)
 }
 
 internal val UNBOUND_TEMPORAL_METADATA =
@@ -136,53 +188,6 @@ class PageMetadata private constructor(private val rel: Relation, pageIdxs: Page
     val content = ContentMetadata(metadataLeafReader.valueCount, metadataLeafReader.fieldVector("columns").listElements, pageIdxs)
 
     val pageCount get() = content.pageCount
-
-    private val minReader: VectorReader?
-    private val maxReader: VectorReader?
-
-    init {
-        val temporalColTypesReader = content.columns.fieldVectorOrNull("date-times")
-
-        minReader = temporalColTypesReader?.fieldVectorOrNull("min")
-        maxReader = temporalColTypesReader?.fieldVectorOrNull("max")
-    }
-
-    fun rowIndex(columnName: String, pageIdx: Int) = content.rowsOf(columnName)?.rowOf(pageIdx) ?: -1
-
-    fun temporalMetadata(pageIdx: Int): TemporalMetadata {
-        // it seems in some tests we have files without any temporal values in...?
-        val minReader = requireNotNull(minReader)
-        val maxReader = requireNotNull(maxReader)
-
-        val systemFromIdx = rowIndex("_system_from", pageIdx).coerceAtLeast(0)
-        val validFromIdx = rowIndex("_valid_from", pageIdx).coerceAtLeast(0)
-        val validToIdx = rowIndex("_valid_to", pageIdx).coerceAtLeast(0)
-
-        // a 0-row page (e.g. an empty table) writes its temporal columns' metadata but no min/max,
-        // so the bounds are absent. Report the empty-set (proto defaults, min > max): the page then
-        // matches no temporal predicate and is skipped, rather than dereferencing the missing value.
-        if (minReader.isNull(validFromIdx)) return TemporalMetadata.newBuilder().build()
-
-        return TemporalMetadata.newBuilder()
-            .setMinValidFrom(floor(minReader.getDouble(validFromIdx) * MICRO_HZ).toLong())
-            .setMaxValidFrom(ceil(maxReader.getDouble(validFromIdx) * MICRO_HZ).toLong())
-            .setMinValidTo(floor(minReader.getDouble(validToIdx) * MICRO_HZ).toLong())
-            .setMaxValidTo(ceil(maxReader.getDouble(validToIdx) * MICRO_HZ).toLong())
-            .setMinSystemFrom(floor(minReader.getDouble(systemFromIdx) * MICRO_HZ).toLong())
-            .setMaxSystemFrom(ceil(maxReader.getDouble(systemFromIdx) * MICRO_HZ).toLong())
-            .build()
-    }
-
-    /**
-     * The newest `_recency` on the page, rounded up to the microsecond so that it stays an upper bound;
-     * null when the data carries no `_recency`.
-     */
-    fun maxRecency(pageIdx: Int): RecencyMicros? {
-        val maxReader = maxReader ?: return null
-        val idx = rowIndex(Trie.RECENCY_COL, pageIdx)
-        if (idx < 0 || maxReader.isNull(idx)) return null
-        return ceil(maxReader.getDouble(idx) * MICRO_HZ).toLong()
-    }
 
     override fun close() = rel.close()
 

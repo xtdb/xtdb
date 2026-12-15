@@ -9,14 +9,11 @@ import org.apache.arrow.vector.types.pojo.Schema
 import xtdb.arrow.Relation
 import xtdb.arrow.RelationReader
 import xtdb.arrow.VectorIndirection.Mask
-import xtdb.metadata.MetadataPredicate
+import xtdb.log.proto.TemporalMetadata
 import xtdb.metadata.PageMetadata
-import xtdb.segment.Segment.PageMeta
-import xtdb.segment.Segment.PageMeta.Companion.pageMeta
+import xtdb.segment.PageSelection.PageClass
 import xtdb.storage.BufferPool
 import xtdb.table.TableSlug
-import xtdb.trie.ArrowHashTrie
-import xtdb.trie.HashTrie
 import xtdb.trie.Trie
 import xtdb.trie.RecencyMicros
 import xtdb.trie.TrieKey
@@ -27,9 +24,8 @@ import java.util.function.Predicate
 
 class BufferPoolSegment private constructor(
     private val al: BufferAllocator, private val bp: BufferPool, private val mm: PageMetadata.Factory,
-    val slug: TableSlug, val trieKey: TrieKey, val metadataPredicate: MetadataPredicate?,
-    private val footer: ArrowFooter,
-) : Segment<ArrowHashTrie.Leaf> {
+    val slug: TableSlug, val trieKey: TrieKey, private val footer: ArrowFooter,
+) : Segment {
     val dataFilePath = slug.dataFilePath(trieKey)
     private val parsedTrieKey = Trie.parseKey(trieKey)
     private val recency: RecencyMicros = parsedTrieKey.recency?.atStartOfDay()?.asMicros ?: Long.MAX_VALUE
@@ -69,8 +65,10 @@ class BufferPoolSegment private constructor(
     private val relPool: IntObjectMap<PooledRelation> = IntObjectHashMap()
 
     private inner class DataPage(
-        override val path: ByteArray, val dataPageIndex: Int, private val recencyCell: Int
-    ) : Segment.Page<ArrowHashTrie.Leaf> {
+        override val path: ByteArray, val dataPageIndex: Int, private val recencyCell: Int,
+        override val temporalMetadata: TemporalMetadata, override val recency: RecencyMicros,
+        override val classification: PageClass,
+    ) : Segment.Page {
         override val sameSystemTimeResolved get() = this@BufferPoolSegment.sameSystemTimeResolved
 
         override suspend fun loadDataPage(al: BufferAllocator): RelationReader =
@@ -81,78 +79,51 @@ class BufferPoolSegment private constructor(
         }
     }
 
-    private val dataPages = arrayOfNulls<DataPage>(footer.recordBatches.size)
+    inner class Metadata(private val pageMetadata: PageMetadata) : Segment.Metadata {
 
-    private fun dataPage(leaf: ArrowHashTrie.Leaf): DataPage =
-        dataPages[leaf.dataPageIndex]
-            ?: DataPage(leaf.path, leaf.dataPageIndex, leaf.recencyCell).also { dataPages[leaf.dataPageIndex] = it }
+        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Segment.Page>> {
+            val runs = pageMetadata.trie.leafRuns(pathPred)
+            if (runs.isEmpty()) return emptyList()
 
-    inner class Metadata(
-        private val pageMetadata: PageMetadata, pathPred: Predicate<ByteArray>?
-    ) : Segment.Metadata<ArrowHashTrie.Leaf> {
+            val content = pageMetadata.content
 
-        override val trie get() = pageMetadata.trie
-
-        private val selectedPages = metadataPredicate?.let { pred ->
-            if (pathPred == null) pred.select(pageMetadata.content)
-            else pred.select(pageMetadata.content, pagesUnder(pathPred))
-        }
-
-        private fun pagesUnder(pathPred: Predicate<ByteArray>): Mask {
-            val words = LongArray((pageMetadata.pageCount + 63) ushr 6)
-
-            fun walk(node: HashTrie.Node<ArrowHashTrie.Leaf>) {
-                if (!pathPred.test(node.path)) return
-
-                when (node) {
-                    is HashTrie.IidBranch -> node.hashChildren.forEach { it?.let(::walk) }
-                    is HashTrie.RecencyBranch -> node.buckets.forEach { walk(it.node) }
-                    is HashTrie.Leaf -> {
-                        val page = (node as ArrowHashTrie.Leaf).dataPageIndex
-                        words[page ushr 6] = words[page ushr 6] or (1L shl (page and 63))
-                    }
+            val classes = classifier?.let { c ->
+                val words = LongArray((content.pageCount + 63) ushr 6)
+                for (leaf in runs.flatten()) {
+                    val page = leaf.dataPageIndex
+                    words[page ushr 6] = words[page ushr 6] or (1L shl (page and 63))
                 }
+                c.classify(content, Mask.ofWords(words, content.pageCount), recency)
             }
 
-            trie.rootNode?.let(::walk)
-            return Mask.ofWords(words, pageMetadata.pageCount)
+            return runs.mapNotNull { run ->
+                run.mapNotNull { leaf ->
+                    val dataPageIndex = leaf.dataPageIndex
+                    val classification = if (classes == null) PageClass.EMIT else classes[dataPageIndex] ?: return@mapNotNull null
+
+                    DataPage(
+                        leaf.path, dataPageIndex, leaf.recencyCell,
+                        content.temporalMetadata(dataPageIndex), content.recency(dataPageIndex, recency), classification
+                    )
+                }.takeIf { it.isNotEmpty() }
+            }
         }
-
-        private val pages = arrayOfNulls<PageMeta<ArrowHashTrie.Leaf>>(pageMetadata.pageCount)
-
-        override fun page(leaf: ArrowHashTrie.Leaf): PageMeta<ArrowHashTrie.Leaf> {
-            val dataPageIndex = leaf.dataPageIndex
-
-            return pages[dataPageIndex]
-                ?: pageMeta(
-                    dataPage(leaf), this, leaf,
-                    pageMetadata.temporalMetadata(dataPageIndex),
-                    minOf(recency, pageMetadata.maxRecency(dataPageIndex) ?: Long.MAX_VALUE)
-                ).also { pages[dataPageIndex] = it }
-        }
-
-        override fun testPage(leaf: ArrowHashTrie.Leaf) = selectedPages?.isSet(leaf.dataPageIndex) ?: true
 
         override fun close() = pageMetadata.close()
     }
 
-    override suspend fun openMetadata(pathPred: Predicate<ByteArray>?): Metadata =
-        Metadata(mm.openPageMetadata(slug.metaFilePath(trieKey)), pathPred)
+    override suspend fun openMetadata(): Metadata = Metadata(mm.openPageMetadata(slug.metaFilePath(trieKey)))
 
     override fun close() {
         relPool.closeAll()
     }
 
     companion object {
-        suspend fun open(
-            al: BufferAllocator, bp: BufferPool, mm: PageMetadata.Factory,
-            slug: TableSlug, trieKey: TrieKey, metadataPredicate: MetadataPredicate? = null,
-        ) = BufferPoolSegment(al, bp, mm, slug, trieKey, metadataPredicate, bp.getFooter(slug.dataFilePath(trieKey)))
+        suspend fun open(al: BufferAllocator, bp: BufferPool, mm: PageMetadata.Factory, slug: TableSlug, trieKey: TrieKey) =
+            BufferPoolSegment(al, bp, mm, slug, trieKey, bp.getFooter(slug.dataFilePath(trieKey)))
 
         @JvmStatic
-        fun openSync(
-            al: BufferAllocator, bp: BufferPool, mm: PageMetadata.Factory,
-            slug: TableSlug, trieKey: TrieKey, metadataPredicate: MetadataPredicate?,
-        ) = runBlocking { open(al, bp, mm, slug, trieKey, metadataPredicate) }
+        fun openSync(al: BufferAllocator, bp: BufferPool, mm: PageMetadata.Factory, slug: TableSlug, trieKey: TrieKey) =
+            runBlocking { open(al, bp, mm, slug, trieKey) }
     }
 }

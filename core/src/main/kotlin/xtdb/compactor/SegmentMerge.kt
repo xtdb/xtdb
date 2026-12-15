@@ -19,12 +19,12 @@ import xtdb.metadata.PageMetadata
 import xtdb.metadata.UNBOUND_TEMPORAL_METADATA
 import xtdb.segment.MergePlanner
 import xtdb.segment.MergeTask
+import xtdb.segment.PageClassifier
+import xtdb.segment.PageSelection.PageClass
 import xtdb.segment.Segment
-import xtdb.segment.Segment.PageMeta.Companion.pageMeta
 import xtdb.api.TableRef
 import xtdb.table.TableSlug
 import xtdb.table.fromSchemaAndTable
-import xtdb.trie.ArrowHashTrie
 import xtdb.trie.EventRowPointer
 import xtdb.trie.LeafHeap
 import xtdb.trie.LeafPointer
@@ -166,7 +166,7 @@ internal class SegmentMerge(
 
     private val outWriters = OutWriters(al)
 
-    private suspend fun MergeTask.merge(outWriter: OutWriter, pathFilter: ByteArray?) {
+    private suspend fun MergeTask.Merge.merge(outWriter: OutWriter, pathFilter: ByteArray?) {
         val path = path.let { if (pathFilter == null || it.size > pathFilter.size) it else pathFilter }
 
         val resolvedRels = mutableListOf<Relation>()
@@ -199,7 +199,6 @@ internal class SegmentMerge(
             outWriter.endPage(ByteArrayList.from(*path))
         } finally {
             resolvedRels.closeAll()
-            this.close()
         }
     }
 
@@ -211,14 +210,14 @@ internal class SegmentMerge(
 
     @JvmOverloads
     fun mergeSegmentsSync(
-        segments: List<Segment<*>>,
+        segments: List<Segment>,
         pathFilter: ByteArray?,
         recencyPartitioning: RecencyPartitioning,
         recencyPartition: RecencyPartition? = WEEK
     ) = runBlocking { mergeSegments(segments, pathFilter, recencyPartitioning, recencyPartition) }
 
     suspend fun mergeSegments(
-        segments: List<Segment<*>>,
+        segments: List<Segment>,
         pathFilter: ByteArray?,
         recencyPartitioning: RecencyPartitioning,
         recencyPartition: RecencyPartition? = WEEK
@@ -257,10 +256,13 @@ internal class SegmentMerge(
         }
 
         return outWriter.use {
-            MergePlanner.plan(segments, pathFilter?.toPathPredicate())?.tasks()?.forEach { task ->
+            for (task in MergePlanner.plan(segments, pathFilter?.toPathPredicate(), classifier = null)) {
                 if (Thread.interrupted()) throw InterruptedException()
 
-                task.merge(it, pathFilter)
+                when (task) {
+                    is MergeTask.Merge -> task.merge(it, pathFilter)
+                    is MergeTask.Yield -> task.pages.closeAll()
+                }
             }
 
             it.end()
@@ -276,26 +278,27 @@ internal class SegmentMerge(
 
 private class LocalSegment(
     private val al: BufferAllocator, slug: TableSlug, dir: Path, trieKey: TrieKey,
-) : Segment<ArrowHashTrie.Leaf>, AutoCloseable {
+) : Segment, AutoCloseable {
 
     private val dataFile = dir.resolve(slug.dataFilePath(trieKey))
     private val metaFile = dir.resolve(slug.metaFilePath(trieKey))
     private val parsedTrieKey = Trie.parseKey(trieKey)
     private val recency: RecencyMicros = parsedTrieKey.recency?.atStartOfDay()?.asMicros ?: Long.MAX_VALUE
 
-    inner class Metadata : Segment.Metadata<ArrowHashTrie.Leaf> {
+    inner class Metadata : Segment.Metadata {
         private val pageMetadata = PageMetadata.open(al, metaFile)
-        override val trie get() = pageMetadata.trie
 
-        // in the utility, we keep the Segments open throughout,
-        // so can be excused for the dataLoader being used 'outside its lifetime'
-        override fun page(leaf: ArrowHashTrie.Leaf) =
-            pageMeta(
-                Segment.Page.page(leaf.path, sameSystemTimeResolved) { al -> dataLoader.loadPage(leaf.dataPageIndex, al) },
-                this, leaf, UNBOUND_TEMPORAL_METADATA, recency
-            )
-
-        override fun testPage(leaf: ArrowHashTrie.Leaf) = true
+        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Segment.Page>> {
+            // in the utility, we keep the Segments open throughout,
+            // so can be excused for the dataLoader being used 'outside its lifetime'
+            return pageMetadata.trie.leafRuns(pathPred).map { run ->
+                run.map { leaf ->
+                    Segment.Page.page(leaf.path, sameSystemTimeResolved, UNBOUND_TEMPORAL_METADATA, recency, PageClass.EMIT) { al ->
+                        dataLoader.loadPage(leaf.dataPageIndex, al)
+                    }
+                }
+            }
+        }
 
         override fun close() = pageMetadata.close()
     }
@@ -303,7 +306,7 @@ private class LocalSegment(
     override val part = parsedTrieKey.part?.toArray()
     override val sameSystemTimeResolved = parsedTrieKey.level != 0L
 
-    override suspend fun openMetadata(pathPred: Predicate<ByteArray>?): Metadata = Metadata()
+    override suspend fun openMetadata(): Metadata = Metadata()
 
     private val dataLoader = Relation.loader(al, dataFile)
     override val schema: Schema get() = dataLoader.schema

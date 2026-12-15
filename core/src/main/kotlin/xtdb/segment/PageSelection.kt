@@ -1,7 +1,8 @@
 package xtdb.segment
 
+import xtdb.log.proto.TemporalMetadata
 import xtdb.segment.PageSelection.PageClass.*
-import xtdb.segment.Segment.PageMeta
+import xtdb.trie.RecencyMicros
 import xtdb.util.TemporalBounds
 import xtdb.util.TemporalDimension
 import xtdb.util.intersects
@@ -23,44 +24,40 @@ class PageSelection(
     private val seesPolygonBounds = projectsTemporalCols && !clampValidTime
 
     /**
-     * What a page can do to a query's result, judged from the page and the query alone.
+     * What a page can do to a query's result, judged from the page and the query alone; null where nothing in it can affect the result.
      * Which [MAY_AFFECT] pages a query reads depends on the [EMIT] pages beside them - see [select].
      */
-    internal enum class PageClass {
+    enum class PageClass {
         /**
-         * Rows in this page can appear in the output.
-         * Temporal bounds and recency match the query, and so does the content predicate ([PageMeta.testMetadata]).
+         * Rows in this page can appear in the output: temporal bounds and recency match the query, and so does its content.
          */
         EMIT,
 
         /**
          * Rows here may affect an emit row, though none of them appear in the output:
-         * - temporal bounds and recency match the query, but the content predicate doesn't - they may supersede an emit row;
+         * - temporal bounds and recency match the query, but the content doesn't - they may supersede an emit row;
          * - the page overlaps the query in system time, and the query sees where an emit row's polygon ends - they may bound it;
          * - or it may hold an erase, which removes an emit row whatever its bounds (#6358).
          */
         MAY_AFFECT,
-
-        /**
-         * Nothing in this page can affect the result.
-         */
-        IRRELEVANT
     }
 
-    internal fun classify(page: PageMeta<*>): PageClass {
-        val tm = page.temporalMetadata
+    /**
+     * @param matchesContent whether the page may hold rows satisfying the query's content predicate
+     */
+    fun classify(tm: TemporalMetadata, recency: RecencyMicros, matchesContent: Boolean): PageClass? {
         val minQueryRecency = minOf(queryBounds.validTime.lower, queryBounds.systemTime.lower)
 
         return when {
             // No part of a row's polygon lies past its recency in both dimensions at once,
             // so a page at or below the smaller of the query's lower bounds has no row inside them.
-            tm.intersects(queryBounds) && minQueryRecency < page.recency ->
-                if (page.testMetadata()) EMIT else MAY_AFFECT
+            tm.intersects(queryBounds) && minQueryRecency < recency ->
+                if (matchesContent) EMIT else MAY_AFFECT
 
             tm.mayHoldErase -> MAY_AFFECT
             seesPolygonBounds && tm.intersectsSystemTime(queryBounds) -> MAY_AFFECT
 
-            else -> IRRELEVANT
+            else -> null
         }
     }
 
@@ -72,14 +69,22 @@ class PageSelection(
      * it then supersedes the emit row, or bounds its polygon.
      * An erase is the exception, removing the emit row whatever its valid time (#6358).
      */
-    fun <P : PageMeta<*>> select(pages: List<P>): List<P> {
+    fun <P : Segment.Page> select(pages: List<P>): List<P> = select(pages) { it.classification }
+
+    /**
+     * [select] over whole trie files, which carry no content metadata, so a file the query's bounds match is an [EMIT] file.
+     */
+    fun <F : PageBounds> selectFiles(files: List<F>): List<F> =
+        select(files) { classify(it.temporalMetadata, it.recency, matchesContent = true) }
+
+    private inline fun <P : PageBounds> select(pages: List<P>, classOf: (P) -> PageClass?): List<P> {
         val emitPages = mutableListOf<P>()
         val mayAffectPages = mutableListOf<P>()
         var smallestValidFrom = Long.MAX_VALUE
         var smallestSystemFrom = Long.MAX_VALUE
 
         for (page in pages) {
-            when (classify(page)) {
+            when (classOf(page)) {
                 EMIT -> {
                     val tm = page.temporalMetadata
                     emitPages += page
@@ -89,7 +94,7 @@ class PageSelection(
 
                 MAY_AFFECT -> mayAffectPages += page
 
-                IRRELEVANT -> Unit
+                null -> Unit
             }
         }
 
