@@ -211,13 +211,7 @@
 
         (let [live-segments (for [^TableSnapshot live-table-snap (.table snapshot table)]
                               (.getSegment live-table-snap))
-              count-pages (fn [pages]
-                            (let [survivors (.select page-selection pages)]
-                              (.addPages metrics
-                                         (long (- (count pages) (count survivors)))
-                                         (long (count survivors)))
-                              survivors))
-              merge-tasks (MergePlanner/planSync (into (vec !segments) live-segments) (->path-pred iid-set) page-classifier count-pages)]
+              merge-tasks (MergePlanner/planSync (into (vec !segments) live-segments) (->path-pred iid-set) page-classifier)]
 
           (ScanCursor. allocator (vec col-names) col-preds
                        temporal-bounds (boolean (:clamp-valid-time? scan-opts))

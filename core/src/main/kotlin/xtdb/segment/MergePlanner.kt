@@ -2,6 +2,7 @@ package xtdb.segment
 
 import kotlinx.coroutines.runBlocking
 import xtdb.api.error.Fault
+import xtdb.operator.scan.ScanPageClassifier
 import xtdb.segment.MergePlanner.RangeRelation.AFTER
 import xtdb.segment.MergePlanner.RangeRelation.BEFORE
 import xtdb.segment.MergePlanner.RangeRelation.CONTAINS
@@ -56,22 +57,12 @@ object MergePlanner {
     private fun ByteArray.isStrictPrefixOf(other: ByteArray) =
         size < other.size && Arrays.equals(this, 0, size, other, 0, size)
 
-    /**
-     * Chooses which of a merge's pages it reads; a merge left with none, or given null, is dropped.
-     * MUST depend only on the pages it is given: under a path predicate, one call stands for every merge the planner would otherwise split those pages into.
-     */
-    @FunctionalInterface
-    fun interface PagesFilter {
-        fun filterPages(pages: List<Segment.Page>): List<Segment.Page>?
-    }
-
     @JvmStatic
     fun planSync(
         segments: List<Segment>,
         pathPred: Predicate<ByteArray>?,
-        classifier: PageClassifier?,
-        filterPages: PagesFilter = PagesFilter { it }
-    ) = runBlocking { plan(segments, pathPred, classifier, filterPages) }
+        classifier: ScanPageClassifier,
+    ) = runBlocking { plan(segments, pathPred, classifier) }
 
     /**
      * The merges of the segments' pages in IID order, with a [Yield] of each merged page once the sweep passes its leaf's range.
@@ -80,12 +71,12 @@ object MergePlanner {
      * @param pathPred MUST reject every path beneath one it rejects, and accept a child of every path it accepts.
      *   It drops the leaves and merges at the paths it rejects, so a merge's path may be shallower than if those leaves were there - its pages are the same.
      * @param classifier passed to each segment's [Segment.Metadata.pages]; a page it classes null is dropped as a rejected leaf is.
+     *   Each merge then holds only the pages [ScanPageClassifier.selectMerge] keeps, and is dropped if it keeps none.
      */
     suspend fun plan(
         segments: List<Segment>,
         pathPred: Predicate<ByteArray>?,
-        classifier: PageClassifier?,
-        filterPages: PagesFilter = PagesFilter { it }
+        classifier: ScanPageClassifier,
     ): List<MergeTask> =
         segments
             .filter {
@@ -146,8 +137,8 @@ object MergePlanner {
                     while (upcoming != null && path.isStrictPrefixOf(upcoming.path)) path += 0
 
                     if (pathPred == null || pathPred.test(path)) {
-                        filterPages.filterPages(covering.sortedWith(compareBy({ it.segIdx }, { it.segOrder })).map { it.page })
-                            ?.takeIf { it.isNotEmpty() }
+                        classifier.selectMerge(covering.sortedWith(compareBy({ it.segIdx }, { it.segOrder })).map { it.page })
+                            .takeIf { it.isNotEmpty() }
                             ?.let { pages ->
                                 tasks += Merge(path, pages)
                                 mergedPages += pages

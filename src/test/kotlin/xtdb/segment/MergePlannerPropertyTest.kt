@@ -9,11 +9,15 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import xtdb.segment.MergeTask.Merge
 import xtdb.segment.MergeTask.Yield
+import xtdb.segment.PageSelection.PageClass
+import xtdb.segment.TestSegment.Companion.scanClassifier
+import xtdb.segment.TestSegment.Companion.tm
 import xtdb.segment.TestTrie.Companion.Builder
 import xtdb.segment.TestTrie.Companion.b
 import xtdb.segment.TestTrie.Companion.l
 import xtdb.segment.TestTrie.Companion.r
 import xtdb.trie.DEFAULT_LEVEL_WIDTH
+import xtdb.util.TemporalBounds
 import java.util.Arrays
 import java.util.Objects
 import java.util.function.Predicate
@@ -49,7 +53,8 @@ class MergePlannerPropertyTest {
             walk(trie, emptyList())
         }
 
-        fun segment() = TestSegment(name, TestTrie(trie.build()), part = part?.toByteArray())
+        fun segment(pageClasses: PageClassSpec) =
+            TestSegment(name, TestTrie(trie.build()), part = part?.toByteArray(), pageMetas = leaves(0).associate { it.pageIdx to pageClasses.meta(it.id) })
 
         override fun toString() = "$name${part?.let { " at $it" } ?: ""}: ${trie.render()}"
     }
@@ -71,23 +76,37 @@ class MergePlannerPropertyTest {
         }
     }
 
-    private class PageFilterSpec(val seed: Int?) {
-        fun <P> filter(pages: List<P>, id: (P) -> String): List<P>? {
-            seed ?: return pages
-            val hash = Objects.hash(seed, pages.map(id))
-            if (Math.floorMod(hash, 5) == 0) return null
-            return pages.filter { Math.floorMod(Objects.hash(hash, id(it)), 3) != 0 }
+    private class PageClassSpec(val seed: Int?) {
+        fun meta(id: String): TestSegment.PageMeta {
+            seed ?: return TestSegment.EMIT_ALL_TIME
+            val hash = Objects.hash(seed, id)
+            val validFrom = Math.floorMod(hash, 4) * 10L
+            val systemFrom = Math.floorMod(hash / 4, 3).toLong()
+            val pageClass = if (Math.floorMod(hash / 12, 3) == 0) PageClass.EMIT else PageClass.MAY_AFFECT
+            return TestSegment.PageMeta(pageClass, tm(validFrom, validFrom + 15, systemFrom))
         }
 
-        override fun toString() = seed?.let { "page filter $it" } ?: "no page filter"
+        fun select(leaves: List<Leaf>): List<Leaf> {
+            val leafByPage = leaves.associateBy { leaf ->
+                val meta = meta(leaf.id)
+                Segment.Page.page(leaf.path.toByteArray(), true, meta.temporalMetadata, Long.MAX_VALUE, meta.classification) { error("load") }
+            }
+            return selection.select(leafByPage.keys.toList()).map { leafByPage.getValue(it) }
+        }
+
+        override fun toString() = seed?.let { "page classes $it" } ?: "every page EMIT"
+
+        companion object {
+            private val selection = PageSelection(TemporalBounds(), projectsTemporalCols = false, clampValidTime = false)
+        }
     }
 
-    private class Case(val segs: List<SegSpec>, val pathPred: PathPredSpec, val pageFilter: PageFilterSpec) {
+    private class Case(val segs: List<SegSpec>, val pathPred: PathPredSpec, val pageClasses: PageClassSpec) {
         val leaves = segs.flatMapIndexed { segIdx, seg -> seg.leaves(segIdx) }
 
         val accepted = leaves.filter { pathPred.pred?.test(it.path.toByteArray()) ?: true }
 
-        override fun toString() = (segs.map { it.toString() } + pathPred.toString() + pageFilter.toString()).joinToString("\n", "\n")
+        override fun toString() = (segs.map { it.toString() } + pathPred.toString() + pageClasses.toString()).joinToString("\n", "\n")
     }
 
     companion object {
@@ -131,13 +150,13 @@ class MergePlannerPropertyTest {
             Case(
                 List(1 + rnd.nextInt(4)) { rnd.segSpec(it) },
                 rnd.pathPred(),
-                PageFilterSpec(if (rnd.nextBoolean()) null else rnd.nextInt())
+                PageClassSpec(if (rnd.nextBoolean()) null else rnd.nextInt())
             )
         }
     }
 
     private suspend fun Case.plan(): List<MergeTask> =
-        MergePlanner.plan(segs.map { it.segment() }, pathPred.pred, classifier = null) { pages -> pageFilter.filter(pages) { it.id() } }
+        MergePlanner.plan(segs.map { it.segment(pageClasses) }, pathPred.pred, scanClassifier())
 
     private fun List<MergeTask>.merges() = withIndex().mapNotNull { (idx, task) -> (task as? Merge)?.let { IndexedValue(idx, it) } }
 
@@ -165,7 +184,7 @@ class MergePlannerPropertyTest {
     }
 
     @Test
-    fun `each merge holds every leaf under the path predicate that overlaps its path, as the page filter keeps them`() = runTest {
+    fun `each merge holds every leaf under the path predicate that overlaps its path, as the page selection keeps them`() = runTest {
         checkAll(ITERATIONS, cases) { case ->
             val merges = case.plan().merges()
 
@@ -177,11 +196,11 @@ class MergePlannerPropertyTest {
 
                 withClue("merge $idx at $path") {
                     merge.pages.isNotEmpty() shouldBe true
-                    merge.pages.map { it.id() } shouldBe case.pageFilter.filter(overlapping) { it.id }?.map { it.id }
+                    merge.pages.map { it.id() } shouldBe case.pageClasses.select(overlapping).map { it.id }
                 }
             }
 
-            if (case.pageFilter.seed == null) {
+            if (case.pageClasses.seed == null) {
                 val merged = merges.flatMap { it.value.pages }.map { it.id() }.toSet()
                 case.accepted.map { it.id }.filterNot { it in merged } shouldBe emptyList()
             }
