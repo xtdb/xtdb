@@ -84,11 +84,11 @@ class MergePlannerPropertyTest {
         }
 
         fun select(leaves: List<Leaf>): List<Leaf> {
-            val leafByPage = leaves.associateBy { leaf ->
+            val pages = leaves.map { leaf ->
                 val meta = meta(leaf.id)
                 Segment.Page.page(leaf.path.toByteArray(), true, meta.temporalMetadata, Long.MAX_VALUE, meta.classification) { error("load") }
             }
-            return selection.select(leafByPage.keys.toList()).map { leafByPage.getValue(it) }
+            return selection.select(pages).map { leaves[it] }
         }
 
         override fun toString() = seed?.let { "page classes $it" } ?: "every page EMIT"

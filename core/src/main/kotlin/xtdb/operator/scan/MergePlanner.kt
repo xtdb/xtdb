@@ -140,12 +140,13 @@ object MergePlanner {
                     while (upcoming != null && path.isStrictPrefixOf(upcoming.path)) path += 0
 
                     if (pathPred == null || pathPred.test(path)) {
-                        classifier.selectMerge(covering.sortedWith(compareBy({ it.segIdx }, { it.segOrder })).map { it.page })
-                            .takeIf { it.isNotEmpty() }
-                            ?.let { pages ->
-                                tasks += Merge(path, pages)
-                                mergedPages += pages
-                            }
+                        val candidates = covering.sortedWith(compareBy({ it.segIdx }, { it.segOrder })).map { it.page }
+                        val kept = classifier.selectMerge(candidates)
+                        if (kept.isNotEmpty()) {
+                            val pages = kept.map { candidates[it] }
+                            tasks += Merge(path, pages)
+                            mergedPages += pages
+                        }
                     }
 
                     point = path.end()

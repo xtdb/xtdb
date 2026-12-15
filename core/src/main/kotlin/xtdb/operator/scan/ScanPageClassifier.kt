@@ -32,9 +32,9 @@ class ScanPageClassifier(
     }
 
     /**
-     * The pages of one merge the scan reads - see [PageSelection.select].
+     * Which of one merge's [pages] the scan reads, as indices into them - see [PageSelection.select].
      */
-    fun selectMerge(pages: List<Segment.Page>): List<Segment.Page> = selection.select(pages)
+    fun selectMerge(pages: List<Segment.Page>): IntArray = selection.select(pages)
 
     /**
      * Counts a page the scan's plan has passed: as used if any merge kept it, as pruned otherwise.

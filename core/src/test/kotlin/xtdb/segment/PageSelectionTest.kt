@@ -45,7 +45,8 @@ class PageSelectionTest {
         projectsTemporalCols: Boolean, clampValidTime: Boolean = false,
     ): List<Int> {
         val selection = PageSelection(queryBounds, projectsTemporalCols, clampValidTime)
-        return selection.select(pages.mapNotNull { page -> page.classifyBy(selection)?.let { ClassifiedPage(page, it) } }).map { it.page.id }
+        val classified = pages.mapNotNull { page -> page.classifyBy(selection)?.let { ClassifiedPage(page, it) } }
+        return selection.select(classified).map { classified[it].page.id }
     }
 
     private val sf1 = 20200L
@@ -58,6 +59,19 @@ class PageSelectionTest {
     private val vt3 = 20230L
 
     private val unboundedQuery = bounds(vt0, Long.MAX_VALUE, sf1)
+
+    @Test
+    fun `selection gives the index of each page it keeps, emit pages first`() {
+        val selection = PageSelection(unboundedQuery, projectsTemporalCols = true, clampValidTime = false)
+        val pages = listOf(
+            TestPage(0, false, vt0, vt1 + 1, sf1, sf2),
+            TestPage(1, false, vt0, vt1, sf1, sf2 - 1),
+            TestPage(2, true, vt1, vt2, sf2, sf2),
+            TestPage(3, true, vt2, vt3, sf2, sf2),
+        ).map { ClassifiedPage(it, it.classifyBy(selection)!!) }
+
+        assertEquals(listOf(2, 3, 0), selection.select(pages).toList())
+    }
 
     @Test
     fun `an older non-matching page is taken only where it overlaps the emit page`() {

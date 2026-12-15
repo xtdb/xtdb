@@ -62,48 +62,49 @@ class PageSelection(
     }
 
     /**
-     * The [EMIT] pages, then the [MAY_AFFECT] pages that can affect them, each in their given order.
+     * The indices into [pages] of the [EMIT] pages, then of the [MAY_AFFECT] pages that can affect them, each in their given order.
      * Empty if no page is an emit page.
      *
      * A row affects an emit row only where it was written no earlier and overlaps it in valid time:
      * it then supersedes the emit row, or bounds its polygon.
      * An erase is the exception, removing the emit row whatever its valid time (#6358).
      */
-    fun <P : Segment.Page> select(pages: List<P>): List<P> = select(pages) { it.classification }
+    fun select(pages: List<Segment.Page>): IntArray = select(pages) { it.classification }
 
     /**
      * [select] over whole trie files, which carry no content metadata, so a file the query's bounds match is an [EMIT] file.
      */
     fun <F : PageBounds> selectFiles(files: List<F>): List<F> =
-        select(files) { classify(it.temporalMetadata, it.recency, matchesContent = true) }
+        select(files) { classify(it.temporalMetadata, it.recency, matchesContent = true) }.map { files[it] }
 
-    private inline fun <P : PageBounds> select(pages: List<P>, classOf: (P) -> PageClass?): List<P> {
-        val emitPages = mutableListOf<P>()
-        val mayAffectPages = mutableListOf<P>()
+    private inline fun <P : PageBounds> select(pages: List<P>, classOf: (P) -> PageClass?): IntArray {
+        val emitIdxs = mutableListOf<Int>()
+        val mayAffectIdxs = mutableListOf<Int>()
         var smallestValidFrom = Long.MAX_VALUE
         var smallestSystemFrom = Long.MAX_VALUE
 
-        for (page in pages) {
+        pages.forEachIndexed { idx, page ->
             when (classOf(page)) {
                 EMIT -> {
                     val tm = page.temporalMetadata
-                    emitPages += page
+                    emitIdxs += idx
                     smallestValidFrom = minOf(smallestValidFrom, tm.minValidFrom)
                     smallestSystemFrom = minOf(smallestSystemFrom, tm.minSystemFrom)
                 }
 
-                MAY_AFFECT -> mayAffectPages += page
+                MAY_AFFECT -> mayAffectIdxs += idx
 
                 null -> Unit
             }
         }
 
-        if (emitPages.isEmpty()) return emptyList()
+        if (emitIdxs.isEmpty()) return IntArray(0)
 
         return buildList {
-            addAll(emitPages)
+            addAll(emitIdxs)
 
-            mayAffectPages.filterTo(this) { page ->
+            mayAffectIdxs.filterTo(this) { idx ->
+                val page = pages[idx]
                 val tm = page.temporalMetadata
 
                 // Every row here was written before every emit row, so affects none of them - an erase included.
@@ -116,11 +117,11 @@ class PageSelection(
                 // Per emit page rather than against the smallest froms: the emit pages together can span a gap that none of them does.
                 val pageVt = TemporalDimension(tm.minValidFrom, tm.maxValidTo)
 
-                emitPages.any {
-                    val emitTm = it.temporalMetadata
+                emitIdxs.any {
+                    val emitTm = pages[it].temporalMetadata
                     emitTm.minSystemFrom <= tm.maxSystemFrom && pageVt.intersects(emitTm.minValidFrom, emitTm.maxValidTo)
                 }
             }
-        }
+        }.toIntArray()
     }
 }
