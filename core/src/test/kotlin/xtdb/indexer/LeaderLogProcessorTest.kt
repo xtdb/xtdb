@@ -11,6 +11,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -127,6 +128,28 @@ internal class LeaderLogProcessorTest : LeaderTermTest() {
             watchers.exception,
             "an interrupt ends the term without failing the database"
         )
+    }
+
+    @Test
+    fun `a fault the external source raises while its term is ending does not fail the database`() = runTest {
+        val watchers = Watchers(latestTxId = -1, latestSourceMsgId = -1)
+        val extSource = mockk<ExternalSource>(relaxed = true) {
+            coEvery { onPartitionAssigned(any(), any(), any()) } coAnswers {
+                try {
+                    awaitCancellation()
+                } catch (e: CancellationException) {
+                    throw Fault("a detached executeTx found the term ended", "xtdb.indexer/term-ended", cause = e)
+                }
+            }
+        }
+
+        val proc = unstartedTerm(watchers, extSource = extSource).proc
+
+        val job = backgroundScope.launch { proc.extSrcProc!!.run() }
+        testScheduler.runCurrent()
+        job.cancelAndJoin()
+
+        assertNull(watchers.exception, "a fault from a term that is ending is the term ending, not the database failing")
     }
 
     @Test
