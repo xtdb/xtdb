@@ -146,7 +146,7 @@ internal class RemoteBufferPool(
                     getObject(k, tmpFile)
                 }
                 .thenApplyAsync(
-                    { entry -> entry.use { it.path.openReadableChannel().readArrowFooter() } },
+                    { entry -> entry.use { it.path.openReadableChannel().use { ch -> ch.readArrowFooter() } } },
                     ioDispatcher.asExecutor()
                 )
         }.asDeferred().await()
