@@ -8,11 +8,11 @@ import java.util.function.Predicate
 class TestSegment(
     val name: String, val trie: TestTrie,
     private val closeLog: MutableList<Page>? = null, override val part: ByteArray? = null
-) : Segment<TestTrie.Leaf> {
+) : Segment {
     override val sameSystemTimeResolved = true
     override val schema: Schema get() = error("schema")
 
-    inner class Page(val name: String, val pageIdx: Int, override val path: ByteArray) : Segment.Page<TestTrie.Leaf> {
+    inner class Page(val name: String, val pageIdx: Int, override val path: ByteArray) : Segment.Page {
         override val sameSystemTimeResolved = true
         override suspend fun loadDataPage(al: BufferAllocator) = error("loadDataPage")
         override fun close() { closeLog?.add(this) }
@@ -21,7 +21,7 @@ class TestSegment(
         override val classification = PageSelection.PageClass.EMIT
     }
 
-    override suspend fun openMetadata() = object : Segment.Metadata<TestTrie.Leaf> {
+    override suspend fun openMetadata() = object : Segment.Metadata {
         override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?) =
             trie.leafRuns(pathPred).map { run -> run.map { leaf -> Page(name, leaf.pageIdx, leaf.path) } }
 

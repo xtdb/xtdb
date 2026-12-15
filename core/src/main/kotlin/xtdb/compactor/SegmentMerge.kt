@@ -25,7 +25,6 @@ import xtdb.segment.Segment
 import xtdb.api.TableRef
 import xtdb.table.TableSlug
 import xtdb.table.fromSchemaAndTable
-import xtdb.trie.ArrowHashTrie
 import xtdb.trie.EventRowPointer
 import xtdb.trie.LeafHeap
 import xtdb.trie.LeafPointer
@@ -211,14 +210,14 @@ internal class SegmentMerge(
 
     @JvmOverloads
     fun mergeSegmentsSync(
-        segments: List<Segment<*>>,
+        segments: List<Segment>,
         pathFilter: ByteArray?,
         recencyPartitioning: RecencyPartitioning,
         recencyPartition: RecencyPartition? = WEEK
     ) = runBlocking { mergeSegments(segments, pathFilter, recencyPartitioning, recencyPartition) }
 
     suspend fun mergeSegments(
-        segments: List<Segment<*>>,
+        segments: List<Segment>,
         pathFilter: ByteArray?,
         recencyPartitioning: RecencyPartitioning,
         recencyPartition: RecencyPartition? = WEEK
@@ -279,17 +278,17 @@ internal class SegmentMerge(
 
 private class LocalSegment(
     private val al: BufferAllocator, slug: TableSlug, dir: Path, trieKey: TrieKey,
-) : Segment<ArrowHashTrie.Leaf>, AutoCloseable {
+) : Segment, AutoCloseable {
 
     private val dataFile = dir.resolve(slug.dataFilePath(trieKey))
     private val metaFile = dir.resolve(slug.metaFilePath(trieKey))
     private val parsedTrieKey = Trie.parseKey(trieKey)
     private val recency: RecencyMicros = parsedTrieKey.recency?.atStartOfDay()?.asMicros ?: Long.MAX_VALUE
 
-    inner class Metadata : Segment.Metadata<ArrowHashTrie.Leaf> {
+    inner class Metadata : Segment.Metadata {
         private val pageMetadata = PageMetadata.open(al, metaFile)
 
-        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Segment.Page<ArrowHashTrie.Leaf>>> {
+        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Segment.Page>> {
             // in the utility, we keep the Segments open throughout,
             // so can be excused for the dataLoader being used 'outside its lifetime'
             return pageMetadata.trie.leafRuns(pathPred).map { run ->

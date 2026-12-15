@@ -69,7 +69,7 @@ class PageSelection(
      * it then supersedes the emit row, or bounds its polygon.
      * An erase is the exception, removing the emit row whatever its valid time (#6358).
      */
-    fun <P : Segment.Page<*>> select(pages: List<P>): List<P> = select(pages) { it.classification }
+    fun <P : Segment.Page> select(pages: List<P>): List<P> = select(pages) { it.classification }
 
     /**
      * [select] over whole trie files, which carry no content metadata, so a file the query's bounds match is an [EMIT] file.

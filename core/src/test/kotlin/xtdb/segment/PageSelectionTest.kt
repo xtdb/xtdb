@@ -28,7 +28,7 @@ class PageSelectionTest {
         fun classifyBy(selection: PageSelection) = selection.classify(temporalMetadata, recency, contentMatches)
     }
 
-    private class ClassifiedPage(val page: TestPage, override val classification: PageSelection.PageClass) : Segment.Page<Unit> {
+    private class ClassifiedPage(val page: TestPage, override val classification: PageSelection.PageClass) : Segment.Page {
         override val path get() = error("path")
         override val sameSystemTimeResolved get() = error("sameSystemTimeResolved")
         override val temporalMetadata get() = page.temporalMetadata

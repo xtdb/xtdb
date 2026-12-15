@@ -14,7 +14,6 @@ import xtdb.metadata.PageMetadata
 import xtdb.segment.PageSelection.PageClass
 import xtdb.storage.BufferPool
 import xtdb.table.TableSlug
-import xtdb.trie.ArrowHashTrie
 import xtdb.trie.Trie
 import xtdb.trie.RecencyMicros
 import xtdb.trie.TrieKey
@@ -26,7 +25,7 @@ import java.util.function.Predicate
 class BufferPoolSegment private constructor(
     private val al: BufferAllocator, private val bp: BufferPool, private val mm: PageMetadata.Factory,
     val slug: TableSlug, val trieKey: TrieKey, private val footer: ArrowFooter,
-) : Segment<ArrowHashTrie.Leaf> {
+) : Segment {
     val dataFilePath = slug.dataFilePath(trieKey)
     private val parsedTrieKey = Trie.parseKey(trieKey)
     private val recency: RecencyMicros = parsedTrieKey.recency?.atStartOfDay()?.asMicros ?: Long.MAX_VALUE
@@ -69,7 +68,7 @@ class BufferPoolSegment private constructor(
         override val path: ByteArray, val dataPageIndex: Int, private val recencyCell: Int,
         override val temporalMetadata: TemporalMetadata, override val recency: RecencyMicros,
         override val classification: PageClass,
-    ) : Segment.Page<ArrowHashTrie.Leaf> {
+    ) : Segment.Page {
         override val sameSystemTimeResolved get() = this@BufferPoolSegment.sameSystemTimeResolved
 
         override suspend fun loadDataPage(al: BufferAllocator): RelationReader =
@@ -80,9 +79,9 @@ class BufferPoolSegment private constructor(
         }
     }
 
-    inner class Metadata(private val pageMetadata: PageMetadata) : Segment.Metadata<ArrowHashTrie.Leaf> {
+    inner class Metadata(private val pageMetadata: PageMetadata) : Segment.Metadata {
 
-        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Segment.Page<ArrowHashTrie.Leaf>>> {
+        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Segment.Page>> {
             val runs = pageMetadata.trie.leafRuns(pathPred)
             if (runs.isEmpty()) return emptyList()
 

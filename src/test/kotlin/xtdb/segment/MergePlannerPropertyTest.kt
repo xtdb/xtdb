@@ -30,7 +30,7 @@ private fun List<Byte>.isStrictPrefixOf(other: List<Byte>) = size < other.size &
 private fun List<Byte>.overlaps(other: List<Byte>) = isPrefixOf(other) || other.isPrefixOf(this)
 private fun List<Byte>.endsBefore(other: List<Byte>) = !overlaps(other) && Arrays.compare(toByteArray(), other.toByteArray()) < 0
 
-private fun Segment.Page<*>.id() = (this as TestSegment.Page).let { "${it.name}/${it.pageIdx}" }
+private fun Segment.Page.id() = (this as TestSegment.Page).let { "${it.name}/${it.pageIdx}" }
 
 class MergePlannerPropertyTest {
 

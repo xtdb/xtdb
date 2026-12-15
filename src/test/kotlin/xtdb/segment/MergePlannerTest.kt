@@ -133,7 +133,7 @@ class MergePlannerTest {
             part = part.toByteArray()
         )
 
-    private fun Segment.Page<*>.render() = (this as TestSegment.Page).let { "${it.name}/${it.pageIdx}" }
+    private fun Segment.Page.render() = (this as TestSegment.Page).let { "${it.name}/${it.pageIdx}" }
 
     private fun List<MergeTask>.renderWithYields() = map { task ->
         when (task) {

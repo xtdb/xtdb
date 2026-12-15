@@ -19,7 +19,7 @@ import kotlin.math.max
 object MergePlanner {
     private const val LAST_BUCKET = (DEFAULT_LEVEL_WIDTH - 1).toByte()
 
-    private class Leaf(val page: Segment.Page<*>, val segIdx: Int, val segOrder: Int) {
+    private class Leaf(val page: Segment.Page, val segIdx: Int, val segOrder: Int) {
         val path get() = page.path
     }
 
@@ -62,12 +62,12 @@ object MergePlanner {
      */
     @FunctionalInterface
     fun interface PagesFilter {
-        fun filterPages(pages: List<Segment.Page<*>>): List<Segment.Page<*>>?
+        fun filterPages(pages: List<Segment.Page>): List<Segment.Page>?
     }
 
     @JvmStatic
     fun planSync(
-        segments: List<Segment<*>>,
+        segments: List<Segment>,
         pathPred: Predicate<ByteArray>?,
         classifier: PageClassifier?,
         filterPages: PagesFilter = PagesFilter { it }
@@ -82,7 +82,7 @@ object MergePlanner {
      * @param classifier passed to each segment's [Segment.Metadata.pages]; a page it classes null is dropped as a rejected leaf is.
      */
     suspend fun plan(
-        segments: List<Segment<*>>,
+        segments: List<Segment>,
         pathPred: Predicate<ByteArray>?,
         classifier: PageClassifier?,
         filterPages: PagesFilter = PagesFilter { it }
@@ -101,7 +101,7 @@ object MergePlanner {
                     .sortedWith { a, b -> Arrays.compare(a.path, b.path) }
 
                 val tasks = mutableListOf<MergeTask>()
-                val mergedPages = Collections.newSetFromMap(IdentityHashMap<Segment.Page<*>, Boolean>())
+                val mergedPages = Collections.newSetFromMap(IdentityHashMap<Segment.Page, Boolean>())
                 val covering = mutableListOf<Leaf>()
                 var nextIdx = 0
                 var point: ByteArray? = ByteArray(0)

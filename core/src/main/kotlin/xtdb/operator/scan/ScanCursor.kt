@@ -25,7 +25,7 @@ class ScanCursor(
     private val colNames: List<ColumnName>, private val colPreds: Map<ColumnName, SelectionSpec>,
     private val temporalBounds: TemporalBounds, private val clampValidTime: Boolean,
 
-    private val ownedSegments: List<Segment<*>>,
+    private val ownedSegments: List<Segment>,
     mergeTasks: List<MergeTask>,
 
     private val metrics: ScanMetrics
@@ -66,9 +66,9 @@ class ScanCursor(
         }
     }
 
-    private val openPages = IdentityHashMap<Segment.Page<*>, OpenPage>()
+    private val openPages = IdentityHashMap<Segment.Page, OpenPage>()
 
-    private fun open(pages: List<Segment.Page<*>>): List<OpenPage> {
+    private fun open(pages: List<Segment.Page>): List<OpenPage> {
         val unopened = pages.filterNot { it in openPages }
 
         // we're not in coroutine land here, so it's a good boundary for runBlocking

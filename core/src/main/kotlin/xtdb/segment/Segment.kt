@@ -9,7 +9,7 @@ import xtdb.segment.PageSelection.PageClass
 import xtdb.trie.RecencyMicros
 import java.util.function.Predicate
 
-interface Segment<L> : AutoCloseable {
+interface Segment : AutoCloseable {
     val part: ByteArray?
 
     val schema: Schema
@@ -20,11 +20,11 @@ interface Segment<L> : AutoCloseable {
      */
     val sameSystemTimeResolved: Boolean
 
-    fun openMetadataSync(): Metadata<L> = runBlocking { openMetadata() }
+    fun openMetadataSync(): Metadata = runBlocking { openMetadata() }
 
-    suspend fun openMetadata(): Metadata<L>
+    suspend fun openMetadata(): Metadata
 
-    interface Metadata<L> : AutoCloseable {
+    interface Metadata : AutoCloseable {
         /**
          * This segment's pages, one run per recency cell - a single run where the segment has none - each run in IID path order.
          * A run holds the pages whose path, and each of their ancestors' paths, [pathPred] accepts, and that [classifier] classes non-null; no run is empty.
@@ -34,10 +34,10 @@ interface Segment<L> : AutoCloseable {
          * @param classifier called at most once, with the pages under [pathPred]; null to take every page as [PageClass.EMIT], as compaction does.
          *   A segment MAY take every page as [PageClass.EMIT] without calling it, as one with no content metadata to give it does.
          */
-        fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Page<L>>>
+        fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?): List<List<Page>>
     }
 
-    interface Page<L> : PageBounds, AutoCloseable {
+    interface Page : PageBounds, AutoCloseable {
         /**
          * The IID path of the trie leaf this page holds - every row's IID starts with it.
          */
@@ -63,12 +63,12 @@ interface Segment<L> : AutoCloseable {
             /**
              * A page that doesn't own what it loads, so [close] does nothing.
              */
-            fun <L> page(
+            fun page(
                 path: ByteArray, sameSystemTimeResolved: Boolean,
                 temporalMetadata: TemporalMetadata, recency: RecencyMicros, classification: PageClass,
                 load: suspend (BufferAllocator) -> RelationReader
             ) =
-                object : Page<L> {
+                object : Page {
                     override val path = path
                     override val sameSystemTimeResolved = sameSystemTimeResolved
                     override val temporalMetadata = temporalMetadata
