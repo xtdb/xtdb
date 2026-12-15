@@ -50,8 +50,12 @@ class MergePlannerPropertyTest {
             walk(trie, emptyList())
         }
 
-        fun segment(pageClasses: PageClassSpec) =
-            TestSegment(name, TestTrie(trie.build()), part = part?.toByteArray(), pageMetas = leaves(0).associate { it.pageIdx to pageClasses.meta(it.id) })
+        fun segment(pageClasses: PageClassSpec, metadataLog: MutableList<String>? = null) =
+            TestSegment(
+                name, TestTrie(trie.build()), part = part?.toByteArray(),
+                pageMetas = leaves(0).associate { it.pageIdx to pageClasses.meta(it.id) },
+                metadataLog = metadataLog,
+            )
 
         override fun toString() = "$name${part?.let { " at $it" } ?: ""}: ${trie.render()}"
     }
@@ -103,6 +107,8 @@ class MergePlannerPropertyTest {
         val leaves = segs.flatMapIndexed { segIdx, seg -> seg.leaves(segIdx) }
 
         val accepted = leaves.filter { pathPred.pred?.test(it.path.toByteArray()) ?: true }
+
+        val acceptedParts = segs.mapNotNull { it.part }.filter { pathPred.pred?.test(it.toByteArray()) ?: true }
 
         override fun toString() = (segs.map { it.toString() } + pathPred.toString() + pageClasses.toString()).joinToString("\n", "\n")
     }
@@ -158,13 +164,13 @@ class MergePlannerPropertyTest {
         }
     }
 
-    private suspend fun Case.plan(): List<MergeTask> =
-        MergePlanner.plan(segs.map { it.segment(pageClasses) }, pathPred.pred, scanClassifier())
+    private fun Case.plan(metrics: ScanMetrics = ScanMetrics("xtdb", "test"), metadataLog: MutableList<String>? = null): List<MergeTask> =
+        MergePlanner.plan(segs.map { it.segment(pageClasses, metadataLog) }, pathPred.pred, scanClassifier(metrics)).asSequence().toList()
 
     private fun List<MergeTask>.merges() = withIndex().mapNotNull { (idx, task) -> (task as? Merge)?.let { IndexedValue(idx, it) } }
 
     @Test
-    fun `merges are in IID order, overlap no other merge, and sit no deeper than another leaf forces`() = runTest {
+    fun `merges are in IID order, overlap no other merge, and sit no deeper than another leaf or segment part forces`() = runTest {
         checkAll(ITERATIONS, cases) { case ->
             val merges = case.plan().merges()
 
@@ -179,8 +185,10 @@ class MergePlannerPropertyTest {
                 withClue("merge $idx at $path") {
                     (case.pathPred.pred?.test(merge.path) ?: true) shouldBe true
 
-                    if (path.isNotEmpty())
-                        case.accepted.any { path.dropLast(1).isStrictPrefixOf(it.path) } shouldBe true
+                    if (path.isNotEmpty()) {
+                        val parent = path.dropLast(1)
+                        (case.accepted.any { parent.isStrictPrefixOf(it.path) } || case.acceptedParts.any { parent.isStrictPrefixOf(it) }) shouldBe true
+                    }
                 }
             }
         }
@@ -233,6 +241,28 @@ class MergePlannerPropertyTest {
                         ?.let { (it.index > yieldIdx) shouldBe true }
                 }
             }
+        }
+    }
+    @Test
+    fun `each leaf under the path predicate is counted once, as used exactly where a merge kept it`() = runTest {
+        checkAll(ITERATIONS, cases) { case ->
+            val metrics = ScanMetrics("xtdb", "test")
+            val merged = case.plan(metrics).merges().flatMap { it.value.pages }.map { it.id() }.toSet()
+
+            (metrics.pagesUsed to metrics.pagesPruned) shouldBe (merged.size.toLong() to (case.accepted.size - merged.size).toLong())
+        }
+    }
+
+    @Test
+    fun `each segment whose part the path predicate accepts is opened once, in part order, and closed before the next opens`() = runTest {
+        checkAll(ITERATIONS, cases) { case ->
+            val log = mutableListOf<String>()
+            case.plan(metadataLog = log)
+
+            log shouldBe case.segs
+                .filter { seg -> seg.part?.let { it in case.acceptedParts } ?: true }
+                .sortedWith { a, b -> Arrays.compare((a.part ?: emptyList()).toByteArray(), (b.part ?: emptyList()).toByteArray()) }
+                .flatMap { listOf("open ${it.name}", "close ${it.name}") }
         }
     }
 }

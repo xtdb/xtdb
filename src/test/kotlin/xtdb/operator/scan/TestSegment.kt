@@ -19,6 +19,7 @@ class TestSegment(
     val name: String, val trie: TestTrie,
     private val closeLog: MutableList<Page>? = null, override val part: ByteArray? = null,
     private val pageMetas: Map<Int, PageMeta> = emptyMap(),
+    private val metadataLog: MutableList<String>? = null,
 ) : Segment {
     override val sameSystemTimeResolved = true
     override val schema: Schema get() = error("schema")
@@ -35,11 +36,17 @@ class TestSegment(
         override val classification get() = meta.classification
     }
 
-    override suspend fun openMetadata() = object : Segment.Metadata {
-        override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?) =
-            trie.leafRuns(pathPred).map { run -> run.map { leaf -> Page(name, leaf.pageIdx, leaf.path) } }
+    override suspend fun openMetadata(): Segment.Metadata {
+        metadataLog?.add("open $name")
 
-        override fun close() = Unit
+        return object : Segment.Metadata {
+            override fun pages(pathPred: Predicate<ByteArray>?, classifier: PageClassifier?) =
+                trie.leafRuns(pathPred).map { run -> run.map { leaf -> Page(name, leaf.pageIdx, leaf.path) } }
+
+            override fun close() {
+                metadataLog?.add("close $name")
+            }
+        }
     }
 
     override suspend fun openDataFile(al: BufferAllocator) = error("openDataFile")

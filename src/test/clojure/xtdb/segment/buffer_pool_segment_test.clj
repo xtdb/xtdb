@@ -1,10 +1,12 @@
 (ns xtdb.segment.buffer-pool-segment-test
   (:require [clojure.test :as t]
             [xtdb.api :as xt]
+            [xtdb.compactor :as c]
             [xtdb.db-catalog :as db]
             [xtdb.node :as xtn]
             [xtdb.operator.scan :as scan]
             [xtdb.test-util :as tu]
+            [xtdb.trie-catalog :as cat]
             [xtdb.util :as util])
   (:import (java.util TreeSet)
            (java.util.function Predicate)
@@ -14,8 +16,9 @@
            (org.apache.arrow.memory BufferAllocator)
            (org.apache.arrow.vector.ipc.message ArrowRecordBatch)
            (xtdb.arrow RelationReader VectorIndirection$Mask)
-           (xtdb.metadata MetadataPredicate MetadataPredicate$None MetadataPredicate$True)
-           (xtdb.operator.scan ScanMetrics ScanPageClassifier)
+           (xtdb.api.storage ObjectStore$StoredObject)
+           (xtdb.metadata MetadataPredicate MetadataPredicate$None MetadataPredicate$True PageMetadata$Factory)
+           (xtdb.operator.scan MergePlanner MergeTask$Merge ScanMetrics ScanPageClassifier)
            (xtdb.segment BufferPoolSegment PageClassifier PageSelection PageSelection$PageClass Segment$Metadata Segment$Page)
            (xtdb.storage BufferPool)
            (xtdb.table TableSlug)
@@ -191,3 +194,48 @@
         (reset! !pages nil)
         (t/is (= [] (pages seg-meta (reify Predicate (test [_ _] false)) classifier)))
         (t/is (nil? @!pages) "a segment with no pages under the path predicate doesn't call it")))))
+
+(defn- recording-bp ^BufferPool [^BufferPool bp !keys]
+  (reify BufferPool
+    (getFooter [_ k cont] (.getFooter bp k cont))
+    (getRecordBatch [_ k idx cont]
+      (swap! !keys conj (str (.getFileName k)))
+      (.getRecordBatch bp k idx cont))))
+
+(t/deftest a-scan-plan-opens-a-part-file-s-metadata-only-once-it-reaches-the-part
+  (binding [c/*page-size* 8
+            cat/*file-size-target* 16
+            c/*ignore-signal-block?* true]
+    (let [node-dir (util/->path "target/buffer-pool-segment-test/lazy-plan")]
+      (util/delete-dir node-dir)
+      (util/with-open [node (tu/->local-node {:node-dir node-dir, :rows-per-block 10})]
+        (dotimes [i 4]
+          (xt/submit-tx node [(into [:put-docs :docs] (for [id (range (* i 10) (* (inc i) 10))] {:xt/id id}))])
+          (tu/flush-block! node)
+          (c/compact-all! node #xt/duration "PT2S"))
+
+        (let [db (db/primary-db node)
+              bp (.getBufferPool db)
+              slug (TableSlug/of #xt/table docs)
+              part-keys (->> (.listAllObjects bp (.metaFileDir slug))
+                             (map #(str (.getFileName (.getKey ^ObjectStore$StoredObject %))))
+                             (keep #(second (re-matches #"(l02-rc-p\d-.+)\.arrow" %)))
+                             sort)
+              !fetched (atom [])]
+
+          (t/is (= 4 (count part-keys)) "the four L1 files compact into one L2 file per part")
+
+          (util/with-open [al (util/->child-allocator (.getAllocator node) "segment-test")
+                           mm (PageMetadata$Factory. al (recording-bp bp !fetched) 128)
+                           segs (vec (for [trie-key part-keys]
+                                       (BufferPoolSegment/openSync al bp mm slug trie-key)))]
+            (let [plan (MergePlanner/plan segs nil (scan-classifier (TemporalBounds.) MetadataPredicate$True/INSTANCE))]
+              (t/is (= [] @!fetched) "nothing is fetched before the plan is pulled")
+
+              (t/is (= 0 (first (.getPath ^MergeTask$Merge (.next plan)))) "the first merge is in the first part")
+              (t/is (= [(str (first part-keys) ".arrow")] @!fetched)
+                    "the first merge needs only the first part's metadata")
+
+              (while (.hasNext plan) (.next plan))
+              (t/is (= (map #(str % ".arrow") part-keys) @!fetched)
+                    "the rest are fetched as the plan reaches their parts"))))))))

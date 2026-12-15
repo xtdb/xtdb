@@ -1,158 +1,112 @@
 package xtdb.operator.scan
 
-import kotlinx.coroutines.runBlocking
 import xtdb.api.error.Fault
-import xtdb.operator.scan.MergePlanner.RangeRelation.AFTER
-import xtdb.operator.scan.MergePlanner.RangeRelation.BEFORE
-import xtdb.operator.scan.MergePlanner.RangeRelation.CONTAINS
 import xtdb.operator.scan.MergeTask.Merge
 import xtdb.operator.scan.MergeTask.Yield
 import xtdb.segment.Segment
 import xtdb.trie.DEFAULT_LEVEL_WIDTH
-import xtdb.util.safeMap
-import xtdb.util.useAll
 import java.util.Arrays
-import java.util.Collections
-import java.util.IdentityHashMap
+import java.util.PriorityQueue
 import java.util.function.Predicate
-import kotlin.math.max
 
 object MergePlanner {
-    private const val LAST_BUCKET = (DEFAULT_LEVEL_WIDTH - 1).toByte()
 
-    private class Leaf(val page: Segment.Page, val segIdx: Int, val segOrder: Int) {
-        val path get() = page.path
+    private class Leaf(val path: ByteArray, val page: Segment.Page, val segIdx: Int, val segOrder: Int) {
+        var kept = false
     }
 
-    private enum class RangeRelation {
-        /** The range ends at or before the point. */
-        BEFORE,
-        CONTAINS,
-        /** The range starts after the point. */
-        AFTER,
-    }
+    private fun ByteArray.isPrefixOf(other: ByteArray) =
+        size <= other.size && Arrays.equals(this, 0, size, other, 0, size)
+
+    private fun ByteArray.isStrictPrefixOf(other: ByteArray) = size < other.size && isPrefixOf(other)
 
     /**
-     * [point] reads as zeros past its end.
-     */
-    private fun ByteArray.rangeRelationTo(point: ByteArray): RangeRelation {
-        for (i in indices) {
-            val cmp = this[i].compareTo(point.getOrElse(i) { 0 })
-            if (cmp < 0) return BEFORE
-            if (cmp > 0) return AFTER
-        }
-        return CONTAINS
-    }
-
-    /**
-     * Where this range ends - null at the end of the IID space.
-     */
-    private fun ByteArray.end(): ByteArray? {
-        var len = size
-        while (len > 0 && this[len - 1] == LAST_BUCKET) len--
-        if (len == 0) return null
-        return copyOf(len).also { it[len - 1]++ }
-    }
-
-    private fun ByteArray.isStrictPrefixOf(other: ByteArray) =
-        size < other.size && Arrays.equals(this, 0, size, other, 0, size)
-
-    @JvmStatic
-    fun planSync(
-        segments: List<Segment>,
-        pathPred: Predicate<ByteArray>?,
-        classifier: ScanPageClassifier,
-    ) = runBlocking { plan(segments, pathPred, classifier) }
-
-    /**
-     * The merges of the segments' pages in IID order, with a [Yield] of each merged page once the sweep passes its leaf's range.
-     * A merge holds every leaf covering its path, which is the shallowest path at or below all of them with no other leaf strictly beneath it.
+     * The merges of the segments' pages in IID order, with a [Yield] of each merged page once the plan leaves its leaf, planned as the caller pulls them.
+     * The plan walks the IID trie depth first.
+     * It opens a segment's metadata only when the walk reaches the segment's part - the root, if it has none - and closes it once it has the pages.
+     * A merge is at each path with leaves covering it and no unopened part or deeper leaf beneath it, and holds every leaf covering that path.
      *
-     * @param pathPred MUST reject every path beneath one it rejects, and accept a child of every path it accepts.
-     *   It drops the leaves and merges at the paths it rejects, so a merge's path may be shallower than if those leaves were there - its pages are the same.
+     * A leaf above its segment's part is taken to sit at the part, as every one of its rows does.
+     *
+     * @param pathPred MUST reject every path beneath one it rejects.
+     *   The walk enters no path it rejects, and opens no segment whose part it rejects,
+     *   so a merge's path may be shallower than if the rejected leaves were there - its pages are the same.
      * @param classifier passed to each segment's [Segment.Metadata.pages]; a page it classes null is dropped as a rejected leaf is.
      *   Each merge then holds only the pages [ScanPageClassifier.selectMerge] keeps, and is dropped if it keeps none.
-     *   Each page is [ScanPageClassifier.countPassed] once, as the sweep passes its leaf's range.
+     *   Each page is [ScanPageClassifier.countPassed] once, as the walk leaves its leaf.
+     * @return an iterator that opens segment metadata on the thread that pulls it, blocking it while it does;
+     *   it throws a [Fault] where a segment hands out a leaf outside its part (`xtdb.segment/leaf-outside-part`), or one the walk can't reach (`xtdb.segment/leaf-not-reached`).
      */
-    suspend fun plan(
+    @JvmStatic
+    fun plan(
         segments: List<Segment>,
         pathPred: Predicate<ByteArray>?,
         classifier: ScanPageClassifier,
-    ): List<MergeTask> =
-        segments
-            .filter {
-                val part = it.part
-                if (part == null || pathPred == null) true
-                else pathPred.test(part)
-            }
-            .safeMap { it.openMetadata() }.useAll { segMetas ->
-                val leaves = segMetas
-                    .flatMapIndexed { segIdx, segMeta ->
-                        segMeta.pages(pathPred, classifier).flatten().mapIndexed { segOrder, page -> Leaf(page, segIdx, segOrder) }
-                    }
-                    .sortedWith { a, b -> Arrays.compare(a.path, b.path) }
+    ): Iterator<MergeTask> = iterator {
+        fun accepts(path: ByteArray) = pathPred == null || pathPred.test(path)
 
-                val tasks = mutableListOf<MergeTask>()
-                val mergedPages = Collections.newSetFromMap(IdentityHashMap<Segment.Page, Boolean>())
-                val covering = mutableListOf<Leaf>()
-                var nextIdx = 0
-                var point: ByteArray? = ByteArray(0)
+        val partOf = segments.map { it.part ?: ByteArray(0) }
 
-                fun retire(passed: List<Leaf>) {
-                    passed.forEach { classifier.countPassed(kept = it.page in mergedPages) }
+        val unopened = PriorityQueue(compareBy<Int, ByteArray>(Arrays::compare) { partOf[it] }.thenBy { it })
+            .apply { segments.indices.filterTo(this) { accepts(partOf[it]) } }
 
-                    passed.groupBy { it.path.toList() }.entries
-                        .sortedByDescending { it.key.size }
-                        .forEach { (_, atPath) ->
-                            atPath.map { it.page }
-                                .filter { it in mergedPages }
-                                .takeIf { it.isNotEmpty() }
-                                ?.let { tasks += Yield(it) }
-                        }
+        val ungrafted = PriorityQueue(
+            compareBy<Leaf, ByteArray>(Arrays::compare) { it.path }.thenBy { it.segIdx }.thenBy { it.segOrder }
+        )
+
+        val covering = ArrayList<Leaf>()
+
+        fun open(segIdx: Int) {
+            val part = partOf[segIdx]
+            val pages = segments[segIdx].openMetadataSync().use { it.pages(pathPred, classifier) }.flatten()
+
+            pages.forEachIndexed { segOrder, page ->
+                val path = when {
+                    part.isPrefixOf(page.path) -> page.path
+                    page.path.isStrictPrefixOf(part) -> part
+                    else -> throw Fault(
+                        "leaf ${page.path.toList()} is outside its segment's part ${part.toList()}",
+                        "xtdb.segment/leaf-outside-part"
+                    )
                 }
-
-                while (true) {
-                    val pos = point ?: break
-                    val passed = covering.filter { it.path.rangeRelationTo(pos) == BEFORE }
-                    covering -= passed.toSet()
-                    retire(passed)
-
-                    while (nextIdx < leaves.size) {
-                        val leaf = leaves[nextIdx]
-                        when (leaf.path.rangeRelationTo(pos)) {
-                            BEFORE -> throw Fault(
-                                "leaf ${leaf.path.toList()} ends before the sweep's position ${pos.toList()}",
-                                "xtdb.segment/leaf-behind-sweep"
-                            )
-                            CONTAINS -> covering += leaves[nextIdx++]
-                            AFTER -> break
-                        }
-                    }
-
-                    val upcoming = leaves.getOrNull(nextIdx)
-
-                    if (covering.isEmpty()) {
-                        point = upcoming?.path ?: break
-                        continue
-                    }
-
-                    var path = pos.copyOf(max(covering.maxOf { it.path.size }, pos.indexOfLast { it != 0.toByte() } + 1))
-                    while (upcoming != null && path.isStrictPrefixOf(upcoming.path)) path += 0
-
-                    if (pathPred == null || pathPred.test(path)) {
-                        val candidates = covering.sortedWith(compareBy({ it.segIdx }, { it.segOrder })).map { it.page }
-                        val kept = classifier.selectMerge(candidates)
-                        if (kept.isNotEmpty()) {
-                            val pages = kept.map { candidates[it] }
-                            tasks += Merge(path, pages)
-                            mergedPages += pages
-                        }
-                    }
-
-                    point = path.end()
-                }
-
-                retire(covering)
-                tasks
+                ungrafted += Leaf(path, page, segIdx, segOrder)
             }
+        }
+
+        suspend fun SequenceScope<MergeTask>.visit(path: ByteArray) {
+            while (unopened.isNotEmpty() && partOf[unopened.peek()].contentEquals(path)) open(unopened.poll())
+
+            val here = mutableListOf<Leaf>()
+            while (ungrafted.isNotEmpty() && ungrafted.peek().path.contentEquals(path)) here += ungrafted.poll()
+            covering += here
+
+            val beneath = ungrafted.peek()?.let { path.isStrictPrefixOf(it.path) } == true ||
+                    unopened.peek()?.let { path.isStrictPrefixOf(partOf[it]) } == true
+
+            if (beneath) {
+                for (bucket in 0 until DEFAULT_LEVEL_WIDTH) {
+                    val child = path + bucket.toByte()
+                    if (accepts(child)) visit(child)
+                }
+            } else if (covering.isNotEmpty()) {
+                val candidates = covering.sortedWith(compareBy({ it.segIdx }, { it.segOrder }))
+                val kept = classifier.selectMerge(candidates.map { it.page })
+                if (kept.isNotEmpty()) {
+                    kept.forEach { candidates[it].kept = true }
+                    yield(Merge(path, kept.map { candidates[it].page }))
+                }
+            }
+
+            covering.subList(covering.size - here.size, covering.size).clear()
+            here.forEach { classifier.countPassed(it.kept) }
+            here.filter { it.kept }.takeIf { it.isNotEmpty() }?.let { leaves -> yield(Yield(leaves.map { it.page })) }
+        }
+
+        val root = ByteArray(0)
+        if (accepts(root)) visit(root)
+
+        ungrafted.peek()?.let { leaf ->
+            throw Fault("leaf ${leaf.path.toList()} lies on no path the walk reached", "xtdb.segment/leaf-not-reached")
+        }
+    }
 }

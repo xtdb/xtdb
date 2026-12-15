@@ -211,7 +211,7 @@
 
         (let [live-segments (for [^TableSnapshot live-table-snap (.table snapshot table)]
                               (.getSegment live-table-snap))
-              merge-tasks (MergePlanner/planSync (into (vec !segments) live-segments) (->path-pred iid-set) page-classifier)]
+              merge-tasks (MergePlanner/plan (into (vec !segments) live-segments) (->path-pred iid-set) page-classifier)]
 
           (ScanCursor. allocator (vec col-names) col-preds
                        temporal-bounds (boolean (:clamp-valid-time? scan-opts))

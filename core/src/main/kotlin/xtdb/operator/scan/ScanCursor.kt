@@ -25,12 +25,10 @@ class ScanCursor(
     private val temporalBounds: TemporalBounds, private val clampValidTime: Boolean,
 
     private val ownedSegments: List<Segment>,
-    mergeTasks: List<MergeTask>,
+    private val mergeTasks: Iterator<MergeTask>,
 
     private val metrics: ScanMetrics
 ) : ICursor {
-
-    private val mergeTasks = mergeTasks.iterator()
 
     override val cursorType get() = "scan"
     override val childCursors get() = emptyList<ICursor>()
