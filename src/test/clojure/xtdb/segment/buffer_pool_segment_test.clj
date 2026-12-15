@@ -13,7 +13,7 @@
            (org.apache.arrow.memory BufferAllocator)
            (org.apache.arrow.vector.ipc.message ArrowRecordBatch)
            (xtdb.arrow RelationReader VectorIndirection$Mask)
-           (xtdb.metadata MetadataPredicate)
+           (xtdb.metadata ContentMetadata MetadataPredicate)
            (xtdb.segment BufferPoolSegment Segment$Metadata Segment$Page)
            (xtdb.storage BufferPool)
            (xtdb.table TableSlug)
@@ -95,8 +95,8 @@
 (defn- recording-pred
   ^MetadataPredicate [!pages]
   (reify MetadataPredicate
-    (select [this page-meta] (.select this page-meta (VectorIndirection$Mask/all (.getPageCount page-meta))))
-    (select [_ _page-meta pages] (reset! !pages pages) pages)))
+    (select [this content] (.select this content (VectorIndirection$Mask/all (.getPageCount ^ContentMetadata content))))
+    (select [_ _content pages] (reset! !pages pages) pages)))
 
 (t/deftest a-path-predicate-limits-the-pages-the-metadata-predicate-tests
   (with-open [node (xtn/start-node {:indexer {:page-limit 16}, :compactor {:threads 0}})]

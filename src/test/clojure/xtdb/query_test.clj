@@ -96,25 +96,25 @@
               (t/testing "L0 files have min-max metadata, so we have to match them"
                 (with-page-metadata node (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l0-trie-key 0))
                   (fn [^PageMetadata page-metadata]
-                    (t/is (false? (.isSet (.select lit-sel page-metadata) 0)))
-                    (t/is (false? (.isSet (.select param-sel page-metadata) 0)))))
+                    (t/is (false? (.isSet (.select lit-sel (.getContent page-metadata)) 0)))
+                    (t/is (false? (.isSet (.select param-sel (.getContent page-metadata)) 0)))))
 
                 (with-page-metadata node (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l0-trie-key 1))
                   (fn [^PageMetadata page-metadata]
-                    (t/is (true? (.isSet (.select lit-sel page-metadata) 0)))
-                    (t/is (true? (.isSet (.select param-sel page-metadata) 0))))))
+                    (t/is (true? (.isSet (.select lit-sel (.getContent page-metadata)) 0)))
+                    (t/is (true? (.isSet (.select param-sel (.getContent page-metadata)) 0))))))
 
               (t/testing "first L1 file has content metadata, doesn't match"
                 (with-page-metadata node (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 0))
                   (fn [^PageMetadata page-metadata]
-                    (t/is (false? (.isSet (.select lit-sel page-metadata) 0)))
-                    (t/is (false? (.isSet (.select param-sel page-metadata) 0))))))
+                    (t/is (false? (.isSet (.select lit-sel (.getContent page-metadata)) 0)))
+                    (t/is (false? (.isSet (.select param-sel (.getContent page-metadata)) 0))))))
 
               (t/testing "combined L1 file matches"
                 (with-page-metadata node (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 1))
                   (fn [^PageMetadata page-metadata]
-                    (t/is (true? (.isSet (.select lit-sel page-metadata) 0)))
-                    (t/is (true? (.isSet (.select param-sel page-metadata) 0)))))))))
+                    (t/is (true? (.isSet (.select lit-sel (.getContent page-metadata)) 0)))
+                    (t/is (true? (.isSet (.select param-sel (.getContent page-metadata)) 0)))))))))
 
         (test-query-ivan #{{:xt/id :jms, :name "James", :ordinal 2}
                            {:xt/id :jon, :name "Jon", :ordinal 3}})
@@ -150,25 +150,25 @@
             (t/testing "L0 has no bloom filter metadata -> always match"
               (with-page-metadata node (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l0-trie-key 0))
                 (fn [^PageMetadata page-metadata]
-                  (t/is (true? (.isSet (.select lit-sel page-metadata) 0)))
-                  (t/is (true? (.isSet (.select param-sel page-metadata) 0)))))
+                  (t/is (true? (.isSet (.select lit-sel (.getContent page-metadata)) 0)))
+                  (t/is (true? (.isSet (.select param-sel (.getContent page-metadata)) 0)))))
 
               (with-page-metadata node (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l0-trie-key 1))
                 (fn [^PageMetadata page-metadata]
-                  (t/is (true? (.isSet (.select lit-sel page-metadata) 0)))
-                  (t/is (true? (.isSet (.select param-sel page-metadata) 0))))))
+                  (t/is (true? (.isSet (.select lit-sel (.getContent page-metadata)) 0)))
+                  (t/is (true? (.isSet (.select param-sel (.getContent page-metadata)) 0))))))
 
             (t/testing "first L1 file matches"
               (with-page-metadata node (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 0))
                 (fn [^PageMetadata page-metadata]
-                  (t/is (true? (.isSet (.select lit-sel page-metadata) 0)))
-                  (t/is (true? (.isSet (.select param-sel page-metadata) 0))))))
+                  (t/is (true? (.isSet (.select lit-sel (.getContent page-metadata)) 0)))
+                  (t/is (true? (.isSet (.select param-sel (.getContent page-metadata)) 0))))))
 
             (t/testing "combined L1 file also matches"
               (with-page-metadata node (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 1))
                 (fn [^PageMetadata page-metadata]
-                  (t/is (true? (.isSet (.select lit-sel page-metadata) 0)))
-                  (t/is (true? (.isSet (.select param-sel page-metadata) 0)))))))))
+                  (t/is (true? (.isSet (.select lit-sel (.getContent page-metadata)) 0)))
+                  (t/is (true? (.isSet (.select param-sel (.getContent page-metadata)) 0)))))))))
 
       (t/is (= #{{:name "Ivan"}}
                (set (tu/query-ra '[:scan {:db-name "xtdb", :table #xt/table xt_docs, :columns [{name (== name "Ivan")}]}]

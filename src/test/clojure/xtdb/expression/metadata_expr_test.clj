@@ -50,7 +50,7 @@
   (set (.toSelection mask)))
 
 (defn selected-pages [^MetadataPredicate pred page-metadatas]
-  (mapv #(->pages (.select pred %)) page-metadatas))
+  (mapv #(->pages (.select pred (.getContent ^PageMetadata %))) page-metadatas))
 
 (defn- odd-pages ^VectorIndirection$Mask [^PageMetadata page-metadata]
   (let [page-count (.getPageCount page-metadata)
@@ -166,7 +166,7 @@
                   (pr-str form rows))
 
             (t/is (= (mapv (fn [pages] (set (filter odd? pages))) pages)
-                     (mapv #(->pages (.select pred % (odd-pages %))) page-metadatas))
+                     (mapv #(->pages (.select pred (.getContent ^PageMetadata %) (odd-pages %))) page-metadatas))
                   (str "given the odd pages: " (pr-str form rows))))))
 
       (util/with-open [args (tu/open-args {:a nil, :b 1})]

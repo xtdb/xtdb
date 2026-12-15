@@ -61,6 +61,17 @@ internal class PageRows private constructor(internal val pages: IntArray, intern
     }
 }
 
+/**
+ * A meta file's per-column metadata: one row of [columns] per column of each page, and [rowsOf] to find a page's row.
+ */
+class ContentMetadata internal constructor(
+    val pageCount: Int,
+    val columns: VectorReader,
+    private val pageIdxs: Map<ColumnName, PageRows>,
+) {
+    internal fun rowsOf(columnName: String): PageRows? = pageIdxs[columnName]
+}
+
 internal val UNBOUND_TEMPORAL_METADATA =
     TemporalMetadata.newBuilder()
         .setMinValidFrom(MIN_LONG)
@@ -71,7 +82,7 @@ internal val UNBOUND_TEMPORAL_METADATA =
         .setMaxSystemFrom(MAX_LONG)
         .build()
 
-class PageMetadata private constructor(private val rel: Relation, private val pageIdxs: PageIdxsMap) : AutoCloseable {
+class PageMetadata private constructor(private val rel: Relation, pageIdxs: PageIdxsMap) : AutoCloseable {
 
     val trie = ArrowHashTrie(rel["nodes"])
 
@@ -122,25 +133,21 @@ class PageMetadata private constructor(private val rel: Relation, private val pa
 
     val metadataLeafReader: VectorReader = rel["nodes"].legFor("leaf").vector
 
-    val pageCount get() = metadataLeafReader.valueCount
+    val content = ContentMetadata(metadataLeafReader.valueCount, metadataLeafReader.fieldVector("columns").listElements, pageIdxs)
+
+    val pageCount get() = content.pageCount
 
     private val minReader: VectorReader?
     private val maxReader: VectorReader?
 
     init {
-        val temporalColTypesReader =
-            metadataLeafReader
-                .fieldVectorOrNull("columns")
-                ?.listElements
-                ?.fieldVectorOrNull("date-times")
+        val temporalColTypesReader = content.columns.fieldVectorOrNull("date-times")
 
         minReader = temporalColTypesReader?.fieldVectorOrNull("min")
         maxReader = temporalColTypesReader?.fieldVectorOrNull("max")
     }
 
-    internal fun rowsOf(columnName: String): PageRows? = pageIdxs[columnName]
-
-    fun rowIndex(columnName: String, pageIdx: Int) = pageIdxs[columnName]?.rowOf(pageIdx) ?: -1
+    fun rowIndex(columnName: String, pageIdx: Int) = content.rowsOf(columnName)?.rowOf(pageIdx) ?: -1
 
     fun temporalMetadata(pageIdx: Int): TemporalMetadata {
         // it seems in some tests we have files without any temporal values in...?

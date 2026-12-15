@@ -34,12 +34,12 @@ import java.util.Date
 
 fun interface MetadataPredicate {
     /**
-     * The pages of [pages], a mask over [tableMetadata]'s page indices, that may hold a row the predicate selects.
+     * The pages of [pages], a mask over [content]'s page indices, that may hold a row the predicate selects.
      * Only the pages [pages] sets are tested.
      */
-    fun select(tableMetadata: PageMetadata, pages: Mask): Mask
+    fun select(content: ContentMetadata, pages: Mask): Mask
 
-    fun select(tableMetadata: PageMetadata): Mask = select(tableMetadata, Mask.all(tableMetadata.pageCount))
+    fun select(content: ContentMetadata): Mask = select(content, Mask.all(content.pageCount))
 
     /**
      * A test of a page's metadata, rewritten from a scan's column predicates.
@@ -234,11 +234,11 @@ fun interface MetadataPredicate {
          * Binds to a test in the double space [ColumnMetadata] writes the operand type's minimum and maximum in.
          */
         data class MinMax(val col: String, val op: RangeOp, val operand: Operand) : Expr {
-            private fun minMax(metaCol: MetaCol, value: Double) = MetadataPredicate { tableMetadata, pages ->
+            private fun minMax(metaCol: MetaCol, value: Double) = MetadataPredicate { content, pages ->
                 val metaVec =
-                    tableMetadata.columns.fieldVectorOrNull(metaCol.colName)?.fieldVectorOrNull(op.metaField)
+                    content.columns.fieldVectorOrNull(metaCol.colName)?.fieldVectorOrNull(op.metaField)
                         ?: return@MetadataPredicate pages.none()
-                val rows = tableMetadata.rowsOf(col) ?: return@MetadataPredicate pages.none()
+                val rows = content.rowsOf(col) ?: return@MetadataPredicate pages.none()
 
                 val rowWords = LongArray((metaVec.valueCount + 63) ushr 6)
                 rows.forEachIn(pages) { _, row ->
@@ -266,9 +266,9 @@ fun interface MetadataPredicate {
             override fun bind(al: BufferAllocator, args: RelationReader) = when (val value = operand.resolve(args)) {
                 is Operand.Bytes -> {
                     val positions = bloomPositions(value.metaBytes)
-                    MetadataPredicate { tableMetadata, pages ->
-                        val bloomVec = tableMetadata.bloomVec
-                        pages.retainRows(tableMetadata.rowsOf(col)) { row ->
+                    MetadataPredicate { content, pages ->
+                        val bloomVec = content.bloomVec
+                        pages.retainRows(content.rowsOf(col)) { row ->
                             bloomVec == null || bloomVec.isNull(row) || bloomContains(bloomVec, row, positions)
                         }
                     }
@@ -279,9 +279,9 @@ fun interface MetadataPredicate {
         }
 
         data class Presence(val col: String, val operand: Operand) : Expr {
-            private fun presence(leg: String) = MetadataPredicate { tableMetadata, pages ->
-                val presenceVec = tableMetadata.columns.fieldVectorOrNull(leg) ?: return@MetadataPredicate pages.none()
-                pages.retainRows(tableMetadata.rowsOf(col)) { row -> !presenceVec.isNull(row) && presenceVec.getBoolean(row) }
+            private fun presence(leg: String) = MetadataPredicate { content, pages ->
+                val presenceVec = content.columns.fieldVectorOrNull(leg) ?: return@MetadataPredicate pages.none()
+                pages.retainRows(content.rowsOf(col)) { row -> !presenceVec.isNull(row) && presenceVec.getBoolean(row) }
             }
 
             override fun bind(al: BufferAllocator, args: RelationReader) = when (val value = operand.resolve(args)) {
@@ -292,25 +292,24 @@ fun interface MetadataPredicate {
         }
 
         data class NotNull(val col: String) : Expr {
-            override fun bind(al: BufferAllocator, args: RelationReader) = MetadataPredicate { tableMetadata, pages ->
-                val countVec = tableMetadata.columns.fieldVectorOrNull("count") ?: return@MetadataPredicate pages.none()
-                pages.retainRows(tableMetadata.rowsOf(col)) { row -> !countVec.isNull(row) && countVec.getLong(row) > 0 }
+            override fun bind(al: BufferAllocator, args: RelationReader) = MetadataPredicate { content, pages ->
+                val countVec = content.columns.fieldVectorOrNull("count") ?: return@MetadataPredicate pages.none()
+                pages.retainRows(content.rowsOf(col)) { row -> !countVec.isNull(row) && countVec.getLong(row) > 0 }
             }
         }
     }
 
     data object True : MetadataPredicate {
-        override fun select(tableMetadata: PageMetadata, pages: Mask) = pages
+        override fun select(content: ContentMetadata, pages: Mask) = pages
     }
 
     data object None : MetadataPredicate {
-        override fun select(tableMetadata: PageMetadata, pages: Mask) = pages.none()
+        override fun select(content: ContentMetadata, pages: Mask) = pages.none()
     }
 
     companion object {
         private fun Mask.none() = Mask.range(rowCount, 0, 0)
-        private val PageMetadata.columns get() = metadataLeafReader.fieldVector("columns").listElements
-        private val PageMetadata.bloomVec
+        private val ContentMetadata.bloomVec
             get() = columns.fieldVectorOrNull(MetaCol.BYTES.colName)?.fieldVectorOrNull("bloom")
 
         /**
@@ -324,21 +323,21 @@ fun interface MetadataPredicate {
         }
 
         @JvmStatic
-        fun and(preds: List<MetadataPredicate>) = MetadataPredicate { tableMetadata, pages ->
+        fun and(preds: List<MetadataPredicate>) = MetadataPredicate { content, pages ->
             var selected = pages
             for (pred in preds) {
                 if (selected.cardinality == 0) break
-                selected = pred.select(tableMetadata, selected)
+                selected = pred.select(content, selected)
             }
             selected
         }
 
         @JvmStatic
-        fun or(preds: List<MetadataPredicate>) = MetadataPredicate { tableMetadata, pages ->
+        fun or(preds: List<MetadataPredicate>) = MetadataPredicate { content, pages ->
             var selected = pages.none()
             for (pred in preds) {
                 if (selected.cardinality == pages.cardinality) break
-                selected = selected or pred.select(tableMetadata, pages)
+                selected = selected or pred.select(content, pages)
             }
             selected
         }
@@ -347,9 +346,9 @@ fun interface MetadataPredicate {
          * A join's bloom filter over [col]'s values on the other side: passes a page whose own bloom for [col] shares a bit with it, or that has none.
          */
         @JvmStatic
-        fun pushdownBloom(col: String, bloom: ImmutableRoaringBitmap) = MetadataPredicate { tableMetadata, pages ->
-            val bloomVec = tableMetadata.bloomVec
-            pages.retainRows(tableMetadata.rowsOf(col)) { row ->
+        fun pushdownBloom(col: String, bloom: ImmutableRoaringBitmap) = MetadataPredicate { content, pages ->
+            val bloomVec = content.bloomVec
+            pages.retainRows(content.rowsOf(col)) { row ->
                 bloomVec == null || bloomVec.isNull(row) || ImmutableRoaringBitmap.intersects(
                     bloom,
                     bloomToBitmap(bloomVec, row) as ImmutableRoaringBitmap

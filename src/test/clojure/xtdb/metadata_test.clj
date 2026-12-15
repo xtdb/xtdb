@@ -136,14 +136,14 @@
             (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
               (t/is (= 4 (.rowIndex page-metadata "_id" 0)))
 
-              (let [selected-pages (.select literal-selector page-metadata)]
+              (let [selected-pages (.select literal-selector (.getContent page-metadata))]
                 (doseq [page-idx relevant-pages]
                   (t/is (true? (.isSet selected-pages page-idx))))))))
 
         (t/testing "L1"
           (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 0))]
             (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-              (let [selected-pages (.select literal-selector page-metadata)]
+              (let [selected-pages (.select literal-selector (.getContent page-metadata))]
                 (doseq [page-idx relevant-pages]
                   (t/is (true? (.isSet selected-pages page-idx))
                         (str "page" page-idx)))))))))))
@@ -171,7 +171,7 @@
     (t/testing "L0"
       (let [meta-file-path (.metaFilePath (TableSlug. "public$xt_docs") ^String (trie/->l0-trie-key 0))]
         (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-          (let [selected-pages (.select true-selector page-metadata)]
+          (let [selected-pages (.select true-selector (.getContent page-metadata))]
             (t/is (= 5 (.rowIndex page-metadata "boolean_or_int" 0)))
 
             (t/is (true? (.isSet selected-pages 0)))))))
@@ -181,7 +181,7 @@
     (t/testing "L1"
       (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l1-trie-key nil 0))]
         (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-          (let [selected-pages (.select true-selector page-metadata)]
+          (let [selected-pages (.select true-selector (.getContent page-metadata))]
             (t/is (= 5 (.rowIndex page-metadata "boolean_or_int" 0)))
 
             (t/is (true? (.isSet selected-pages 0)))))))))
@@ -273,7 +273,7 @@
             (t/testing "L0 metadata pred"
               (let [meta-file-path (.metaFilePath (TableSlug/of #xt/table xt_docs) ^String (trie/->l0-trie-key 0))]
                 (util/with-open [page-metadata (.openPageMetadataSync metadata-mgr meta-file-path)]
-                  (let [selected-pages (.select not-null-selector page-metadata)]
+                  (let [selected-pages (.select not-null-selector (.getContent page-metadata))]
                     ;; Pages with user1 and user2 (nulls) should be filtered out
                     (t/is (false? (.isSet selected-pages 0)))
                     (t/is (false? (.isSet selected-pages 1)))

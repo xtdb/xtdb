@@ -94,8 +94,8 @@ class BufferPoolSegment private constructor(
         override val trie get() = pageMetadata.trie
 
         private val selectedPages = metadataPredicate?.let { pred ->
-            if (pathPred == null) pred.select(pageMetadata)
-            else pred.select(pageMetadata, pagesUnder(pathPred))
+            if (pathPred == null) pred.select(pageMetadata.content)
+            else pred.select(pageMetadata.content, pagesUnder(pathPred))
         }
 
         private fun pagesUnder(pathPred: Predicate<ByteArray>): Mask {
