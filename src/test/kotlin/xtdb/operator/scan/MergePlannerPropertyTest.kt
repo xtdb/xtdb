@@ -1,28 +1,29 @@
-package xtdb.segment
+package xtdb.operator.scan
 
 import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
-import io.kotest.property.Arb
 import io.kotest.property.arbitrary.arbitrary
 import io.kotest.property.checkAll
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import xtdb.segment.MergeTask.Merge
-import xtdb.segment.MergeTask.Yield
-import xtdb.segment.TestTrie.Companion.Builder
-import xtdb.segment.TestTrie.Companion.b
-import xtdb.segment.TestTrie.Companion.l
-import xtdb.segment.TestTrie.Companion.r
+import xtdb.operator.scan.MergeTask.Merge
+import xtdb.operator.scan.MergeTask.Yield
+import xtdb.segment.PageSelection.PageClass
+import xtdb.operator.scan.TestSegment.Companion.scanClassifier
+import xtdb.operator.scan.TestSegment.Companion.tm
+import xtdb.segment.PageSelection
+import xtdb.segment.Segment
 import xtdb.trie.DEFAULT_LEVEL_WIDTH
+import xtdb.util.TemporalBounds
 import java.util.Arrays
 import java.util.Objects
 import java.util.function.Predicate
 import kotlin.random.Random
 
-private fun Builder.render(): String = when (this) {
-    is Builder.Branch -> children.joinToString(", ", "b(", ")") { it?.render() ?: "_" }
-    is Builder.Recency -> buckets.joinToString(", ", "r(", ")") { it.render() }
-    is Builder.Leaf -> "l($pageIdx)"
+private fun TestTrie.Companion.Builder.render(): String = when (this) {
+    is TestTrie.Companion.Builder.Branch -> children.joinToString(", ", "b(", ")") { it?.render() ?: "_" }
+    is TestTrie.Companion.Builder.Recency -> buckets.joinToString(", ", "r(", ")") { it.render() }
+    is TestTrie.Companion.Builder.Leaf -> "l($pageIdx)"
 }
 
 private fun List<Byte>.isPrefixOf(other: List<Byte>) = size <= other.size && other.subList(0, size) == this
@@ -36,20 +37,21 @@ class MergePlannerPropertyTest {
 
     private class Leaf(val segIdx: Int, val id: String, val pageIdx: Int, val path: List<Byte>)
 
-    private class SegSpec(val name: String, val part: List<Byte>?, val trie: Builder) {
+    private class SegSpec(val name: String, val part: List<Byte>?, val trie: TestTrie.Companion.Builder) {
         fun leaves(segIdx: Int): List<Leaf> = buildList {
-            fun walk(node: Builder, path: List<Byte>) {
+            fun walk(node: TestTrie.Companion.Builder, path: List<Byte>) {
                 when (node) {
-                    is Builder.Branch -> node.children.forEachIndexed { idx, child -> child?.let { walk(it, path + idx.toByte()) } }
-                    is Builder.Recency -> node.buckets.forEach { walk(it, path) }
-                    is Builder.Leaf -> add(Leaf(segIdx, "$name/${node.pageIdx}", node.pageIdx, path))
+                    is TestTrie.Companion.Builder.Branch -> node.children.forEachIndexed { idx, child -> child?.let { walk(it, path + idx.toByte()) } }
+                    is TestTrie.Companion.Builder.Recency -> node.buckets.forEach { walk(it, path) }
+                    is TestTrie.Companion.Builder.Leaf -> add(Leaf(segIdx, "$name/${node.pageIdx}", node.pageIdx, path))
                 }
             }
 
             walk(trie, emptyList())
         }
 
-        fun segment() = TestSegment(name, TestTrie(trie.build()), part = part?.toByteArray())
+        fun segment(pageClasses: PageClassSpec) =
+            TestSegment(name, TestTrie(trie.build()), part = part?.toByteArray(), pageMetas = leaves(0).associate { it.pageIdx to pageClasses.meta(it.id) })
 
         override fun toString() = "$name${part?.let { " at $it" } ?: ""}: ${trie.render()}"
     }
@@ -69,45 +71,60 @@ class MergePlannerPropertyTest {
 
             override fun toString() = "IIDs $iids"
         }
+    }
 
-        class Part(val part: List<Byte>) : PathPredSpec {
-            override val pred = Predicate<ByteArray> { path -> (0..<minOf(path.size, part.size)).all { path[it] == part[it] } }
-            override fun toString() = "part $part"
+    private class PageClassSpec(val seed: Int?) {
+        fun meta(id: String): TestSegment.PageMeta {
+            seed ?: return TestSegment.EMIT_ALL_TIME
+            val hash = Objects.hash(seed, id)
+            val validFrom = Math.floorMod(hash, 4) * 10L
+            val systemFrom = Math.floorMod(hash / 4, 3).toLong()
+            val pageClass = if (Math.floorMod(hash / 12, 3) == 0) PageClass.EMIT else PageClass.MAY_AFFECT
+            return TestSegment.PageMeta(pageClass, tm(validFrom, validFrom + 15, systemFrom))
+        }
+
+        fun select(leaves: List<Leaf>): List<Leaf> {
+            val leafByPage = leaves.associateBy { leaf ->
+                val meta = meta(leaf.id)
+                Segment.Page.page(leaf.path.toByteArray(), true, meta.temporalMetadata, Long.MAX_VALUE, meta.classification) { error("load") }
+            }
+            return selection.select(leafByPage.keys.toList()).map { leafByPage.getValue(it) }
+        }
+
+        override fun toString() = seed?.let { "page classes $it" } ?: "every page EMIT"
+
+        companion object {
+            private val selection =
+                PageSelection(TemporalBounds(), projectsTemporalCols = false, clampValidTime = false)
         }
     }
 
-    private class PageFilterSpec(val seed: Int?) {
-        fun <P> filter(pages: List<P>, id: (P) -> String): List<P>? {
-            seed ?: return pages
-            val hash = Objects.hash(seed, pages.map(id))
-            if (Math.floorMod(hash, 5) == 0) return null
-            return pages.filter { Math.floorMod(Objects.hash(hash, id(it)), 3) != 0 }
-        }
-
-        override fun toString() = seed?.let { "page filter $it" } ?: "no page filter"
-    }
-
-    private class Case(val segs: List<SegSpec>, val pathPred: PathPredSpec, val pageFilter: PageFilterSpec) {
+    private class Case(val segs: List<SegSpec>, val pathPred: PathPredSpec, val pageClasses: PageClassSpec) {
         val leaves = segs.flatMapIndexed { segIdx, seg -> seg.leaves(segIdx) }
 
         val accepted = leaves.filter { pathPred.pred?.test(it.path.toByteArray()) ?: true }
 
-        override fun toString() = (segs.map { it.toString() } + pathPred.toString() + pageFilter.toString()).joinToString("\n", "\n")
+        override fun toString() = (segs.map { it.toString() } + pathPred.toString() + pageClasses.toString()).joinToString("\n", "\n")
     }
 
     companion object {
         private const val ITERATIONS = 500
         private const val MAX_DEPTH = 5
 
-        private fun Random.node(depth: Int, nextPageIdx: () -> Int, recencyAllowed: Boolean = true): Builder = when {
-            depth >= MAX_DEPTH || nextInt(3) == 0 -> l(nextPageIdx())
+        private fun Random.node(depth: Int, nextPageIdx: () -> Int, recencyAllowed: Boolean = true): TestTrie.Companion.Builder = when {
+            depth >= MAX_DEPTH || nextInt(3) == 0 -> TestTrie.l(nextPageIdx())
 
             recencyAllowed && nextInt(6) == 0 ->
-                r(*Array(1 + nextInt(2)) { node(depth, nextPageIdx, recencyAllowed = false) })
+                TestTrie.r(*Array(1 + nextInt(2)) { node(depth, nextPageIdx, recencyAllowed = false) })
 
             else -> {
                 val forced = nextInt(DEFAULT_LEVEL_WIDTH)
-                b(*Array(DEFAULT_LEVEL_WIDTH) { if (it == forced || nextBoolean()) node(depth + 1, nextPageIdx) else null })
+                TestTrie.b(*Array(DEFAULT_LEVEL_WIDTH) {
+                    if (it == forced || nextBoolean()) node(
+                        depth + 1,
+                        nextPageIdx
+                    ) else null
+                })
             }
         }
 
@@ -121,15 +138,14 @@ class MergePlannerPropertyTest {
             return SegSpec(
                 "s$idx", part,
                 part?.indices?.reversed()?.fold(subtree) { child, depth ->
-                    b(*Array(DEFAULT_LEVEL_WIDTH) { if (it == part[depth].toInt()) child else null })
+                    TestTrie.b(*Array(DEFAULT_LEVEL_WIDTH) { if (it == part[depth].toInt()) child else null })
                 } ?: subtree
             )
         }
 
-        private fun Random.pathPred(): PathPredSpec = when (nextInt(3)) {
+        private fun Random.pathPred(): PathPredSpec = when (nextInt(2)) {
             0 -> PathPredSpec.Unpruned
-            1 -> PathPredSpec.Iids(List(1 + nextInt(3)) { List(8) { nextInt(DEFAULT_LEVEL_WIDTH).toByte() } })
-            else -> PathPredSpec.Part(part())
+            else -> PathPredSpec.Iids(List(1 + nextInt(3)) { List(8) { nextInt(DEFAULT_LEVEL_WIDTH).toByte() } })
         }
 
         private val cases = arbitrary { rs ->
@@ -137,13 +153,13 @@ class MergePlannerPropertyTest {
             Case(
                 List(1 + rnd.nextInt(4)) { rnd.segSpec(it) },
                 rnd.pathPred(),
-                PageFilterSpec(if (rnd.nextBoolean()) null else rnd.nextInt())
+                PageClassSpec(if (rnd.nextBoolean()) null else rnd.nextInt())
             )
         }
     }
 
     private suspend fun Case.plan(): List<MergeTask> =
-        MergePlanner.plan(segs.map { it.segment() }, pathPred.pred, classifier = null) { pages -> pageFilter.filter(pages) { it.id() } }
+        MergePlanner.plan(segs.map { it.segment(pageClasses) }, pathPred.pred, scanClassifier())
 
     private fun List<MergeTask>.merges() = withIndex().mapNotNull { (idx, task) -> (task as? Merge)?.let { IndexedValue(idx, it) } }
 
@@ -171,7 +187,7 @@ class MergePlannerPropertyTest {
     }
 
     @Test
-    fun `each merge holds every leaf under the path predicate that overlaps its path, as the page filter keeps them`() = runTest {
+    fun `each merge holds every leaf under the path predicate that overlaps its path, as the page selection keeps them`() = runTest {
         checkAll(ITERATIONS, cases) { case ->
             val merges = case.plan().merges()
 
@@ -183,11 +199,11 @@ class MergePlannerPropertyTest {
 
                 withClue("merge $idx at $path") {
                     merge.pages.isNotEmpty() shouldBe true
-                    merge.pages.map { it.id() } shouldBe case.pageFilter.filter(overlapping) { it.id }?.map { it.id }
+                    merge.pages.map { it.id() } shouldBe case.pageClasses.select(overlapping).map { it.id }
                 }
             }
 
-            if (case.pageFilter.seed == null) {
+            if (case.pageClasses.seed == null) {
                 val merged = merges.flatMap { it.value.pages }.map { it.id() }.toSet()
                 case.accepted.map { it.id }.filterNot { it in merged } shouldBe emptyList()
             }

@@ -128,7 +128,8 @@ config {
 --
 -- == Stage 1: Merge pages to disk ==
 --
--- Similarly to the scan operator, we calculate a list of merge tasks.
+-- We read the pages of every input segment under the job's part, and calculate the merge tasks from them, in IID order.
+-- A merge task sits at the shallowest IID path at or beneath the part with no input page strictly beneath it, and holds every input page whose path is a prefix of its own.
 -- An input page from an unresolved segment (an L0 file, or the live index) first has its same-system-time events resolved against each other.
 -- Their order holds only within their page, and the recency split separates them into different files.
 -- For each merge task, we merge-sort the input pages by IID and system-time, applying bitemporal resolution.

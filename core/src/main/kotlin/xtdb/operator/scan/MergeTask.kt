@@ -1,4 +1,6 @@
-package xtdb.segment
+package xtdb.operator.scan
+
+import xtdb.segment.Segment
 
 /**
  * One step of a merge plan; a plan's tasks MUST be consumed in order.

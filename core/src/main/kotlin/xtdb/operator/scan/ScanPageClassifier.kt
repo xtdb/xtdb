@@ -6,11 +6,12 @@ import xtdb.metadata.MetadataPredicate
 import xtdb.segment.PageClassifier
 import xtdb.segment.PageSelection
 import xtdb.segment.PageSelection.PageClass
+import xtdb.segment.Segment
 import xtdb.trie.RecencyMicros
 
 /**
  * A scan's [PageClassifier]: each page's class under [selection], given whether [contentPredicate] may match it.
- * Counts each page it classifies null as pruned in [metrics].
+ * Counts each page it classifies null as pruned in [metrics], and each page the plan passes as pruned or used - see [countPassed].
  */
 class ScanPageClassifier(
     private val selection: PageSelection,
@@ -29,4 +30,15 @@ class ScanPageClassifier(
 
         return classes
     }
+
+    /**
+     * The pages of one merge the scan reads - see [PageSelection.select].
+     */
+    fun selectMerge(pages: List<Segment.Page>): List<Segment.Page> = selection.select(pages)
+
+    /**
+     * Counts a page the scan's plan has passed: as used if any merge kept it, as pruned otherwise.
+     */
+    fun countPassed(kept: Boolean) =
+        if (kept) metrics.addPages(pruned = 0, used = 1) else metrics.addPages(pruned = 1, used = 0)
 }
