@@ -372,8 +372,7 @@ class DenseUnionVector private constructor(
         val offsets = IntArray(mask.rowCount)
         val legMasks = Array(legs.size) { Mask.Builder(mask.rowCount) }
 
-        for (i in 0 until mask.rowCount) {
-            if (!mask.isSet(i)) continue
+        mask.forEachRow { i ->
             val idx = if (sel == null) i else sel[i]
             offsets[i] = getLegOffset(idx)
             legMasks[getTypeId(idx).toInt()].add(i)

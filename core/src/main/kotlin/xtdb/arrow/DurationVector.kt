@@ -79,11 +79,7 @@ class DurationVector private constructor(
 
         val multiplier = outVec.unit.hz / unit.hz
 
-        for (i in 0 until mask.rowCount) {
-            if (!mask.isSet(i)) continue
-            val idx = if (sel == null) i else sel[i]
-            if (!isNull(idx)) outVec.increment(groups.getInt(i), getLong(idx) * multiplier)
-        }
+        mask.forEachLiveRow(validityBuffer, sel) { i, idx -> outVec.increment(groups.getInt(i), getLong(idx) * multiplier) }
     }
 
     fun getMetaDouble(idx: Int) =

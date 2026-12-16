@@ -187,6 +187,37 @@ sealed class VectorIndirection {
                 }
             }
 
+        /** Calls [f] with each set row, ascending, a word at a time. */
+        inline fun forEachRow(f: (row: Int) -> Unit) {
+            for (w in 0 until wordCount) {
+                var word = word(w)
+                val base = w shl 6
+                while (word != 0L) {
+                    f(base + numberOfTrailingZeros(word))
+                    word = word and (word - 1)
+                }
+            }
+        }
+
+        internal inline fun forEachLiveRow(validity: BitBuffer?, sel: IntArray?, f: (i: Int, idx: Int) -> Unit) {
+            if (sel != null) {
+                forEachRow { i ->
+                    val idx = sel[i]
+                    if (validity == null || validity.getBoolean(idx)) f(i, idx)
+                }
+            } else {
+                for (w in 0 until wordCount) {
+                    var live = word(w) and (validity?.wordAt(w) ?: -1L)
+                    val base = w shl 6
+                    while (live != 0L) {
+                        val i = base + numberOfTrailingZeros(live)
+                        f(i, i)
+                        live = live and (live - 1)
+                    }
+                }
+            }
+        }
+
         /**
          * The set rows, ascending.
          */

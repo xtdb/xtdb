@@ -23,11 +23,9 @@ class RowCount(override val colName: FieldName, val hasZeroRow: Boolean) : Aggre
                 while (outVec.valueCount < groupMapping.groupCount) outVec.writeLong(0L)
 
                 val groups = groupMapping.groups
-                for (idx in 0 until inRel.rowCount) {
-                    if (mask.isSet(idx)) {
-                        val groupIdx = groups.getInt(idx)
-                        outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
-                    }
+                mask.forEachRow { idx ->
+                    val groupIdx = groups.getInt(idx)
+                    outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
                 }
             }
 

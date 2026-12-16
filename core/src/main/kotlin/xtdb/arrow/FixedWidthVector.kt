@@ -45,12 +45,9 @@ sealed class FixedWidthVector : MonoVector() {
     override fun notNull(mask: Mask): Mask = notNullBits(validityBuffer, valueCount, mask)
 
     final override fun countInto(outVec: LongVector, groups: VectorReader, sel: IntArray?, mask: Mask) {
-        val validity = validityBuffer
-        for (i in 0 until mask.rowCount) {
-            if (mask.isSet(i) && (validity == null || validity.getBoolean(if (sel == null) i else sel[i]))) {
-                val groupIdx = groups.getInt(i)
-                outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
-            }
+        mask.forEachLiveRow(validityBuffer, sel) { i, _ ->
+            val groupIdx = groups.getInt(i)
+            outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
         }
     }
 

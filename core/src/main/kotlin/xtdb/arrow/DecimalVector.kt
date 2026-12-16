@@ -79,11 +79,7 @@ class DecimalVector private constructor(
     override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
         if (outVec !is DecimalVector) return super.sumInto(outVec, groups, sel, mask)
 
-        for (i in 0 until mask.rowCount) {
-            if (!mask.isSet(i)) continue
-            val idx = if (sel == null) i else sel[i]
-            if (!isNull(idx)) outVec.increment(groups.getInt(i), getDecimal(idx))
-        }
+        mask.forEachLiveRow(validityBuffer, sel) { i, idx -> outVec.increment(groups.getInt(i), getDecimal(idx)) }
     }
 
     override fun openSlice(al: BufferAllocator) =

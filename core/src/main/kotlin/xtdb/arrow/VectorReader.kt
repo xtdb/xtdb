@@ -206,8 +206,8 @@ sealed interface VectorReader : AutoCloseable {
      * [outVec] MUST already cover every group [groups] names.
      */
     fun countInto(outVec: LongVector, groups: VectorReader, sel: IntArray?, mask: Mask) {
-        for (i in 0 until mask.rowCount) {
-            if (mask.isSet(i) && !isNull(if (sel == null) i else sel[i])) {
+        mask.forEachRow { i ->
+            if (!isNull(if (sel == null) i else sel[i])) {
                 val groupIdx = groups.getInt(i)
                 outVec.setLong(groupIdx, outVec.getLong(groupIdx) + 1)
             }

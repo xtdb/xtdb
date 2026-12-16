@@ -27,22 +27,14 @@ sealed class NumericVector : FixedWidthVector() {
         outVec: DoubleVector, groups: VectorReader, sel: IntArray?, mask: Mask,
         get: (Int) -> Double
     ) {
-        for (i in 0 until mask.rowCount) {
-            if (!mask.isSet(i)) continue
-            val idx = if (sel == null) i else sel[i]
-            if (!isNull(idx)) outVec.increment(groups.getInt(i), get(idx))
-        }
+        mask.forEachLiveRow(validityBuffer, sel) { i, idx -> outVec.increment(groups.getInt(i), get(idx)) }
     }
 
     internal inline fun sumFloats(
         outVec: FloatVector, groups: VectorReader, sel: IntArray?, mask: Mask,
         get: (Int) -> Float
     ) {
-        for (i in 0 until mask.rowCount) {
-            if (!mask.isSet(i)) continue
-            val idx = if (sel == null) i else sel[i]
-            if (!isNull(idx)) outVec.increment(groups.getInt(i), get(idx))
-        }
+        mask.forEachLiveRow(validityBuffer, sel) { i, idx -> outVec.increment(groups.getInt(i), get(idx)) }
     }
 
     internal open fun getAsBigDecimal(idx: Int): BigDecimal = BigDecimal.valueOf(getAsDouble(idx))

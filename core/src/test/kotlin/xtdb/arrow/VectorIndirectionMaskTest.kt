@@ -6,9 +6,12 @@ import io.kotest.property.Arb
 import io.kotest.property.arbitrary.*
 import io.kotest.property.checkAll
 import kotlinx.coroutines.test.runTest
+import org.apache.arrow.memory.BufferAllocator
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import xtdb.arrow.VectorIndirection.Mask
 import xtdb.arrow.VectorIndirection.Selected
+import xtdb.test.AllocatorResolver
 
 internal fun rowMask(rowCount: Int, set: (Int) -> Boolean): Mask {
     val words = LongArray((rowCount + 63) ushr 6)
@@ -17,6 +20,7 @@ internal fun rowMask(rowCount: Int, set: (Int) -> Boolean): Mask {
     return Mask.ofWords(words, rowCount)
 }
 
+@ExtendWith(AllocatorResolver::class)
 class VectorIndirectionMaskTest {
 
     private fun maskOf(bits: List<Boolean>) = rowMask(bits.size) { bits[it] }
@@ -371,5 +375,52 @@ class VectorIndirectionMaskTest {
         shouldThrow<IllegalArgumentException> { Mask.range(10, -1, 5) }
         shouldThrow<IllegalArgumentException> { Mask.range(10, 5, 11) }
         shouldThrow<IllegalArgumentException> { Mask.range(10, 6, 5) }
+    }
+
+    private fun Mask.rowsVisited() = buildList { forEachRow { add(it) } }
+
+    @Test
+    fun `forEachRow visits each set row, ascending`() = runTest {
+        rowMask(200) { it in setOf(0, 62, 63, 64, 65, 127, 128, 191, 199) }.rowsVisited() shouldBe listOf(0, 62, 63, 64, 65, 127, 128, 191, 199)
+        Mask.all(130).rowsVisited() shouldBe (0 until 130).toList()
+
+        checkAll(Arb.list(words, 0..6), Arb.int(1..64)) { maskWords, lastWordRows ->
+            val mask = maskOf(maskWords, if (maskWords.isEmpty()) 0 else (maskWords.size - 1) * 64 + lastWordRows)
+            mask.rowsVisited() shouldBe mask.toSelection().toList()
+        }
+    }
+
+    private fun liveRowsVisited(mask: Mask, validity: BitBuffer?, sel: IntArray?) =
+        buildList { mask.forEachLiveRow(validity, sel) { i, idx -> add(i to idx) } }
+
+    private fun expectedLiveRows(mask: Mask, valid: List<Boolean>?, sel: IntArray?) =
+        mask.toSelection().map { i -> i to (sel?.get(i) ?: i) }.filter { (_, idx) -> valid == null || valid[idx] }
+
+    private fun <R> withValidity(al: BufferAllocator, valid: List<Boolean>?, f: (BitBuffer?) -> R): R =
+        if (valid == null) f(null)
+        else BitBuffer(al).use { buf ->
+            buf.ensureCapacity(valid.size)
+            valid.forEachIndexed { idx, bit -> buf.setBit(idx, if (bit) 1 else 0) }
+            f(buf)
+        }
+
+    @Test
+    fun `forEachLiveRow visits each set row whose value is valid, with the row it reads`(al: BufferAllocator) = runTest {
+        checkAll(
+            Arb.list(words, 0..6), Arb.int(1..64),
+            Arb.list(words, 0..6).orNull(),
+            Arb.boolean(), Arb.long(),
+        ) { maskWords, lastWordRows, validWords, selected, seed ->
+            val mask = maskOf(maskWords, if (maskWords.isEmpty()) 0 else (maskWords.size - 1) * 64 + lastWordRows)
+
+            val rnd = kotlin.random.Random(seed)
+            val valueCount = if (selected) rnd.nextInt(1, 200) else mask.rowCount
+            val sel = if (selected) IntArray(mask.rowCount) { rnd.nextInt(valueCount) } else null
+            val valid = validWords?.let { ws -> List(valueCount) { idx -> (ws.getOrElse(idx ushr 6) { 0L } ushr (idx and 63)) and 1L != 0L } }
+
+            withValidity(al, valid) { validity ->
+                liveRowsVisited(mask, validity, sel) shouldBe expectedLiveRows(mask, valid, sel)
+            }
+        }
     }
 }
