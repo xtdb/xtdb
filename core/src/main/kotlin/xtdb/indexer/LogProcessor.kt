@@ -61,7 +61,7 @@ internal suspend fun LogProcessor.LogsDriver.appendToReplica(msg: ReplicaMessage
  * A replica record handed to a leader term, carrying the handle its sender waits on.
  *
  * Application runs on the term's coroutine rather than the tail's because it shares the term's block
- * state, live index and tx resolver with the clauses [LeaderLogProcessor.runTerm] arms — concurrently, a
+ * state, live index and tx resolver with the clauses [LeaderLogProcessor.RunningTerm.run] arms — concurrently, a
  * tx could resolve during a block cut, which the term treats as unreachable.
  */
 internal class ReplicaApply(val record: Log.Record<ReplicaMessage>) {
