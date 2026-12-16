@@ -44,6 +44,13 @@ class DateDayVector private constructor(
     override fun writeInt(v: Int) = writeInt0(v)
     override fun setInt(idx: Int, v: Int) = setInt0(idx, v)
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        when (outVec) {
+            is DateDayVector -> minMaxIntsInto(outVec, groups, sel, mask, minMax) { getInt(it).toLong() }
+            else -> super.minMaxInto(outVec, groups, sel, mask, minMax)
+        }
+    }
+
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>) = LocalDate.ofEpochDay(getInt(idx).toLong())
 
     override fun writeObject0(value: Any) {
@@ -83,6 +90,13 @@ class DateMilliVector internal constructor(
     override fun getLong(idx: Int) = getLong0(idx)
     override fun writeLong(v: Long) = writeLong0(v)
     override fun setLong(idx: Int, v: Long) = setLong0(idx, v)
+
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        when (outVec) {
+            is DateMilliVector -> minMaxLongsInto(outVec, groups, sel, mask, minMax) { getLong(it) }
+            else -> super.minMaxInto(outVec, groups, sel, mask, minMax)
+        }
+    }
 
     internal fun getEpochDay(idx: Int) = Math.floorDiv(getLong(idx), MILLIS_PER_DAY)
 

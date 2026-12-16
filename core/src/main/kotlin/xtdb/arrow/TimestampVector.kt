@@ -41,6 +41,17 @@ class TimestampLocalVector private constructor(
     override fun writeLong(v: Long) = writeLong0(v)
     override fun setLong(idx: Int, v: Long) = setLong0(idx, v)
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        when (outVec) {
+            is TimestampLocalVector -> {
+                val factor = unit.factorTo(outVec.unit)
+                minMaxLongsInto(outVec, groups, sel, mask, minMax) { getLong(it).scaledBy(factor) }
+            }
+
+            else -> super.minMaxInto(outVec, groups, sel, mask, minMax)
+        }
+    }
+
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>): LocalDateTime =
         LocalDateTime.ofInstant(unit.toInstant(getLong(idx)), UTC)
 
@@ -87,6 +98,17 @@ class TimestampTzVector private constructor(
     override fun getLong(idx: Int) = getLong0(idx)
     override fun writeLong(v: Long) = writeLong0(v)
     override fun setLong(idx: Int, v: Long) = setLong0(idx, v)
+
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        when (outVec) {
+            is TimestampTzVector -> {
+                val factor = unit.factorTo(outVec.unit)
+                minMaxLongsInto(outVec, groups, sel, mask, minMax) { getLong(it).scaledBy(factor) }
+            }
+
+            else -> super.minMaxInto(outVec, groups, sel, mask, minMax)
+        }
+    }
 
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>): ZonedDateTime =
         ZonedDateTime.ofInstant(unit.toInstant(getLong(idx)), zone)

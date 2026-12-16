@@ -116,6 +116,12 @@ class IndirectVector(internal val inner: Vector, internal val indirection: Vecto
     override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) =
         inner.sumInto(outVec, groups, innerSel(sel, mask), mask)
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) =
+        inner.minMaxInto(outVec, groups, innerSel(sel, mask), mask, minMax)
+
+    override fun boolAggInto(outVec: BitVector, groups: VectorReader, sel: IntArray?, mask: Mask, op: BoolOp) =
+        inner.boolAggInto(outVec, groups, innerSel(sel, mask), mask, op)
+
     override fun countInto(outVec: LongVector, groups: VectorReader, sel: IntArray?, mask: Mask) =
         inner.countInto(outVec, groups, innerSel(sel, mask), mask)
 

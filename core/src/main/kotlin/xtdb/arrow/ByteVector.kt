@@ -29,6 +29,9 @@ class ByteVector private constructor(
     override fun getAsFloat(idx: Int) = getByte(idx).toFloat()
     override fun getAsDouble(idx: Int) = getByte(idx).toDouble()
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) =
+        minMaxIntegersInto(outVec, groups, sel, mask, minMax) { getByte(it).toLong() }
+
     override fun compare(op: CmpOp, rhs: Long, mask: Mask) = cmpLongs(op, rhs, mask) { dataBuffer.getByte(it).toLong() }
     override fun compare(op: CmpOp, rhs: Double, mask: Mask) = cmpDoubles(op, rhs, mask) { dataBuffer.getByte(it).toDouble() }
 

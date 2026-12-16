@@ -28,6 +28,9 @@ class ShortVector private constructor(
     override fun getAsFloat(idx: Int) = getShort(idx).toFloat()
     override fun getAsDouble(idx: Int) = getShort(idx).toDouble()
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) =
+        minMaxIntegersInto(outVec, groups, sel, mask, minMax) { getShort(it).toLong() }
+
     override fun compare(op: CmpOp, rhs: Long, mask: Mask) = cmpLongs(op, rhs, mask) { dataBuffer.getShort(it).toLong() }
     override fun compare(op: CmpOp, rhs: Double, mask: Mask) = cmpDoubles(op, rhs, mask) { dataBuffer.getShort(it).toDouble() }
 

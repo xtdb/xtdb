@@ -41,6 +41,17 @@ class DurationVector private constructor(
     override fun writeLong(v: Long) = writeLong0(v)
     override fun setLong(idx: Int, v: Long) = setLong0(idx, v)
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        when (outVec) {
+            is DurationVector -> {
+                val factor = unit.factorTo(outVec.unit)
+                minMaxLongsInto(outVec, groups, sel, mask, minMax) { getLong(it).scaledBy(factor) }
+            }
+
+            else -> super.minMaxInto(outVec, groups, sel, mask, minMax)
+        }
+    }
+
     fun increment(idx: Int, v: Long) {
         setLong(idx, if (isNull(idx)) v else getLong(idx) + v)
     }

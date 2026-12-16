@@ -57,6 +57,8 @@ class NullVector(
         check(outVec is MonoVector)
     }
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) = Unit
+
     override fun maybePromote(al: BufferAllocator, targetType: ArrowType, targetNullable: Boolean): Vector =
         if (targetType == arrowType) this
         else

@@ -57,6 +57,9 @@ class IntVector private constructor(
     override fun getAsFloat(idx: Int) = getInt(idx).toFloat()
     override fun getAsDouble(idx: Int) = getInt(idx).toDouble()
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) =
+        minMaxIntegersInto(outVec, groups, sel, mask, minMax) { getInt(it).toLong() }
+
     override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
         when (outVec) {
             is IntVector -> sumInts(outVec, groups, sel, mask) { getInt(it) }
