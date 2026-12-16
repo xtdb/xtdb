@@ -4,14 +4,13 @@ import org.apache.arrow.memory.BufferAllocator
 import xtdb.arrow.*
 import xtdb.arrow.Vector.Companion.openVector
 import xtdb.arrow.VectorIndirection.Mask
-import java.util.Arrays
 
 class VarWidthMinMax(
     private val fromName: FieldName,
     override val colName: FieldName,
     override val type: VectorType,
     private val hasZeroRow: Boolean,
-    private val isMin: Boolean,
+    private val minMax: MinMax,
 ) : AggregateSpec.Factory {
 
     override fun build(al: BufferAllocator, args: RelationReader) = object : AggregateSpec {
@@ -31,9 +30,8 @@ class VarWidthMinMax(
                     val newBytes = ByteArray(bb.remaining()).also { bb.duplicate().get(it) }
                     val current = winners[groupIdx]
 
-                    if (current == null || Arrays.compareUnsigned(newBytes, current).let { if (isMin) it < 0 else it > 0 }) {
+                    if (current == null || minMax.displaces(newBytes, current))
                         winners[groupIdx] = newBytes
-                    }
                 }
             }
         }

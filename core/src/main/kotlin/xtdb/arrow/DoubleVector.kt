@@ -26,6 +26,13 @@ class DoubleVector private constructor(
     override fun getAsFloat(idx: Int) = getDouble(idx).toFloat()
     override fun getAsDouble(idx: Int) = getDouble(idx)
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        when (outVec) {
+            is DoubleVector -> minMaxDoublesInto(outVec, groups, sel, mask, minMax) { getDouble(it) }
+            else -> super.minMaxInto(outVec, groups, sel, mask, minMax)
+        }
+    }
+
     override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
         when (outVec) {
             is DoubleVector -> sumDoubles(outVec, groups, sel, mask) { getDouble(it) }

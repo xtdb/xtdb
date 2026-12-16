@@ -44,6 +44,15 @@ class DecimalVector private constructor(
     override fun getAsFloat(idx: Int): Float = getDecimal(idx).toFloat()
     override fun getAsDouble(idx: Int): Double = getDecimal(idx).toDouble()
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        when (outVec) {
+            is DecimalVector -> minMaxDecimalsInto(outVec, groups, sel, mask, minMax) { getDecimal(it) }
+            is FloatVector -> minMaxFloatsInto(outVec, groups, sel, mask, minMax) { getDecimal(it).toFloat() }
+            is DoubleVector -> minMaxDoublesInto(outVec, groups, sel, mask, minMax) { getDecimal(it).toDouble() }
+            else -> super.minMaxInto(outVec, groups, sel, mask, minMax)
+        }
+    }
+
     // a decimal compares exactly, which comparing its double wouldn't
     override fun compare(op: CmpOp, rhs: Long, mask: Mask): Mask? = null
     override fun compare(op: CmpOp, rhs: Double, mask: Mask): Mask? = null

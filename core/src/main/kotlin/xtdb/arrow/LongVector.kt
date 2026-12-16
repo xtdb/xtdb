@@ -29,6 +29,9 @@ class LongVector private constructor(
     override fun getAsFloat(idx: Int) = getLong(idx).toFloat()
     override fun getAsDouble(idx: Int) = getLong(idx).toDouble()
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) =
+        minMaxIntegersInto(outVec, groups, sel, mask, minMax) { getLong(it) }
+
     override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
         when (outVec) {
             is LongVector -> sumLongs(outVec, groups, sel, mask) { getLong(it) }

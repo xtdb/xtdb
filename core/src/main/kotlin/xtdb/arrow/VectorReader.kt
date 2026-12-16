@@ -202,6 +202,15 @@ sealed interface VectorReader : AutoCloseable {
     fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask): Unit = unsupported("sumInto")
 
     /**
+     * Keeps in [outVec]'s row `groups[i]` the least of the rows of [mask] whose value isn't null, or the greatest where [minMax] is [MinMax.MAX], with [sel] and [mask] as for [sumInto].
+     * A null row of [outVec] is a group with no value yet.
+     * Values compare by primitive `<` and `>`, so a NaN only ever fills a group with no value yet, and `-0.0` and `0.0` never displace each other.
+     * [outVec] is the least upper bound of this vector's type, and MUST already cover every group [groups] names.
+     */
+    fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax): Unit =
+        unsupported("minMaxInto")
+
+    /**
      * Adds one into [outVec]'s row `groups[i]` for each row of [mask] whose value isn't null, with [sel] and [mask] as for [sumInto].
      * [outVec] MUST already cover every group [groups] names.
      */

@@ -48,6 +48,22 @@ class Time32Vector private constructor(
     override fun writeInt(v: Int) = writeInt0(v)
     override fun setInt(idx: Int, v: Int) = setInt0(idx, v)
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        when (outVec) {
+            is Time32Vector -> {
+                val factor = unit.factorTo(outVec.unit)
+                minMaxIntsInto(outVec, groups, sel, mask, minMax) { getInt(it).toLong().scaledBy(factor) }
+            }
+
+            is Time64Vector -> {
+                val factor = unit.factorTo(outVec.unit)
+                minMaxLongsInto(outVec, groups, sel, mask, minMax) { getInt(it).toLong().scaledBy(factor) }
+            }
+
+            else -> super.minMaxInto(outVec, groups, sel, mask, minMax)
+        }
+    }
+
     override fun writeLong(v: Long) = writeInt(v.toInt())
 
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>) = unit.toLocalTime(getInt(idx))
@@ -91,6 +107,17 @@ class Time64Vector private constructor(
     override fun getLong(idx: Int) = getLong0(idx)
     override fun writeLong(v: Long) = writeLong0(v)
     override fun setLong(idx: Int, v: Long) = setLong0(idx, v)
+
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        when (outVec) {
+            is Time64Vector -> {
+                val factor = unit.factorTo(outVec.unit)
+                minMaxLongsInto(outVec, groups, sel, mask, minMax) { getLong(it).scaledBy(factor) }
+            }
+
+            else -> super.minMaxInto(outVec, groups, sel, mask, minMax)
+        }
+    }
 
     override fun getObject0(idx: Int, keyFn: IKeyFn<*>) = unit.toLocalTime(getLong(idx))
 

@@ -32,6 +32,14 @@ class FloatVector private constructor(
     override fun getAsFloat(idx: Int) = getFloat(idx)
     override fun getAsDouble(idx: Int) = getFloat(idx).toDouble()
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        when (outVec) {
+            is FloatVector -> minMaxFloatsInto(outVec, groups, sel, mask, minMax) { getFloat(it) }
+            is DoubleVector -> minMaxDoublesInto(outVec, groups, sel, mask, minMax) { getFloat(it).toDouble() }
+            else -> super.minMaxInto(outVec, groups, sel, mask, minMax)
+        }
+    }
+
     override fun sumInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask) {
         when (outVec) {
             is FloatVector -> sumFloats(outVec, groups, sel, mask) { getFloat(it) }

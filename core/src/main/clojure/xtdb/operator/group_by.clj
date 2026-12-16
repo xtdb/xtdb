@@ -17,8 +17,8 @@
            (java.util.stream IntStream IntStream$Builder)
            (org.apache.arrow.memory BufferAllocator)
            (xtdb.api ICursor)
-           (xtdb.arrow MonoVector RelationReader Vector VectorIndirection$Mask VectorIndirection$Mask$Builder VectorReader VectorType VectorWriter)
-           (xtdb.arrow.agg AggregateSpec AggregateSpec$Factory Average Count GroupMapper GroupMapper$Mapper GroupMapper$Null RowCount StdDevPop StdDevSamp Sum VarWidthMinMax VariancePop VarianceSamp)
+           (xtdb.arrow MinMax MonoVector RelationReader Vector VectorIndirection$Mask VectorIndirection$Mask$Builder VectorReader VectorType VectorWriter)
+           (xtdb.arrow.agg AggregateSpec AggregateSpec$Factory Average Count FixedWidthMinMax GroupMapper GroupMapper$Mapper GroupMapper$Null RowCount StdDevPop StdDevSamp Sum VarWidthMinMax VariancePop VarianceSamp)
            xtdb.operator.SelectionSpec
            xtdb.operator.SelectionSpec$Factory
            xtdb.operator.ExternalSorter
@@ -201,8 +201,7 @@
                               {:unsupported-type to-col-type})))))
 
 (defn- min-max-factory
-  "compare-kw: update the accumulated value if `(compare-kw el acc)`"
-  [compare-kw {:keys [from-name from-type to-name zero-row?] :as agg-opts}]
+  [^MinMax min-max {:keys [from-name from-type to-name zero-row?]}]
 
   (let [to-arrow-type (LeastUpperBound/of [from-type])
         to-type (or (some-> to-arrow-type types/->type)
@@ -212,29 +211,18 @@
                                           {:from-type from-type})))]
     (assert-supported-min-max-type to-type)
 
-    (let [to-col-type-head (types/col-type-head (types/vec-type->col-type to-type))]
+    (let [to-col-type-head (types/col-type-head (types/vec-type->col-type to-type))
+          out-type (types/->nullable-type to-type)]
       (if (contains? var-width-comparable-types to-col-type-head)
-        (VarWidthMinMax. (str from-name) (str to-name)
-                         (types/->nullable-type to-type) zero-row?
-                         (= compare-kw :<))
+        (VarWidthMinMax. (str from-name) (str to-name) out-type zero-row? min-max)
+        (FixedWidthMinMax. (str from-name) (str to-name) out-type zero-row? min-max)))))
 
-        (reducing-agg-factory (into agg-opts
-                                    {:to-type to-type
-                                     :val-expr {:op :call, :f :cast, :target-type to-type
-                                                :args [{:op :variable, :variable from-name}]}
-                                     :step-expr {:op :if,
-                                                 :pred {:op :call, :f compare-kw,
-                                                        :args [{:op :local, :local val-local}
-                                                               {:op :local, :local acc-local}]}
-                                                 :then {:op :local, :local val-local}
-                                                 :else {:op :local, :local acc-local}}}))))))
-
-(defmethod ->aggregate-factory :min [agg-opts] (min-max-factory :< agg-opts))
-(defmethod ->aggregate-factory :min_all [agg-opts] (min-max-factory :< agg-opts))
-(defmethod ->aggregate-factory :min_distinct [agg-opts] (min-max-factory :< agg-opts))
-(defmethod ->aggregate-factory :max [agg-opts] (min-max-factory :> agg-opts))
-(defmethod ->aggregate-factory :max_all [agg-opts] (min-max-factory :> agg-opts))
-(defmethod ->aggregate-factory :max_distinct [agg-opts] (min-max-factory :> agg-opts))
+(defmethod ->aggregate-factory :min [agg-opts] (min-max-factory MinMax/MIN agg-opts))
+(defmethod ->aggregate-factory :min_all [agg-opts] (min-max-factory MinMax/MIN agg-opts))
+(defmethod ->aggregate-factory :min_distinct [agg-opts] (min-max-factory MinMax/MIN agg-opts))
+(defmethod ->aggregate-factory :max [agg-opts] (min-max-factory MinMax/MAX agg-opts))
+(defmethod ->aggregate-factory :max_all [agg-opts] (min-max-factory MinMax/MAX agg-opts))
+(defmethod ->aggregate-factory :max_distinct [agg-opts] (min-max-factory MinMax/MAX agg-opts))
 
 (defn- wrap-distinct [^AggregateSpec$Factory agg-factory, from-name, ^VectorType from-type]
   (reify AggregateSpec$Factory

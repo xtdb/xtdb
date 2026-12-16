@@ -383,6 +383,24 @@ class DenseUnionVector private constructor(
         }
     }
 
+    override fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax) {
+        val offsets = IntArray(mask.rowCount)
+        val legMasks = Array(legs.size) { Mask.Builder(mask.rowCount) }
+
+        mask.forEachRow { i ->
+            val idx = if (sel == null) i else sel[i]
+            val typeId = getTypeId(idx).toInt()
+            if (typeId >= 0) {
+                offsets[i] = getLegOffset(idx)
+                legMasks[typeId].add(i)
+            }
+        }
+
+        legs.forEachIndexed { typeId, leg ->
+            leg.vector.minMaxInto(outVec, groups, offsets, legMasks[typeId].build(), minMax)
+        }
+    }
+
     private fun checkLegsEnded() {
         legs.forEach { leg ->
             val nextOffset = nextOffsets[leg.typeId.toInt()]
