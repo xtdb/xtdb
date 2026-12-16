@@ -3,6 +3,8 @@ package xtdb.indexer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.SelectBuilder
@@ -114,6 +116,7 @@ internal class ExternalSourceProcessor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                currentCoroutineContext().ensureActive()
                 if (!e.isShutdownSignal) watchers.notifyError(e)
             }
 
