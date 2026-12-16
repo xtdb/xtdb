@@ -284,6 +284,7 @@ internal class LeaderLogProcessor(
     }
 
     override fun close() {
+        gc.close()
         txResolver.close()
     }
 }

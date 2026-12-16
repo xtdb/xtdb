@@ -10,6 +10,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import xtdb.catalog.TableCatalog.Companion.blockFromLatest
 import xtdb.api.DatabaseName
+import xtdb.api.error.Fault
 import xtdb.database.PartitionState
 import xtdb.storage.BufferPool
 import xtdb.api.TableRef
@@ -68,7 +69,7 @@ class TrieGarbageCollector(
     deleteParallelism: Int = DEFAULT_DELETE_PARALLELISM,
     /** Base for the parallel delete fan-out pools; the loop itself runs on its caller's thread. Sims inject the seeded dispatcher so deletes stay on the simulation's thread. */
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
-) {
+) : AutoCloseable {
 
     private val tableCatalog = partitionState.tableCatalog
     private val trieCatalog = partitionState.trieCatalog
@@ -93,29 +94,35 @@ class TrieGarbageCollector(
     suspend fun run(): Unit = coroutineScope {
         LOGGER.debug("Starting TrieGarbageCollector (enabled=$enabled, blocksToKeep=$blocksToKeep, garbageLifetime=$garbageLifetime)")
 
-        while (isActive) {
-            val pending = mutableListOf<CompletableDeferred<Unit>>()
+        val pending = mutableListOf<CompletableDeferred<Unit>>()
 
-            select<Unit> {
-                if (enabled) signalCh.onReceive { }
-                awaitCh.onReceive { pending += it }
+        try {
+            while (isActive) {
+                pending.clear()
+
+                select<Unit> {
+                    if (enabled) signalCh.onReceive { }
+                    awaitCh.onReceive { pending += it }
+                }
+
+                try {
+                    do {
+                        signalCh.tryReceive()
+                        while (true) pending.add(awaitCh.tryReceive().getOrNull() ?: break)
+                        garbageCollectTries()
+                    } while (drainTriggers(pending))
+
+                    pending.forEach { it.complete(Unit) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LOGGER.warn(e, "Trie garbage collection cycle failed")
+                    pending.forEach { it.completeExceptionally(e) }
+                }
             }
-
-            try {
-                do {
-                    signalCh.tryReceive()
-                    while (true) pending.add(awaitCh.tryReceive().getOrNull() ?: break)
-                    garbageCollectTries()
-                } while (drainTriggers(pending))
-
-                pending.forEach { it.complete(Unit) }
-            } catch (e: CancellationException) {
-                pending.forEach { it.cancel() }
-                throw e
-            } catch (e: Exception) {
-                LOGGER.warn(e, "Trie garbage collection cycle failed")
-                pending.forEach { it.completeExceptionally(e) }
-            }
+        } finally {
+            awaitCh.cancel()
+            pending.forEach { it.cancel() }
         }
     }
 
@@ -206,19 +213,23 @@ class TrieGarbageCollector(
      * Suspend until a cycle that started at or after this call has completed — every waiter sees
      * a cycle whose start post-dated their arrival, even if another waiter joined mid-cycle.
      * Intended for tests and admin pokes; production triggers via [signal].
+     *
+     * Throws a [Fault] (`xtdb.gc/stopped`) if the collector stops, or has been closed, before that cycle completes.
      */
     suspend fun awaitNoGarbage() {
         val deferred = CompletableDeferred<Unit>()
-        awaitCh.send(deferred)
         try {
+            awaitCh.send(deferred)
             deferred.await()
         } catch (e: CancellationException) {
-            // Caller-side cancellation: tell the loop not to bother running a cycle on our behalf.
-            // Idempotent if the deferred was already cancelled (loop shutdown).
-            deferred.cancel(e)
-            throw e
+            currentCoroutineContext().ensureActive()
+            throw Fault("trie garbage collector stopped before collecting", "xtdb.gc/stopped", cause = e)
         }
     }
 
     fun awaitNoGarbageBlocking() = runBlocking { awaitNoGarbage() }
+
+    override fun close() {
+        awaitCh.cancel()
+    }
 }

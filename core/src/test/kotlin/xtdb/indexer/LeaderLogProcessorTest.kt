@@ -8,6 +8,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -15,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -319,6 +321,14 @@ internal class LeaderLogProcessorTest : LeaderTermTest() {
         // a hang here fires runTest's timeout — that is the assertion
         append.open()
         commit.await()
+    }
+
+    @Test
+    fun `awaitNoGarbage on a closed term whose GC never ran fails rather than hangs`() = runTest(timeout = 5.seconds) {
+        val proc = unstartedTerm(Watchers(latestTxId = -1, latestSourceMsgId = -1)).proc
+        proc.close()
+
+        assertThrows<Fault> { runInterruptible(Dispatchers.IO) { proc.gc.awaitNoGarbageBlocking() } }
     }
 
     @Test
