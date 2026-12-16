@@ -242,8 +242,6 @@ class BlockGarbageCollector(
         }
     }
 
-    fun awaitNoGarbageBlocking() = runBlocking { awaitNoGarbage() }
-
     override fun close() {
         awaitCh.cancel()
     }

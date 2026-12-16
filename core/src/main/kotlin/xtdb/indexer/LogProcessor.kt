@@ -226,6 +226,7 @@ class LogProcessor(
         val proc: LeaderLogProcessor,
         override val scope: CoroutineScope,
         private val replicaMsgs: SendChannel<ReplicaApply>,
+        val awaitNoGarbage: suspend () -> Unit,
         val leaderTerm: Long,
     ) : State {
         override fun close() = proc.close()
@@ -233,8 +234,6 @@ class LogProcessor(
         override suspend fun handleReplicaMessage(record: Log.Record<ReplicaMessage>) {
             scope.async { replicaMsgs.applyAndAwait(record) }.await()
         }
-
-        fun awaitNoGarbageBlocking() = proc.gc.awaitNoGarbageBlocking()
     }
 
     // A role's scope is the database's, with a job of its own so that stopping the role leaves the
@@ -492,7 +491,7 @@ class LogProcessor(
                 }
             }
 
-            state = Leading(proc, roleScope(termJob), replicaMsgs, termId)
+            state = Leading(proc, roleScope(termJob), replicaMsgs, awaitNoGarbage = proc.gc::awaitNoGarbage, termId)
 
             LOG.info("[$dbName] leader startup complete, resuming after $resumeAfterMsgId")
         } catch (e: Throwable) {
@@ -511,5 +510,7 @@ class LogProcessor(
      * both. No-op unless leading — GC only runs on the leader. Bypasses the collectors'
      * `enabled` flag (which gates the auto-signal from the block-boundary path, not direct calls).
      */
-    fun awaitNoGarbageBlocking() = (state as? Leading)?.awaitNoGarbageBlocking()
+    suspend fun awaitNoGarbage() {
+        (state as? Leading)?.awaitNoGarbage?.invoke()
+    }
 }

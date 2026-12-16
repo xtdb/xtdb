@@ -132,13 +132,13 @@ internal class GarbageCollector(
             inFlight.clear()
         }
 
-    fun awaitNoGarbageBlocking() {
-        blockGc.awaitNoGarbageBlocking()
-        trieGc.awaitNoGarbageBlocking()
-    }
-
     override fun close() {
         blockGc.close()
         trieGc.close()
+    }
+
+    suspend fun awaitNoGarbage() {
+        blockGc.awaitNoGarbage()
+        trieGc.awaitNoGarbage()
     }
 }
