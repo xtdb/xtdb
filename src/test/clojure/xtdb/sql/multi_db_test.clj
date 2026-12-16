@@ -402,6 +402,34 @@ ATTACH DATABASE new_db WITH $$
                              (.build))]
           (t/is (= {:_id "secondary"} (jdbc/execute-one! conn ["SELECT * FROM foo"]))))))))
 
+(t/deftest out-of-sync-non-critical-secondary-fails-node-startup
+  (let [node-dir (util/->path "target/multi-db/out-of-sync-secondary")
+        secondary-dir (util/->path "target/multi-db/out-of-sync-secondary-db")]
+    (util/delete-dir node-dir)
+    (util/delete-dir secondary-dir)
+
+    (with-open [node (tu/->local-node {:node-dir node-dir, :compactor-threads 0})]
+      (jdbc/execute! node ["
+        ATTACH DATABASE secondary WITH $$
+          log: !Local
+            path: 'target/multi-db/out-of-sync-secondary-db/log'
+          storage: !Local
+            path: 'target/multi-db/out-of-sync-secondary-db/storage'
+        $$"])
+
+      (with-open [conn (-> (.createConnectionBuilder node)
+                           (.database "secondary")
+                           (.build))]
+        (jdbc/execute! conn ["INSERT INTO foo RECORDS {_id: 'secondary'}"]))
+
+      (tu/flush-block! node))
+
+    (util/delete-dir (.resolve secondary-dir "log"))
+
+    (t/is (thrown-with-msg? IllegalStateException
+                            #"Database 'secondary' failed to start due to an invalid transaction log state \(the log is empty\)"
+                            (tu/->local-node {:node-dir node-dir, :compactor-threads 0})))))
+
 (t/deftest secondary-node-handles-attach-db-in-shared-log
   (let [xt1-dir (util/->path "target/multi-db/attach-base/xt1")
         xt1-secondary-dir (util/->path "target/multi-db/attach-base/xt1-secondary")]
