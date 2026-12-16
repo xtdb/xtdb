@@ -26,7 +26,7 @@
 -- See:
 --   garbage_collector/BlockGarbageCollector.kt
 --   indexer/LeaderLogProcessor.kt (blockGc.signal in finishBlock, close in close)
---   indexer/LogProcessor.kt (gcAll)
+--   indexer/LogProcessor.kt (awaitNoGarbage)
 --   api/GarbageCollectorConfig.kt
 
 use "./db.allium" as db
@@ -155,9 +155,8 @@ rule LeaderFinishBlockSignalsBlockGc {
 }
 
 rule AdminTriggersBlockGc {
-    -- Database.gcAll → LogProcessor.gcAll →
-    --   blockGc.awaitNoGarbageBlocking(); trieGc.awaitNoGarbageBlocking()
-    -- Bypasses `enabled`. See LogProcessor.gcAll.
+    -- Database.gcAll → LogProcessor.awaitNoGarbage → GarbageCollector.awaitNoGarbage → blockGc.awaitNoGarbage(), then trieGc.awaitNoGarbage().
+    -- Bypasses `enabled`.
     when: AdminAwaitsNoBlockGarbage(caller, database)
     requires: block_gc.is_running
 

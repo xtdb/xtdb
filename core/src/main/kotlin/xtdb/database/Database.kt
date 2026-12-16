@@ -205,8 +205,8 @@ class Database(
      * No-op on non-leader nodes — GC only runs on the leader for a database.
      * Intended for tests and manual admin pokes; bypasses the `enabled` flag.
      */
-    fun gcAll() {
-        partitions.forEach { it.logProcessor?.awaitNoGarbageBlocking() }
+    fun gcAll() = runBlocking {
+        partitions.forEach { it.logProcessor?.awaitNoGarbage() }
     }
 
     companion object {

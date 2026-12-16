@@ -208,7 +208,7 @@ rule LeaderFinishBlockSignalsTrieGc {
 rule AdminTriggersTrieGc {
     -- Tests and admin code call Database.gcAll(), which awaits one cycle of
     -- both block GC and trie GC. Bypasses the `enabled` gate.
-    -- See: database/Database.kt (gcAll), indexer/LogProcessor.kt (gcAll)
+    -- See: database/Database.kt (gcAll), indexer/LogProcessor.kt (awaitNoGarbage), indexer/GarbageCollector.kt (awaitNoGarbage)
     when: AdminAwaitsNoTrieGarbage(caller, database)
     requires: trie_gc.is_running
 

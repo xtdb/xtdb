@@ -234,7 +234,7 @@ class LogProcessor(
             scope.async { replicaMsgs.applyAndAwait(record) }.await()
         }
 
-        fun awaitNoGarbageBlocking() = proc.gc.awaitNoGarbageBlocking()
+        suspend fun awaitNoGarbage() = proc.gc.awaitNoGarbage()
     }
 
     // A role's scope is the database's, with a job of its own so that stopping the role leaves the
@@ -511,5 +511,7 @@ class LogProcessor(
      * both. No-op unless leading — GC only runs on the leader. Bypasses the collectors'
      * `enabled` flag (which gates the auto-signal from the block-boundary path, not direct calls).
      */
-    fun awaitNoGarbageBlocking() = (state as? Leading)?.awaitNoGarbageBlocking()
+    suspend fun awaitNoGarbage() {
+        (state as? Leading)?.awaitNoGarbage()
+    }
 }

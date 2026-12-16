@@ -8,7 +8,6 @@ import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -17,7 +16,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -354,7 +352,7 @@ internal class LeaderLogProcessorTest : LeaderTermTest() {
         val proc = unstartedTerm(Watchers(latestTxId = -1, latestSourceMsgId = -1)).proc
         proc.close()
 
-        assertThrows<Fault> { runInterruptible(Dispatchers.IO) { proc.gc.awaitNoGarbageBlocking() } }
+        assertThrows<Fault> { proc.gc.awaitNoGarbage() }
     }
 
     @Test
