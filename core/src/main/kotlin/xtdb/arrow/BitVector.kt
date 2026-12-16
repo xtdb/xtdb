@@ -147,6 +147,14 @@ class BitVector private constructor(
         if (sel == null) out.writeHashes(validityBuffer, valueCount, mask) { if (getBoolean(it)) 17 else 19 }
         else out.writeHashes(validityBuffer, sel, mask) { if (getBoolean(it)) 17 else 19 }
 
+    override fun boolAggInto(outVec: BitVector, groups: VectorReader, sel: IntArray?, mask: Mask, op: BoolOp) {
+        mask.forEachLiveRow(validityBuffer, sel) { i, idx ->
+            val groupIdx = groups.getInt(i)
+            val v = getBoolean(idx)
+            if (outVec.isNull(groupIdx) || v == op.absorbing) outVec.setBoolean(groupIdx, v)
+        }
+    }
+
     override fun equiRows(other: Vector, zone: ZoneId) = if (other is BitVector) IntBinaryOperator { l, r -> b3(getBoolean(l) == other.getBoolean(r)) } else null
     override fun compareRows(other: Vector, zone: ZoneId) = if (other is BitVector) IntBinaryOperator { l, r -> getBoolean(l).compareTo(other.getBoolean(r)) } else null
 }

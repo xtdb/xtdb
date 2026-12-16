@@ -6,6 +6,7 @@ import org.apache.arrow.vector.types.pojo.ArrowType
 import org.apache.arrow.vector.types.pojo.Field
 import org.apache.arrow.vector.types.pojo.FieldType
 import xtdb.InternalApi
+import xtdb.api.error.Incorrect
 import xtdb.api.query.IKeyFn
 import xtdb.arrow.Vector.Companion.openVector
 import xtdb.arrow.VectorIndirection.Mask
@@ -209,6 +210,22 @@ sealed interface VectorReader : AutoCloseable {
      */
     fun minMaxInto(outVec: Vector, groups: VectorReader, sel: IntArray?, mask: Mask, minMax: MinMax): Unit =
         unsupported("minMaxInto")
+
+    /**
+     * Folds into [outVec]'s row `groups[i]` each row of [mask] whose value isn't null, by [op], with [sel] and [mask] as for [sumInto].
+     * A null row of [outVec] is a group with no value yet.
+     * A row that isn't a boolean is refused when it reaches the fold.
+     * [outVec] MUST already cover every group [groups] names.
+     */
+    fun boolAggInto(outVec: BitVector, groups: VectorReader, sel: IntArray?, mask: Mask, op: BoolOp) {
+        mask.forEachRow { i ->
+            if (!isNull(if (sel == null) i else sel[i]))
+                throw Incorrect(
+                    "bool_${op.name.lowercase()} over $arrowType, expected a boolean",
+                    "xtdb.group-by/non-boolean-bool-agg-input"
+                )
+        }
+    }
 
     /**
      * Adds one into [outVec]'s row `groups[i]` for each row of [mask] whose value isn't null, with [sel] and [mask] as for [sumInto].
