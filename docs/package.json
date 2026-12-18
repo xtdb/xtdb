@@ -25,7 +25,7 @@
     "@codemirror/view": "^6.25.1",
     "@swup/astro": "^1.4.1",
     "@tailwindcss/vite": "4.3.3",
-    "astro": "7.4.2",
+    "astro": "7.4.13",
     "astro-d2": "^0.14.0",
     "astro-heroicons": "^2.1.1",
     "codemirror": "^6.0.1",
