@@ -9,6 +9,7 @@ data:
   JDK_JAVA_OPTIONS: {{ .Values.xtdbConfig.jdkOptions | quote }}
   XTDB_LOGGING_LEVEL: {{ .Values.xtdbConfig.loggingLevel | quote }}
   XTDB_COMPACTOR_221_OPT_IN: {{ .Values.xtdbConfig.compactorOptIn221 | quote }}
+  XTDB_COMPACTOR_222_OPT_IN: {{ .Values.xtdbConfig.compactorOptIn222 | quote }}
   {{- with .Values.providerConfig.env }}
   {{- range $key, $val := . }}
   {{ $key }}: {{ $val | quote }}
