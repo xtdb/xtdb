@@ -374,6 +374,16 @@ class YamlSerdeTest {
     }
 
     @Test
+    fun testCompactorOptIn222() {
+        val input = """
+        compactor:
+          optIn222: true
+        """.trimIndent()
+
+        assertEquals(true, nodeConfig(input).compactor.optIn222)
+    }
+
+    @Test
     fun testSingleRootUserExplicitPassword() {
         val input = """
         authn: !SingleRootUser

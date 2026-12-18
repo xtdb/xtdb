@@ -58,10 +58,11 @@
     skip-txs (.skipTxs skip-txs)
     (some? enabled?) (.enabled enabled?)))
 
-(defmethod apply-config! :compactor [^Xtdb$Config config _ {:keys [threads opt-in-221?]}]
+(defmethod apply-config! :compactor [^Xtdb$Config config _ {:keys [threads opt-in-221? opt-in-222?]}]
   (cond-> (.getCompactor config)
     (some? threads) (.threads threads)
-    (some? opt-in-221?) (.optIn221 opt-in-221?)))
+    (some? opt-in-221?) (.optIn221 opt-in-221?)
+    (some? opt-in-222?) (.optIn222 opt-in-222?)))
 
 (defmethod apply-config! :skip-dbs [^Xtdb$Config config _ skip-dbs]
   (when skip-dbs

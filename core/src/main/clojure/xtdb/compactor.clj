@@ -6,14 +6,17 @@
 (def ^:dynamic *ignore-signal-block?* false)
 (def ^:dynamic *recency-partition* nil)
 
-(def ^:dynamic *page-size* 1024)
+(def ^:dynamic *page-size*
+  "Overrides the page size the compactor's config picks."
+  nil)
 
 (defn ->factory ^xtdb.compactor.Compactor$Factory []
   (reify Compactor$Factory
     (create [_ meter-registry config]
-      (let [threads (.getThreads config)]
+      (let [threads (.getThreads config)
+            page-size (or *page-size* (if (.getOptIn222 config) 8192 1024))]
         (if (pos? threads)
-          (Compactor$Impl. (Compactor$Driver/real *page-size* *recency-partition* (.getOptIn221 config)
+          (Compactor$Impl. (Compactor$Driver/real page-size *recency-partition* (.getOptIn221 config)
                                                   ;; TODO(#6263): recency branching won't need the opt-in
                                                   (.getOptIn221 config))
                            meter-registry
