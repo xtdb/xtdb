@@ -167,4 +167,27 @@ class BuildSideTest {
             }
         }
     }
+
+    @Test
+    fun testProbeFilteredBuildSideWithNilRow(al: BufferAllocator) {
+        val vecTypes = mapOf("id" to maybe(I32))
+        val rowCount = 2000
+
+        Relation(al, vecTypes).use { rel ->
+            rel.writeRows(*Array(rowCount + 100) { mapOf("id" to it) })
+            val hashes = List(rel.rowCount) { rel.idHash(al, it) }
+
+            BuildSide(al, vecTypes, listOf("id"), trackUnmatchedIdxs = false, withNilRow = true).use { buildSide ->
+                buildSide.append(rel.select(IntArray(rowCount) { it }))
+                buildSide.end()
+
+                assertNotNull(requireNotNull(buildSide.buildMap).probeFilter)
+                assertEquals(rowCount, buildSide.nullRowIdx)
+
+                hashes.forEachIndexed { idx, hash ->
+                    assertEquals(if (idx < rowCount) listOf(idx) else emptyList(), buildSide.candidates(hash), "id $idx")
+                }
+            }
+        }
+    }
 }
