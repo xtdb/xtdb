@@ -203,5 +203,5 @@ shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }
 freefair-javadoc = { id = "io.freefair.aggregate-javadoc-legacy", version.ref = "freefair-javadoc" }
 protobuf = { id = "com.google.protobuf", version.ref = "protobuf-plugin" }
 jreleaser = { id = "org.jreleaser", version = "1.26.0" }
-ben-manes-versions = { id = "com.github.ben-manes.versions", version = "0.54.0" }
+ben-manes-versions = { id = "com.github.ben-manes.versions", version = "0.67.0" }
 jmh = { id = "me.champeau.jmh", version = "0.7.3" }
