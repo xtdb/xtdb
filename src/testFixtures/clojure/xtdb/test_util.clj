@@ -324,7 +324,7 @@
 
 (defn ->local-node ^xtdb.api.Xtdb [{:keys [^Path node-dir ^String buffers-dir
                                            rows-per-block log-limit page-limit instant-src
-                                           compactor-threads opt-in-221? healthz-port gc? blocks-to-keep garbage-lifetime
+                                           compactor-threads opt-in-221? opt-in-222? healthz-port gc? blocks-to-keep garbage-lifetime
                                            instant-source-for-non-tx-msgs? storage-epoch default-tz tracer
                                            skip-dbs]
                                     :or {buffers-dir "objects"
@@ -341,7 +341,7 @@
                                                :epoch storage-epoch}]
                              :indexer (->> {:log-limit log-limit, :page-limit page-limit, :rows-per-block rows-per-block}
                                            (into {} (filter val)))
-                             :compactor (->> {:threads compactor-threads, :opt-in-221? opt-in-221?}
+                             :compactor (->> {:threads compactor-threads, :opt-in-221? opt-in-221?, :opt-in-222? opt-in-222?}
                                              (into {} (filter (comp some? val))))
                              :default-tz default-tz}
                       (not (nil? gc?)) (assoc :garbage-collector

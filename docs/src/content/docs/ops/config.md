@@ -5,6 +5,23 @@ title: Configuration
 <details>
 <summary>Changelog (last updated v2.2.2)</summary>
 
+v2.2.2: opt in to larger pages in compacted files
+
+: On v2.2.2 you can opt in to 8192-row pages in compacted files with `XTDB_COMPACTOR_222_OPT_IN=true` (`compactor.optIn222` in YAML).
+  It's off by default, and with it off the compactor writes 1024-row pages, as before.
+  Files written by the indexer at the end of each block keep 1024-row pages either way.
+  Every v2.2.2 node reads files of either page size, so a database can hold both.
+
+  Every node that compacts a database must write the same page size, so opting in takes two rolls:
+
+  1. Roll with the compactor off (`compactor.threads: 0`).
+     Where several clusters write to the same database, every one of them finishes this roll before the next step starts anywhere.
+  2. Roll again with the compactor on and `XTDB_COMPACTOR_222_OPT_IN=true`.
+
+  A new cluster can set it from the start.
+
+  Opting back out takes the same two rolls, with `XTDB_COMPACTOR_222_OPT_IN` unset in the second.
+
 v2.2.2: the compactor writes a more compact, recency-branched historical format
 
 : The compactor writes two changes to historical files:
