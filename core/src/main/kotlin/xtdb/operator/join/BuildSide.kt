@@ -60,7 +60,7 @@ class BuildSide(
             spill.spill()
             spill.end()
 
-            val shuffle = Shuffle.open(al, dataRel, keyColNames, spill.rowCount, spill.blockCount)
+            val shuffle = Shuffle.open(al, dataRel, keyColNames, Shuffle.partCountFor(spill.blockCount))
                 .also { this.shuffle = it }
 
             spill.openDataLoader().use { dataLoader ->

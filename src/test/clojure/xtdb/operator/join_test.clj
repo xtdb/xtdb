@@ -854,6 +854,21 @@
     (binding [join/*disk-join-threshold-rows* 1]
       (t/is (= expected (frequencies (tu/query-ra plan))) "spilled"))))
 
+(t/deftest test-spilled-outer-joins-yield-unmatched-build-rows-against-an-empty-probe-side
+  (binding [join/*disk-join-threshold-rows* 1]
+    (let [some-as [::tu/pages [[{:a 1} {:a 2}] [{:a 3}]]]
+          no-as [::tu/pages '{a #xt/type :i64} []]
+          some-bs [::tu/pages [[{:b 1} {:b 2}] [{:b 3}]]]
+          no-bs [::tu/pages '{b #xt/type :i64} []]]
+      (t/is (= (frequencies [{:a 1} {:a 2} {:a 3}])
+               (frequencies (tu/query-ra [:full-outer-join '{:conditions [{a b}]} some-as no-bs]))))
+
+      (t/is (= (frequencies [{:b 1} {:b 2} {:b 3}])
+               (frequencies (tu/query-ra [:full-outer-join '{:conditions [{a b}]} no-as some-bs]))))
+
+      (t/is (= (frequencies [{:a 1} {:a 2} {:a 3}])
+               (frequencies (tu/query-ra [:left-outer-join '{:conditions [{a b}]} some-as no-bs])))))))
+
 (t/deftest test-join-on-true
   (letfn [(run-join [left? right? theta-expr]
             (->> (tu/query-ra [:join {:conditions [theta-expr]}
