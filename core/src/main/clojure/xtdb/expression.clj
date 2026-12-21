@@ -22,7 +22,7 @@
            (org.apache.arrow.vector.types.pojo ArrowType$Decimal)
            (org.apache.commons.codec.binary Hex)
            (xtdb.arrow CmpOp DenseUnionVector ListValueReader RelationReader ValueBox ValueReader Vector VectorIndirection$Mask VectorReader VectorType VectorType$Listy VectorType$Mono VectorType$Nothing VectorType$Poly VectorType$Struct)
-           (xtdb.expression PgFormat ScalarPredicate ScalarPredicate$And ScalarPredicate$Compare ScalarPredicate$Literal$Bytes ScalarPredicate$Literal$Date ScalarPredicate$Literal$Float64 ScalarPredicate$Literal$Int64 ScalarPredicate$Literal$Null ScalarPredicate$Or ScalarPredicate$Param ScalarPredicateSelection)
+           (xtdb.expression NumericCasts PgFormat ScalarPredicate ScalarPredicate$And ScalarPredicate$Compare ScalarPredicate$Literal$Bytes ScalarPredicate$Literal$Date ScalarPredicate$Literal$Float64 ScalarPredicate$Literal$Int64 ScalarPredicate$Literal$Null ScalarPredicate$Or ScalarPredicate$Param ScalarPredicateSelection)
            (xtdb.operator ProjectionSpec ProjectionSpec$Factory SelectionSpec SelectionSpec$Factory)
            (xtdb.pgwire PgTypes)
            xtdb.time.Interval
@@ -253,10 +253,14 @@
   {:return-type #xt/type :utf8
    :->call-code #(do `(resolve-utf8-buf (if ~@% "true" "false")))})
 
+(def ^:private num-cast-fn
+  {:i8 `NumericCasts/toI8, :i16 `NumericCasts/toI16, :i32 `NumericCasts/toI32, :i64 `NumericCasts/toI64
+   :f32 `NumericCasts/toF32, :f64 `NumericCasts/toF64})
+
 (defmethod codegen-cast [:num :num] [{:keys [^VectorType target-type]}]
-  (let [target-col-type (types/vec-type->col-type target-type)]
+  (let [cast-fn (num-cast-fn (types/col-type-head (types/vec-type->col-type target-type)))]
     {:return-type target-type
-     :->call-code #(do `(~(type->cast target-col-type) ~@%))}))
+     :->call-code #(do `(~cast-fn ~@%))}))
 
 (defn- precision->bit-width [^long p]
   (cond (<= p 32) (int 128)
@@ -270,7 +274,7 @@
         ret-col-type [:decimal precision scale (precision->bit-width precision)]
         ret-type (types/->type ret-col-type)]
     {:return-type ret-type
-     :->call-code #(do `(.setScale (bigdec ~@%) ~scale RoundingMode/HALF_EVEN))}))
+     :->call-code #(do `(NumericCasts/toDecimal ~@% ~scale))}))
 
 ;; We don't apply the default cast (i.e. [:decimal 64 9 256]) to decimals themselves.
 ;; This is to mainly preserve decimal scales passed via pgwire parameters with type annotations.
@@ -279,7 +283,7 @@
     (let [ret-col-type [:decimal precision (or scale 0) (precision->bit-width precision)]
           ret-type (types/->type ret-col-type)]
       {:return-type ret-type
-       :->call-code #(do `(.setScale (bigdec ~@%) ~scale RoundingMode/HALF_EVEN))})
+       :->call-code #(do `(NumericCasts/toDecimal ~@% ~scale))})
     {:return-type source-type
      :->call-code first}))
 
@@ -289,7 +293,7 @@
         ret-col-type [:decimal precision scale (precision->bit-width precision)]
         ret-type (types/->type ret-col-type)]
     {:return-type ret-type
-     :->call-code #(do `(.setScale (bigdec (buf->str ~@%)) ~scale RoundingMode/HALF_EVEN))}))
+     :->call-code #(do `(NumericCasts/parseDecimal (buf->str ~@%) ~scale))}))
 
 (defmethod codegen-cast [:num :utf8] [_]
   {:return-type #xt/type :utf8, :->call-code #(do `(resolve-utf8-buf (str ~@%)))})
@@ -1991,12 +1995,12 @@
     (set? v) (into #{} (map resolve-value) v)
     :else v))
 
-(doseq [[col-type parse-sym] [[:i8 `Byte/parseByte]
-                              [:i16 `Short/parseShort]
-                              [:i32 `Integer/parseInt]
-                              [:i64 `Long/parseLong]
-                              [:f32 `Float/parseFloat]
-                              [:f64 `Double/parseDouble]]
+(doseq [[col-type parse-sym] [[:i8 `NumericCasts/parseI8]
+                              [:i16 `NumericCasts/parseI16]
+                              [:i32 `NumericCasts/parseI32]
+                              [:i64 `NumericCasts/parseI64]
+                              [:f32 `NumericCasts/parseF32]
+                              [:f64 `NumericCasts/parseF64]]
         :let [vec-type (st/->type col-type)]]
   (defmethod codegen-cast [:utf8 col-type] [_]
     {:return-type vec-type, :->call-code #(do `(~parse-sym (buf->str ~@%)))}))
