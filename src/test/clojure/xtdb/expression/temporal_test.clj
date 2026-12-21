@@ -224,6 +224,7 @@
       (t/testing "string ->"
         (t/testing "date"
           (t/is (= #xt/date "2022-08-01" (test-cast "2022-08-01" [:date :day])))
+          (t/is (= #xt/date "2022-08-01" (test-cast "2022-08-01" [:date :milli])))
           (t/is (thrown-with-msg? RuntimeException
                                   #"'2022-08-01T00:00:00Z' has invalid format for type date"
                                   (test-cast "2022-08-01T00:00:00Z" [:date :day]))))
@@ -241,7 +242,9 @@
           (t/is (= #xt/date-time "2022-08-01T05:34:56.789"
                    (test-cast "2022-08-01T05:34:56.789Z" [:timestamp-local :milli])))
           (t/is (= #xt/date-time "2022-08-01T05:34:56.789"
-                   (test-cast "2022-08-01 05:34:56.789" [:timestamp-local :milli]))))
+                   (test-cast "2022-08-01 05:34:56.789" [:timestamp-local :milli])))
+          (t/is (anomalous? [:incorrect :xtdb/invalid-date-time #"invalid timestamp: Text 'nope' could not be parsed"]
+                            (test-cast "nope" [:timestamp-local :milli]))))
 
         (t/testing "tstz"
           (t/is (= #xt/zoned-date-time "2022-08-01T05:34:56.789Z[UTC]" (test-cast "2022-08-01T05:34:56.789Z" [:timestamp-tz :milli "UTC"])))
@@ -257,6 +260,9 @@
         (t/testing "duration"
           (t/is (= #xt/duration "PT13M56.123456S" (test-cast "PT13M56.123456S" [:duration :micro])))
           (t/is (= #xt/duration "PT13M56S" (test-cast "PT13M56.123456S" [:duration :second])))
+          (t/is (= #xt/duration "PT1H30M" (test-cast "1.5 hours" [:duration :micro])))
+          (t/is (= #xt/duration "PT48H" (test-cast "'2 DAYS'" [:duration :micro])))
+          (t/is (= #xt/duration "PT0.002S" (test-cast "2500 microseconds" [:duration :micro])))
           (t/is (thrown-with-msg? RuntimeException
                                   #"'2022-08-01T00:00:00Z' has invalid format for type duration"
                                   (test-cast "2022-08-01T00:00:00Z" [:duration :micro]))))

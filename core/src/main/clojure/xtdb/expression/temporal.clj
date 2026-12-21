@@ -1,6 +1,5 @@
 (ns xtdb.expression.temporal
-  (:require [clojure.string :as str]
-            [xtdb.error :as err]
+  (:require [xtdb.error :as err]
             [xtdb.expression :as expr]
             [xtdb.expression.macro :as macro]
             [xtdb.serde.types :as st]
@@ -9,10 +8,9 @@
   (:import (java.nio ByteBuffer)
            (java.nio.charset StandardCharsets)
            (java.time DateTimeException Duration Instant LocalDate LocalDateTime LocalTime Period ZoneId ZonedDateTime)
-           (java.time.format DateTimeParseException)
-           (java.time.temporal ChronoField ChronoUnit Temporal)
+           (java.time.temporal ChronoUnit)
            (xtdb.arrow ListValueReader ValueBox ValueReader VectorType VectorType$Mono)
-           (xtdb.expression IntervalCasts)
+           (xtdb.expression IntervalCasts TemporalCasts)
            (xtdb.time Interval LocalDateTimeUtil TemporalMath ZoneOffsets)))
 
 (set! *unchecked-math* :warn-on-boxed)
@@ -310,127 +308,48 @@
                           "The maximum fractional seconds precision is 9."
                           {:fractional-precision fractional-precision}))))
 
-(defn parse-with-error-handling
-  ([date-type parse-fn s]
-   (parse-with-error-handling date-type parse-fn nil s))
-  ([date-type parse-fn fallback-parse-fn s]
-   (or (try
-         (parse-fn s)
-         (catch DateTimeParseException _))
-       (when fallback-parse-fn
-         (try
-           (fallback-parse-fn s)
-           (catch DateTimeParseException _)))
-       (throw (err/incorrect ::expr/invalid-temporal-string
-                             (format "String '%s' has invalid format for type %s" s date-type)
-                             {:s s, :date-type date-type})))))
-
-(defn alter-precision [^long precision ^Temporal temporal]
-  (if (= precision 0)
-    (.with temporal ChronoField/NANO_OF_SECOND 0)
-    (.with temporal ChronoField/NANO_OF_SECOND (let [nanos (.get temporal ChronoField/NANO_OF_SECOND)
-                                                     factor (Math/pow 10 (- 9 precision))]
-                                                 (* (Math/floor (/ nanos factor)) factor)))))
-
-(defn gen-alter-precision [precision]
-  (if precision (list `(alter-precision ~precision)) '()))
-
-(defn parse-ts-local
-  "Parses a timestamp string to LocalDateTime.
-   For PostgreSQL compatibility, accepts timestamps with timezone info (like 'Z' suffix)
-   and converts to LocalDateTime by extracting the local date-time portion."
-  [ts-str]
-  (parse-with-error-handling "timestamp without timezone"
-                             (fn [s]
-                               (let [res (time/parse-sql-timestamp-literal s)]
-                                 (cond
-                                   (instance? LocalDateTime res) res
-                                   (instance? ZonedDateTime res) (.toLocalDateTime ^ZonedDateTime res)
-                                   :else nil)))
-                             ts-str))
+(defn- emit-parse [parse-sym s precision]
+  `(~parse-sym (expr/resolve-string ~s) ~@(when precision [precision])))
 
 (defmethod expr/codegen-cast [:utf8 :timestamp-local] [{:keys [^VectorType target-type] {:keys [precision]} :cast-opts}]
   (let [tgt-tsunit (st/timestamp-type->unit target-type)]
     (when precision (ensure-fractional-precision-valid precision))
     {:return-type target-type
      :->call-code (fn [[s]]
-                    (-> `(->> (expr/resolve-string ~s)
-                              parse-ts-local
-                              ~@(gen-alter-precision precision))
+                    (-> (emit-parse `TemporalCasts/parseTimestampLocal s precision)
                         (ldt->ts tgt-tsunit)))}))
-
-(defn parse-tstz [ts-str]
-  (parse-with-error-handling "timestamp with timezone"
-                             (fn [s]
-                               (let [res (time/parse-sql-timestamp-literal s)]
-                                 (when (instance? ZonedDateTime res)
-                                   res)))
-                             ts-str))
 
 (defmethod expr/codegen-cast [:utf8 :timestamp-tz] [{:keys [^VectorType target-type] {:keys [precision]} :cast-opts}]
   (let [tgt-tsunit (st/timestamp-type->unit target-type)]
     (when precision (ensure-fractional-precision-valid precision))
     {:return-type target-type
      :->call-code (fn [[s]]
-                    (-> `(->> (expr/resolve-string ~s)
-                              (parse-with-error-handling "timestamp with timezone" parse-tstz)
-                              ~@(gen-alter-precision precision))
+                    (-> (emit-parse `TemporalCasts/parseTimestampTz s precision)
                         (zdt->ts tgt-tsunit)))}))
-
-(defn local-date->epoch-day ^long [^LocalDate d]
-  (.toEpochDay d))
 
 (defmethod expr/codegen-cast [:utf8 :date] [{:keys [^VectorType target-type] :as opts}]
   (with-day-target opts
     {:return-type target-type
      :->call-code (fn [[s]]
-                    `(->> (expr/resolve-string ~s)
-                          (parse-with-error-handling "date" #(LocalDate/parse %))
-                          (local-date->epoch-day)))}))
-
-(defn local-time->nano ^long [^LocalTime t]
-  (.toNanoOfDay t))
+                    (emit-parse `TemporalCasts/parseDateToEpochDay s nil))}))
 
 (defmethod expr/codegen-cast [:utf8 :time-local] [{:keys [^VectorType target-type] {:keys [precision]} :cast-opts}]
   (let [tgt-tsunit (st/time-type->unit target-type)]
     (when precision (ensure-fractional-precision-valid precision))
     {:return-type target-type
      :->call-code (fn [[s]]
-                    (-> `(->> (expr/resolve-string ~s)
-                              (parse-with-error-handling "time without timezone" #(LocalTime/parse %))
-                              ~@(gen-alter-precision precision)
-                              (local-time->nano))
+                    (-> (emit-parse `TemporalCasts/parseTimeToNanoOfDay s precision)
                         (with-conversion :nano tgt-tsunit)))}))
 
 (defn duration->nano ^long [^Duration d]
   (.toNanos d))
-
-(defn string->duration [input]
-  (when-let [[_ amount unit] (re-matches #"^'?(?i)([0-9.]+)\s+(microsecond|millisecond|second|minute|hour|day|week|month|year)s?'?$"
-                                         (or input ""))]
-    (let [amt (Double/parseDouble amount)
-          millis (long
-                  (case (str/lower-case unit)
-                    "microsecond" (/ amt 1000)
-                    "millisecond" amt
-                    "second" (* 1000 amt)
-                    "minute" (* 60 1000 amt)
-                    "hour" (* 3600 1000 amt)
-                    "day" (* 86400 1000 amt)
-                    "week" (* 604800 1000 amt)
-                    "month" (* 2628000 1000 amt)
-                    "year" (* 31536000 1000 amt)))]
-      (Duration/ofMillis millis))))
 
 (defmethod expr/codegen-cast [:utf8 :duration] [{:keys [^VectorType target-type] {:keys [precision]} :cast-opts}]
   (let [tgt-tsunit (st/duration-type->unit target-type)]
     (when precision (ensure-fractional-precision-valid precision))
     {:return-type target-type
      :->call-code (fn [[s]]
-                    (-> `(->> (expr/resolve-string ~s)
-                              (parse-with-error-handling "duration" #(Duration/parse %) string->duration)
-                              ~@(if precision (list `(time/alter-duration-precision ~precision)) '())
-                              (duration->nano))
+                    (-> (emit-parse `TemporalCasts/parseDurationToNanos s precision)
                         (with-conversion :nano tgt-tsunit)))}))
 
 (defn string->byte-buffer ^ByteBuffer [^String s]
