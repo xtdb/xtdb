@@ -12,6 +12,7 @@
            (java.time.format DateTimeParseException)
            (java.time.temporal ChronoField ChronoUnit Temporal)
            (xtdb.arrow ListValueReader ValueBox ValueReader VectorType VectorType$Mono)
+           (xtdb.expression IntervalCasts)
            (xtdb.time Interval LocalDateTimeUtil TemporalMath ZoneOffsets)))
 
 (set! *unchecked-math* :warn-on-boxed)
@@ -508,13 +509,6 @@
   (^Interval [^Period p] (->interval p Duration/ZERO))
   (^Interval [^Period p ^Duration d] (Interval. p d)))
 
-(defn md*-interval->duration [^Interval x]
-  (let [period (.getPeriod x)]
-    (if (> (.toTotalMonths period) 0)
-      (throw (err/incorrect :xtdb.expression/cannot-cast-mdn-interval-with-months
-                            "Cannot cast month-day-micro/nano intervals when month component is non-zero."))
-      (.plusDays (.getDuration x) (.getDays period)))))
-
 (defmethod expr/codegen-cast [:interval :duration] [{:keys [^VectorType source-type, ^VectorType target-type] {:keys [precision]} :cast-opts}]
   (let [iunit (st/interval-type->unit source-type)
         tgt-tsunit (st/duration-type->unit target-type)]
@@ -528,84 +522,45 @@
 
     {:return-type target-type
      :->call-code (fn [[x]]
-                    (-> `(->> (md*-interval->duration ~x)
-                              ~@(if precision (list `(time/alter-duration-precision ~precision)) '())
-                              (duration->nano))
+                    (-> `(duration->nano (IntervalCasts/mdIntervalToDuration ~x ~@(when precision [precision])))
                         (with-conversion :nano tgt-tsunit)))}))
 
 
 (defn duration->md*-interval [^Duration d]
   (->interval Period/ZERO d))
 
-;; Used for DAY as lone start-field
-(defn ->day-md*-interval [^Period p ^Duration d]
-  (->interval (Period/ofDays (+ (.getDays p) (.toDays d))) Duration/ZERO))
+(defn- normalize-md*-interval-code [itvl-code {:keys [start-field end-field fractional-precision]}]
+  (case [start-field end-field]
+    ["DAY" nil] `(IntervalCasts/toDayInterval ~itvl-code)
+    ["DAY" "HOUR"] `(IntervalCasts/toDayHourInterval ~itvl-code)
+    ["DAY" "MINUTE"] `(IntervalCasts/toDayMinuteInterval ~itvl-code)
+    ["DAY" "SECOND"] `(IntervalCasts/toDaySecondInterval ~itvl-code ~fractional-precision)
+    ["HOUR" nil] `(IntervalCasts/toHourInterval ~itvl-code)
+    ["HOUR" "MINUTE"] `(IntervalCasts/toMinuteInterval ~itvl-code)
+    ["HOUR" "SECOND"] `(IntervalCasts/toSecondInterval ~itvl-code ~fractional-precision)
+    ["MINUTE" nil] `(IntervalCasts/toMinuteInterval ~itvl-code)
+    ["MINUTE" "SECOND"] `(IntervalCasts/toSecondInterval ~itvl-code ~fractional-precision)
+    ["SECOND" nil] `(IntervalCasts/toSecondInterval ~itvl-code ~fractional-precision)))
 
-;; Used for DAY as start-field and HOUR as end-field
-(defn ->day-hour-md*-interval [^Period p ^Duration d]
-  (->interval (Period/ofDays (+ (.getDays p) (.toDays d))) (Duration/ofHours (rem (.toHours d) 24))))
+(defn- normalize-ym-interval-code [itvl-code {:keys [start-field end-field]}]
+  (case [start-field end-field]
+    ["YEAR" nil] `(IntervalCasts/toYearInterval ~itvl-code)
+    ["YEAR" "MONTH"] `(IntervalCasts/toYearMonthInterval ~itvl-code)
+    ["MONTH" nil] `(IntervalCasts/toMonthInterval ~itvl-code)))
 
-;; Used for DAY as start-field and MINUTE as end-field
-(defn ->day-minute-md*-interval [^Period p ^Duration d]
-  (->interval (Period/ofDays (+ (.getDays p) (.toDays d))) (Duration/ofMinutes (rem (.toMinutes d) 1440))))
-
-;; Used for DAY as start-field and SECOND as end-field
-(defn ->day-second-md*-interval [^Period p ^Duration d ^long fractional-precision]
-  (let [^Duration altered-precision-duration (time/alter-duration-precision fractional-precision d)]
-    (->interval (Period/ofDays (+ (.getDays p) (.toDays d)))
-                (.minusDays altered-precision-duration (.toDays d)))))
-
-;; Used for HOUR as lone start-field or as end-field
-(defn ->hour-md*-interval [^Period p ^Duration d]
-  (->interval Period/ZERO (.plusDays (Duration/ofHours (.toHours d)) (.getDays p))))
-
-;; Used for MINUTE as lone start-field or as end-field
-(defn ->minute-md*-interval [^Period p ^Duration d]
-  (->interval Period/ZERO (.plusDays (Duration/ofMinutes (.toMinutes d)) (.getDays p))))
-
-;; Used for SECOND as lone start-field or as end-field
-(defn ->second-md*-interval [^Period p ^Duration d ^long fractional-precision]
-  (let [^Duration altered-precision-duration (time/alter-duration-precision fractional-precision d)]
-    (->interval Period/ZERO (.plusDays altered-precision-duration (.getDays p)))))
-
-(defn normalize-interval-to-md*-iq [^Interval itvl {:keys [start-field end-field fractional-precision]}]
-  (let [period (.getPeriod itvl)
-        duration (.getDuration itvl)]
-
-    (when (> (.toTotalMonths period) 0)
-      (throw (throw (err/incorrect :xtdb.expression/cannot-normalize-md*-interval-with-months
-                                   "Cannot normalize month-day-micro/nano interval with non-zero month component"))))
-
-    (case [start-field end-field]
-      ["DAY" nil] (->day-md*-interval period duration)
-      ["DAY" "HOUR"] (->day-hour-md*-interval period duration)
-      ["DAY" "MINUTE"] (->day-minute-md*-interval period duration)
-      ["DAY" "SECOND"] (->day-second-md*-interval period duration fractional-precision)
-      ["HOUR" nil] (->hour-md*-interval period duration)
-      ["HOUR" "MINUTE"] (->minute-md*-interval period duration)
-      ["HOUR" "SECOND"] (->second-md*-interval period duration fractional-precision)
-      ["MINUTE" nil] (->minute-md*-interval period duration)
-      ["MINUTE" "SECOND"] (->second-md*-interval period duration fractional-precision)
-      ["SECOND" nil] (->second-md*-interval period duration fractional-precision))))
-
-(defn gen-normalize-call [interval-qualifier]
-  (if interval-qualifier (list `(normalize-interval-to-md*-iq ~interval-qualifier)) '()))
+(defn- duration->md*-interval-code [duration-code interval-qualifier]
+  (cond-> `(duration->md*-interval ~duration-code)
+    interval-qualifier (normalize-md*-interval-code interval-qualifier)))
 
 (defn cast-duration->mdn-interval [d-unit interval-qualifier]
   {:return-type #xt/type [:interval :month-day-nano]
    :->call-code (fn [[d]]
-                  `(-> ~(with-conversion d d-unit :nano)
-                       (Duration/ofNanos)
-                       (duration->md*-interval)
-                       ~@(gen-normalize-call interval-qualifier)))})
+                  (duration->md*-interval-code `(Duration/ofNanos ~(with-conversion d d-unit :nano)) interval-qualifier))})
 
 (defn cast-duration->mdm-interval [d-unit interval-qualifier]
   {:return-type #xt/type [:interval :month-day-micro]
    :->call-code (fn [[d]]
-                  `(-> ~(with-conversion d d-unit :micro)
-                       (Duration/of ChronoUnit/MICROS)
-                       (duration->md*-interval)
-                       ~@(gen-normalize-call interval-qualifier)))})
+                  (duration->md*-interval-code `(Duration/of ~(with-conversion d d-unit :micro) ChronoUnit/MICROS) interval-qualifier))})
 
 (defmethod expr/codegen-cast [:duration :interval]
   [{:keys [^VectorType source-type] {:keys [start-field end-field leading-precision fractional-precision] :as interval-qualifier} :cast-opts}]
@@ -628,15 +583,6 @@
         (cast-duration->mdn-interval d-unit interval-qualifier)
         (cast-duration->mdm-interval d-unit interval-qualifier)))))
 
-
-(defn normalize-interval-to-ym-iq [^Interval itvl {:keys [start-field end-field]}]
-  (let [period (.getPeriod itvl)
-        total-months-in-period (.toTotalMonths period)
-        years-in-period (quot total-months-in-period 12)]
-    (case [start-field end-field]
-      ["YEAR" nil] (->interval (Period/ofYears years-in-period) Duration/ZERO)
-      ["YEAR" "MONTH"] (->interval (Period/of years-in-period (mod total-months-in-period 12) 0) Duration/ZERO)
-      ["MONTH" nil] (->interval (Period/ofMonths total-months-in-period) Duration/ZERO))))
 
 (defmethod expr/codegen-cast [:interval :interval] [{:keys [^VectorType source-type] interval-qualifier :cast-opts}]
   (let [source-unit (st/interval-type->unit source-type)]
@@ -661,13 +607,13 @@
         ;;TODO logic to cast any arbitrary mdm to mdn and vice versa, would just be changing the precision of the seconds
         (cond
           ym-cast?
-          {:return-type #xt/type [:interval :year-month], :->call-code (fn [[itvl]] `(normalize-interval-to-ym-iq ~itvl ~interval-qualifier))}
+          {:return-type #xt/type [:interval :year-month], :->call-code (fn [[itvl]] (normalize-ym-interval-code itvl interval-qualifier))}
 
           (< 6 fractional-precision)
-          {:return-type #xt/type [:interval :month-day-nano], :->call-code (fn [[itvl]] `(normalize-interval-to-md*-iq ~itvl ~interval-qualifier))}
+          {:return-type #xt/type [:interval :month-day-nano], :->call-code (fn [[itvl]] (normalize-md*-interval-code itvl interval-qualifier))}
 
           :else
-          {:return-type #xt/type [:interval :month-day-micro], :->call-code (fn [[itvl]] `(normalize-interval-to-md*-iq ~itvl ~interval-qualifier))})))))
+          {:return-type #xt/type [:interval :month-day-micro], :->call-code (fn [[itvl]] (normalize-md*-interval-code itvl interval-qualifier))})))))
 
 (defmethod expr/codegen-cast [:int :interval] [{{:keys [start-field end-field]} :cast-opts}]
   (when end-field (throw (err/unsupported :xtdb.expression/attempting-to-cast-int-to-multi-field-interval
@@ -686,17 +632,6 @@
                       "HOUR" `(->interval Period/ZERO (Duration/ofHours ~x))
                       "MINUTE" `(->interval Period/ZERO (Duration/ofMinutes ~x))
                       "SECOND" `(->interval Period/ZERO (Duration/ofSeconds ~x))))}))
-
-(defn iso8601-string->interval [iso-string]
-  (try
-    (let [[_ p d] (re-find #"P((?:-?\d+Y)?(?:-?\d+M)?(?:-?\d+W)?(?:-?\d+D)?)?T?((?:-?\d+H)?(?:-?\d+M)?(?:-?\d+\.?\d*?S)?)?" iso-string)]
-      (->interval (if (str/blank? p) Period/ZERO (Period/parse (str "P" p)))
-                  (if (str/blank? d) Duration/ZERO
-                      (time/alter-duration-precision 6 (Duration/parse (str "PT" d))))))
-    (catch DateTimeParseException e
-      (throw (err/incorrect :xtdb.expression/invalid-iso-interval-string
-                            (format "Invalid ISO 8601 string '%s' for interval" iso-string)
-                            {::err/cause e})))))
 
 (defn ->single-field-interval-call [{{:keys [start-field leading-precision fractional-precision]} :cast-opts}]
   (let [expr {:op :call
@@ -725,7 +660,7 @@
   (if (empty? interval-opts)
     {:return-type #xt/type [:interval :month-day-micro]
      :->call-code (fn [[x]]
-                    `(iso8601-string->interval (expr/resolve-string ~x)))}
+                    `(IntervalCasts/parseIsoInterval (expr/resolve-string ~x)))}
 
     (if (nil? (:end-field interval-opts))
       (->single-field-interval-call expr)
