@@ -22,7 +22,7 @@
            (org.apache.arrow.vector.types.pojo ArrowType$Decimal)
            (org.apache.commons.codec.binary Hex)
            (xtdb.arrow CmpOp DenseUnionVector ListValueReader RelationReader ValueBox ValueReader Vector VectorIndirection$Mask VectorReader VectorType VectorType$Listy VectorType$Mono VectorType$Nothing VectorType$Poly VectorType$Struct)
-           (xtdb.expression PgFormat ScalarPredicate ScalarPredicate$And ScalarPredicate$Compare ScalarPredicate$Literal$Bytes ScalarPredicate$Literal$Date ScalarPredicate$Literal$Float64 ScalarPredicate$Literal$Int64 ScalarPredicate$Literal$Null ScalarPredicate$Or ScalarPredicate$Param ScalarPredicateSelection)
+           (xtdb.expression PgFormat ScalarPredicate ScalarPredicate$And ScalarPredicate$Compare ScalarPredicate$Literal$Bytes ScalarPredicate$Literal$Date ScalarPredicate$Literal$Float64 ScalarPredicate$Literal$Int64 ScalarPredicate$Literal$Null ScalarPredicate$Or ScalarPredicate$Param ScalarPredicateSelection StringCasts)
            (xtdb.operator ProjectionSpec ProjectionSpec$Factory SelectionSpec SelectionSpec$Factory)
            (xtdb.pgwire PgTypes)
            xtdb.time.Interval
@@ -296,11 +296,10 @@
 
 (defmethod codegen-cast [:utf8 :uuid] [_]
   {:return-type #xt/type :uuid
-   :->call-code #(do `(util/uuid->byte-buffer
-                       (UUID/fromString (resolve-string ~@%))))})
+   :->call-code #(do `(StringCasts/parseUuid (resolve-string ~@%)))})
 
 (defmethod codegen-cast [:uuid :utf8] [_]
-  {:return-type #xt/type :utf8, :->call-code #(do `(resolve-utf8-buf (str (util/byte-buffer->uuid (resolve-buf ~@%)))))})
+  {:return-type #xt/type :utf8, :->call-code #(do `(StringCasts/uuidToUtf8 (resolve-buf ~@%)))})
 
 (defmethod codegen-cast [:any :utf8] [_]
   {:return-type #xt/type :utf8
@@ -312,11 +311,11 @@
    :->call-code (fn [[code]] code)})
 
 (defmethod codegen-cast [:utf8 :varbinary] [_]
-  {:return-type #xt/type :varbinary, :->call-code #(do `(ByteBuffer/wrap (Hex/decodeHex (resolve-string ~@%))))})
+  {:return-type #xt/type :varbinary, :->call-code #(do `(StringCasts/parseHex (resolve-string ~@%)))})
 
 (defmethod codegen-cast [:varbinary :utf8] [_]
   {:return-type #xt/type :utf8
-   :->call-code #(do `(str->buf (str "\\x" (Hex/encodeHexString (resolve-bytes ~@%)))))})
+   :->call-code #(do `(StringCasts/bytesToHex (resolve-bytes ~@%)))})
 
 (defmethod codegen-cast [:transit :utf8] [_]
   {:return-type #xt/type :utf8
@@ -1453,16 +1452,12 @@
 (defmethod codegen-cast [:keyword :utf8] [_]
   {:return-type #xt/type :utf8
    :->call-code (fn [[code]]
-                  `(-> (str ":" (buf->str ~code))
-                       str->buf))})
+                  `(StringCasts/keywordToUtf8 ~code))})
 
 (defmethod codegen-cast [:utf8 :keyword] [_]
   {:return-type #xt/type :keyword
    :->call-code (fn [[code]]
-                  `(let [kw# (buf->str ~code)]
-                     (if (= \: (first kw#))
-                       (str->buf (subs kw# 1))
-                       (str->buf kw#))))})
+                  `(StringCasts/utf8ToKeyword ~code))})
 
 (defmethod codegen-call [:str :utf8] [_]
   {:return-type #xt/type :utf8

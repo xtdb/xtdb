@@ -2,6 +2,7 @@
   (:require [xtdb.expression :as expr])
   (:import [java.net URI]
            java.nio.ByteBuffer
+           xtdb.expression.StringCasts
            xtdb.util.Uris))
 
 (defmethod expr/emit-value URI [_ uri] (expr/emit-value String (str (Uris/normalise uri))))
@@ -14,7 +15,7 @@
 
 (defmethod expr/codegen-cast [:utf8 :uri] [_]
   {:return-type #xt/type :uri
-   :->call-code #(do `(expr/str->buf (str (Uris/normalise (Uris/parse (expr/resolve-string ~(first %)))))))})
+   :->call-code #(do `(StringCasts/parseUri (expr/resolve-string ~(first %))))})
 
 (defmethod expr/codegen-cast [:uri :utf8] [_]
   {:return-type #xt/type :utf8, :->call-code first})
