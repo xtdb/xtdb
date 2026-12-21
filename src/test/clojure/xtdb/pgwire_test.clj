@@ -2771,7 +2771,7 @@ ORDER BY t.oid DESC LIMIT 1"
 
 (t/deftest test-runtime-errors-pgwire-3994+3978
   (with-open [conn (jdbc-conn)]
-    (t/is (thrown-with-msg? PSQLException #"ERROR: For input string: \"abc\""
+    (t/is (thrown-with-msg? PSQLException #"ERROR: data exception - invalid input for :i32: \"abc\""
                             (jdbc/execute! conn ["SELECT 'abc'::int;"])))
     (t/is (thrown-with-msg? PSQLException #"ERROR: data exception - division by zero"
                             (jdbc/execute! conn ["SELECT 1 / 0;"])))

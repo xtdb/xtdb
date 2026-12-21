@@ -2405,6 +2405,45 @@
     (t/is (= true (test-cast 42 #xt/type :bool)))
     (t/is (= false (test-cast 0 #xt/type :bool)))))
 
+(t/deftest test-numeric-cast-errors
+  (letfn [(test-cast [v tgt-type] (project1 (list 'cast 'a tgt-type) {:a v}))]
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"128 is out of range for :i8"]
+                      (test-cast 128 #xt/type :i8)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"40000 is out of range for :i16"]
+                      (test-cast 40000 #xt/type :i16)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"3000000000 is out of range for :i32"]
+                      (test-cast 3000000000 #xt/type :i32)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"1.0E20 is out of range for :i64"]
+                      (test-cast 1e20 #xt/type :i64)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"9.223372036854776E18 is out of range for :i64"]
+                      (test-cast 9.223372036854775807E18 #xt/type :i64)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"NaN is out of range for :i32"]
+                      (test-cast Double/NaN #xt/type :i32)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"Infinity is out of range for :i64"]
+                      (test-cast Double/POSITIVE_INFINITY #xt/type :i64)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"1.0E300 is out of range for :f32"]
+                      (test-cast 1e300 #xt/type :f32)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"99999999999999999999 is out of range for :i64"]
+                      (test-cast 99999999999999999999M #xt/type :i64)))
+
+    (t/is (= 127 (test-cast 127.9 #xt/type :i8)) "a fractional double truncates, and only the truncated value has to fit")
+    (t/is (= 9007199254740993 (test-cast 9007199254740993M #xt/type :i64)) "a decimal narrows without going through a double")
+    (t/is (Double/isInfinite (test-cast Double/POSITIVE_INFINITY #xt/type :f32)))
+    (t/is (Double/isNaN (test-cast Double/NaN #xt/type :f32)))
+
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"\"300\" is out of range for :i8"]
+                      (test-cast "300" #xt/type :i8)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"\"99999999999999999999\" is out of range for :i64"]
+                      (test-cast "99999999999999999999" #xt/type :i64)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/number-format-error #"invalid input for :i32: \"abc\""]
+                      (test-cast "abc" #xt/type :i32)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/number-format-error #"invalid input for :f64: \"abc\""]
+                      (test-cast "abc" #xt/type :f64)))
+    (t/is (anomalous? [:incorrect :xtdb.expression/number-format-error #"invalid input for :decimal: \"abc\""]
+                      (test-cast "abc" #xt/type [:decimal 64 9 256])))
+    (t/is (anomalous? [:incorrect :xtdb.expression/numeric-out-of-range #"NaN is out of range for :decimal"]
+                      (test-cast Double/NaN #xt/type [:decimal 64 9 256])))))
+
 (t/deftest test-cast-null
   (letfn [(test-null-cast [tgt-type]
             (let [{:keys [res types]} (tu/query-ra [:project {:projections [{'res (list 'cast nil tgt-type)}]}
