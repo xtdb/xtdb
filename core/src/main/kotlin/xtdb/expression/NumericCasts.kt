@@ -2,42 +2,101 @@
 
 package xtdb.expression
 
-import clojure.lang.RT
+import xtdb.api.error.Incorrect
 import java.math.BigDecimal
+import java.math.RoundingMode.DOWN
 import java.math.RoundingMode.HALF_EVEN
+import kotlin.math.truncate
 
-fun toI8(x: Long) = RT.byteCast(x)
-fun toI8(x: Double) = RT.byteCast(x)
-fun toI8(x: BigDecimal) = RT.byteCast(x)
+private fun outOfRange(value: Any, type: String) =
+    Incorrect(
+        "data exception - ${if (value is String) "\"$value\"" else value} is out of range for :$type",
+        "xtdb.expression/numeric-out-of-range",
+        mapOf("value" to value, "type" to type)
+    )
 
-fun toI16(x: Long) = RT.shortCast(x)
-fun toI16(x: Double) = RT.shortCast(x)
-fun toI16(x: BigDecimal) = RT.shortCast(x)
+private fun invalidInput(s: String, type: String) =
+    Incorrect(
+        "data exception - invalid input for :$type: \"$s\"",
+        "xtdb.expression/number-format-error",
+        mapOf("value" to s, "type" to type)
+    )
 
-fun toI32(x: Long) = RT.intCast(x)
-fun toI32(x: Double) = RT.intCast(x)
-fun toI32(x: BigDecimal) = RT.intCast(x)
+private fun Long.checkRange(min: Long, max: Long, type: String): Long =
+    if (this in min..max) this else throw outOfRange(this, type)
+
+private fun Double.truncateToLong(type: String, min: Long, max: Long): Long {
+    val t = truncate(this)
+    // `max + 1.0` rather than `max`: for i64 both round to 2^63, which has to be excluded
+    if (t.isNaN() || t < min.toDouble() || t >= max.toDouble() + 1.0) throw outOfRange(this, type)
+    return t.toLong()
+}
+
+private fun BigDecimal.truncateToLong(type: String, min: Long, max: Long): Long {
+    val t = setScale(0, DOWN)
+    if (t < BigDecimal.valueOf(min) || t > BigDecimal.valueOf(max)) throw outOfRange(this, type)
+    return t.toLong()
+}
+
+fun toI8(x: Long) = x.checkRange(Byte.MIN_VALUE.toLong(), Byte.MAX_VALUE.toLong(), "i8").toByte()
+fun toI8(x: Double) = x.truncateToLong("i8", Byte.MIN_VALUE.toLong(), Byte.MAX_VALUE.toLong()).toByte()
+fun toI8(x: BigDecimal) = x.truncateToLong("i8", Byte.MIN_VALUE.toLong(), Byte.MAX_VALUE.toLong()).toByte()
+
+fun toI16(x: Long) = x.checkRange(Short.MIN_VALUE.toLong(), Short.MAX_VALUE.toLong(), "i16").toShort()
+fun toI16(x: Double) = x.truncateToLong("i16", Short.MIN_VALUE.toLong(), Short.MAX_VALUE.toLong()).toShort()
+fun toI16(x: BigDecimal) = x.truncateToLong("i16", Short.MIN_VALUE.toLong(), Short.MAX_VALUE.toLong()).toShort()
+
+fun toI32(x: Long) = x.checkRange(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong(), "i32").toInt()
+fun toI32(x: Double) = x.truncateToLong("i32", Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+fun toI32(x: BigDecimal) = x.truncateToLong("i32", Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
 
 fun toI64(x: Long) = x
-fun toI64(x: Double) = RT.longCast(x)
-fun toI64(x: BigDecimal) = RT.longCast(x)
+fun toI64(x: Double) = x.truncateToLong("i64", Long.MIN_VALUE, Long.MAX_VALUE)
+fun toI64(x: BigDecimal) = x.truncateToLong("i64", Long.MIN_VALUE, Long.MAX_VALUE)
 
-fun toF32(x: Long) = RT.floatCast(x)
-fun toF32(x: Double) = RT.floatCast(x)
-fun toF32(x: BigDecimal) = RT.floatCast(x)
+fun toF32(x: Long) = x.toFloat()
+
+fun toF32(x: Double): Float {
+    val f = x.toFloat()
+    if (f.isInfinite() && !x.isInfinite()) throw outOfRange(x, "f32")
+    return f
+}
+
+fun toF32(x: BigDecimal): Float {
+    val f = x.toFloat()
+    if (f.isInfinite()) throw outOfRange(x, "f32")
+    return f
+}
 
 fun toF64(x: Long) = x.toDouble()
 fun toF64(x: Double) = x
 fun toF64(x: BigDecimal) = x.toDouble()
 
 fun toDecimal(x: Long, scale: Int): BigDecimal = BigDecimal.valueOf(x).setScale(scale, HALF_EVEN)
-fun toDecimal(x: Double, scale: Int): BigDecimal = BigDecimal.valueOf(x).setScale(scale, HALF_EVEN)
+
+fun toDecimal(x: Double, scale: Int): BigDecimal {
+    if (x.isNaN() || x.isInfinite()) throw outOfRange(x, "decimal")
+    return BigDecimal.valueOf(x).setScale(scale, HALF_EVEN)
+}
+
 fun toDecimal(x: BigDecimal, scale: Int): BigDecimal = x.setScale(scale, HALF_EVEN)
 
-fun parseI8(s: String) = s.toByte()
-fun parseI16(s: String) = s.toShort()
-fun parseI32(s: String) = s.toInt()
-fun parseI64(s: String) = s.toLong()
-fun parseF32(s: String) = s.toFloat()
-fun parseF64(s: String) = s.toDouble()
-fun parseDecimal(s: String, scale: Int): BigDecimal = BigDecimal(s).setScale(scale, HALF_EVEN)
+private fun parseLong(s: String, type: String): Long =
+    s.toLongOrNull()
+        ?: if (s.toBigIntegerOrNull() != null) throw outOfRange(s, type) else throw invalidInput(s, type)
+
+private fun parseLong(s: String, type: String, min: Long, max: Long): Long {
+    val n = parseLong(s, type)
+    if (n !in min..max) throw outOfRange(s, type)
+    return n
+}
+
+fun parseI8(s: String) = parseLong(s, "i8", Byte.MIN_VALUE.toLong(), Byte.MAX_VALUE.toLong()).toByte()
+fun parseI16(s: String) = parseLong(s, "i16", Short.MIN_VALUE.toLong(), Short.MAX_VALUE.toLong()).toShort()
+fun parseI32(s: String) = parseLong(s, "i32", Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+fun parseI64(s: String) = parseLong(s, "i64")
+fun parseF32(s: String) = s.toFloatOrNull() ?: throw invalidInput(s, "f32")
+fun parseF64(s: String) = s.toDoubleOrNull() ?: throw invalidInput(s, "f64")
+
+fun parseDecimal(s: String, scale: Int): BigDecimal =
+    (s.toBigDecimalOrNull() ?: throw invalidInput(s, "decimal")).setScale(scale, HALF_EVEN)
