@@ -38,22 +38,32 @@ private fun BigDecimal.truncateToLong(type: String, min: Long, max: Long): Long 
     return t.toLong()
 }
 
+fun toI8(x: Byte) = toI8(x.toLong())
+fun toI8(x: Short) = toI8(x.toLong())
 fun toI8(x: Long) = x.checkRange(Byte.MIN_VALUE.toLong(), Byte.MAX_VALUE.toLong(), "i8").toByte()
 fun toI8(x: Double) = x.truncateToLong("i8", Byte.MIN_VALUE.toLong(), Byte.MAX_VALUE.toLong()).toByte()
 fun toI8(x: BigDecimal) = x.truncateToLong("i8", Byte.MIN_VALUE.toLong(), Byte.MAX_VALUE.toLong()).toByte()
 
+fun toI16(x: Byte) = toI16(x.toLong())
+fun toI16(x: Short) = toI16(x.toLong())
 fun toI16(x: Long) = x.checkRange(Short.MIN_VALUE.toLong(), Short.MAX_VALUE.toLong(), "i16").toShort()
 fun toI16(x: Double) = x.truncateToLong("i16", Short.MIN_VALUE.toLong(), Short.MAX_VALUE.toLong()).toShort()
 fun toI16(x: BigDecimal) = x.truncateToLong("i16", Short.MIN_VALUE.toLong(), Short.MAX_VALUE.toLong()).toShort()
 
+fun toI32(x: Byte) = toI32(x.toLong())
+fun toI32(x: Short) = toI32(x.toLong())
 fun toI32(x: Long) = x.checkRange(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong(), "i32").toInt()
 fun toI32(x: Double) = x.truncateToLong("i32", Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
 fun toI32(x: BigDecimal) = x.truncateToLong("i32", Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
 
+fun toI64(x: Byte) = toI64(x.toLong())
+fun toI64(x: Short) = toI64(x.toLong())
 fun toI64(x: Long) = x
 fun toI64(x: Double) = x.truncateToLong("i64", Long.MIN_VALUE, Long.MAX_VALUE)
 fun toI64(x: BigDecimal) = x.truncateToLong("i64", Long.MIN_VALUE, Long.MAX_VALUE)
 
+fun toF32(x: Byte) = toF32(x.toLong())
+fun toF32(x: Short) = toF32(x.toLong())
 fun toF32(x: Long) = x.toFloat()
 
 fun toF32(x: Double): Float {
@@ -68,10 +78,14 @@ fun toF32(x: BigDecimal): Float {
     return f
 }
 
+fun toF64(x: Byte) = toF64(x.toLong())
+fun toF64(x: Short) = toF64(x.toLong())
 fun toF64(x: Long) = x.toDouble()
 fun toF64(x: Double) = x
 fun toF64(x: BigDecimal) = x.toDouble()
 
+fun toDecimal(x: Byte, scale: Int) = toDecimal(x.toLong(), scale)
+fun toDecimal(x: Short, scale: Int) = toDecimal(x.toLong(), scale)
 fun toDecimal(x: Long, scale: Int): BigDecimal = BigDecimal.valueOf(x).setScale(scale, HALF_EVEN)
 
 fun toDecimal(x: Double, scale: Int): BigDecimal {
