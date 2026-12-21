@@ -694,8 +694,8 @@
                          [:table {:rows [{}]}]]))))
 
 (def ^:private instant-gen
-  (->> (tcg/tuple (tcg/choose (.getEpochSecond #xt/instant "2020-01-01T00:00:00Z")
-                              (.getEpochSecond #xt/instant "2040-01-01T00:00:00Z"))
+  (->> (tcg/tuple (tcg/choose (.getEpochSecond (Instant/parse "2020-01-01T00:00:00Z"))
+                              (.getEpochSecond (Instant/parse "2040-01-01T00:00:00Z")))
                   (->> (tcg/choose 0 #=(long 1e6))
                        (tcg/fmap #(* % 1000))))
        (tcg/fmap (fn [[s ns]]
