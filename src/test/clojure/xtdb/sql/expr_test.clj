@@ -877,6 +877,15 @@
 
   (t/is (= [{:duration #xt/duration "PT13M56.123456S"}]
            (xt/q tu/*node* "SELECT CAST(INTERVAL '13:56.123456' MINUTE TO SECOND AS DURATION) as duration")))
+
+  (t/is (= [{:duration #xt/duration "PT13M56.123S"}]
+           (xt/q tu/*node* "SELECT CAST(INTERVAL '13:56.123456' MINUTE TO SECOND AS DURATION(3)) as duration")))
+
+  (t/is (= [{:duration #xt/duration "PT25H"}]
+           (xt/q tu/*node* "SELECT CAST(CAST('P1DT1H' AS INTERVAL) AS DURATION) as duration")))
+
+  (t/is (anomalous? [:incorrect :xtdb.expression/cannot-cast-mdn-interval-with-months #"month component is non-zero"]
+                    (xt/q tu/*node* "SELECT CAST(CAST('P1M' AS INTERVAL) AS DURATION) as duration")))
   ;;
   ;;TODO add interval(9) syntax?
   #_(t/is (= [{:duration #xt/duration "PT13M56.123456789S"}]
@@ -933,7 +942,31 @@
            (xt/q tu/*node* "SELECT CAST(INTERVAL '1 11:11:11.111' DAY TO SECOND AS INTERVAL DAY TO SECOND(0)) as itvl")))
 
   (t/is (= [{:itvl #xt/interval "PT35H"}]
-           (xt/q tu/*node* "SELECT CAST(INTERVAL '1 11:11:11.111' DAY TO SECOND AS INTERVAL HOUR) as itvl"))))
+           (xt/q tu/*node* "SELECT CAST(INTERVAL '1 11:11:11.111' DAY TO SECOND AS INTERVAL HOUR) as itvl")))
+
+  (t/is (= [{:itvl #xt/interval "P22M"}]
+           (xt/q tu/*node* "SELECT CAST(INTERVAL '1-10' YEAR TO MONTH AS INTERVAL YEAR TO MONTH) as itvl")))
+
+  (t/is (= [{:itvl #xt/interval "P22M"}]
+           (xt/q tu/*node* "SELECT CAST(INTERVAL '1-10' YEAR TO MONTH AS INTERVAL MONTH) as itvl")))
+
+  (t/is (= [{:itvl #xt/interval "PT35H11M"}]
+           (xt/q tu/*node* "SELECT CAST(INTERVAL '1 11:11:11.111' DAY TO SECOND AS INTERVAL HOUR TO MINUTE) as itvl")))
+
+  (t/is (= [{:itvl #xt/interval "PT35H11M11.111S"}]
+           (xt/q tu/*node* "SELECT CAST(INTERVAL '1 11:11:11.111' DAY TO SECOND AS INTERVAL HOUR TO SECOND) as itvl")))
+
+  (t/is (= [{:itvl #xt/interval "PT35H11M"}]
+           (xt/q tu/*node* "SELECT CAST(INTERVAL '1 11:11:11.111' DAY TO SECOND AS INTERVAL MINUTE) as itvl")))
+
+  (t/is (= [{:itvl #xt/interval "PT35H11M11.111S"}]
+           (xt/q tu/*node* "SELECT CAST(INTERVAL '1 11:11:11.111' DAY TO SECOND AS INTERVAL MINUTE TO SECOND) as itvl")))
+
+  (t/is (= [{:itvl #xt/interval "PT35H11M11.1S"}]
+           (xt/q tu/*node* "SELECT CAST(INTERVAL '1 11:11:11.111' DAY TO SECOND AS INTERVAL SECOND(1)) as itvl")))
+
+  (t/is (anomalous? [:incorrect :xtdb.expression/cannot-normalize-md*-interval-with-months #"non-zero month component"]
+                    (xt/q tu/*node* "SELECT CAST(CAST('P1M1D' AS INTERVAL) AS INTERVAL DAY) as itvl"))))
 
 (t/deftest test-cast-int-to-interval
   (t/is (= [{:itvl #xt/interval "P3D"}]
@@ -995,7 +1028,10 @@
            (xt/q tu/*node* "SELECT CAST('P1M1DT1H1M1.11111111S' AS INTERVAL) as itvl")))
 
   (t/is (= [{:itvl #xt/interval "PT-1H-1M"}]
-           (xt/q tu/*node* "SELECT CAST('PT-1H-1M' AS INTERVAL) as itvl"))))
+           (xt/q tu/*node* "SELECT CAST('PT-1H-1M' AS INTERVAL) as itvl")))
+
+  (t/is (anomalous? [:incorrect :xtdb.expression/invalid-iso-interval-string #"Invalid ISO 8601 string 'P99999999999D' for interval"]
+                    (xt/q tu/*node* "SELECT CAST('P99999999999D' AS INTERVAL) as itvl"))))
 
 (t/deftest test-cast-interval-to-string
   (t/is (= [{:string "P2Y"}]

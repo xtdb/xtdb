@@ -2431,7 +2431,32 @@
            (project1 '(cast #uuid "123e4567-e89b-12d3-a456-426614174000" #xt/type :utf8) {})))
 
   (t/is (= #uuid "123e4567-e89b-12d3-a456-426614174000"
-           (project1 '(cast (cast #uuid "123e4567-e89b-12d3-a456-426614174000" #xt/type :utf8) #xt/type :uuid) {}))))
+           (project1 '(cast (cast #uuid "123e4567-e89b-12d3-a456-426614174000" #xt/type :utf8) #xt/type :uuid) {})))
+
+  (t/is (= "123e4567-e89b-12d3-a456-426614174000"
+           (project1 '(cast u #xt/type :utf8) {:u #uuid "123e4567-e89b-12d3-a456-426614174000"})))
+
+  (t/is (anomalous? [:incorrect :xtdb.expression/invalid-uuid #"data exception - invalid input for :uuid: \"not-a-uuid\""]
+                    (project1 '(cast "not-a-uuid" #xt/type :uuid) {}))))
+
+(t/deftest test-cast-varbinary-hex
+  (t/is (= "\\x00f0ff"
+           (project1 '(cast (cast "00F0ff" #xt/type :varbinary) #xt/type :utf8) {})))
+
+  (t/is (= "\\x"
+           (project1 '(cast (cast "" #xt/type :varbinary) #xt/type :utf8) {})))
+
+  (t/is (anomalous? [:incorrect :xtdb.expression/invalid-hex #"data exception - invalid input for :varbinary: \"0g\""]
+                    (project1 '(cast "0g" #xt/type :varbinary) {})))
+
+  (t/is (anomalous? [:incorrect :xtdb.expression/invalid-hex #"data exception - invalid input for :varbinary: \"abc\""]
+                    (project1 '(cast "abc" #xt/type :varbinary) {}))))
+
+(t/deftest test-cast-keywords
+  (t/is (= :foo (project1 '(cast "foo" #xt/type :keyword) {})))
+  (t/is (= :foo (project1 '(cast ":foo" #xt/type :keyword) {})))
+  (t/is (= :foo/bar (project1 '(cast s #xt/type :keyword) {:s "foo/bar"})))
+  (t/is (= ":foo/bar" (project1 '(cast k #xt/type :utf8) {:k :foo/bar}))))
 
 (t/deftest test-cast-any-to-text
   (t/testing "primitives"
