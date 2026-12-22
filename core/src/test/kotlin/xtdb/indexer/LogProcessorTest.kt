@@ -29,11 +29,17 @@ import java.nio.ByteBuffer
 import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
 @Timeout(10, unit = TimeUnit.SECONDS)
 class LogProcessorTest {
+
+    // A quarter of the in-process scale, so a case turning on an empty poll settles within awaitLeadership's budget.
+    // The 5-10x election range comes off this, as in production.
+    private val assertInterval = 25.milliseconds
+    private val longestElectionTimeout = assertInterval * 10
 
     private lateinit var nodeBase: NodeBase
     private lateinit var allocator: BufferAllocator
@@ -53,13 +59,11 @@ class LogProcessorTest {
     /** One node's worth of the fixture, torn down as a unit. */
     private inner class TestNode(
         sourceLog: InMemoryLog<SourceMessage>,
-        replicaLog: InMemoryLog<ReplicaMessage>,
+        replicaLog: Log<ReplicaMessage>,
         boundaryTermId: Long? = null,
         boundaryTermSeq: Long? = null,
         readOnly: Boolean = false,
-        // A quarter of the in-process scale, so a case turning on an empty poll settles within awaitLeadership's budget.
-        // The 5-10x election range comes off this, as in production.
-        electionDriver: ElectionDriver = RealElectionDriver(assertInterval = 25.milliseconds),
+        electionDriver: ElectionDriver = RealElectionDriver(assertInterval),
         val bufferPool: MemoryStorage = MemoryStorage(allocator, epoch = 0),
         logsDriver: (LogProcessor.LogsDriver) -> LogProcessor.LogsDriver = { it },
     ) : AutoCloseable {
@@ -76,7 +80,7 @@ class LogProcessorTest {
 
         val partitionState get() = partition.state
         val watchers = Watchers(latestTxId = -1, latestSourceMsgId = -1)
-        val scope = CoroutineScope(SupervisorJob())
+        val scope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e -> watchers.notifyError(e) })
 
         val logProc = LogProcessor(
             allocator, nodeBase, mockk(relaxed = true),
@@ -628,6 +632,90 @@ class LogProcessorTest {
                     "the follower the failed promotion left behind closed the block"
                 )
                 assertEquals(1L, node.watchers.latestTxId, "and applied what was held behind it")
+            }
+        }
+    }
+
+    private fun refusingFirst(matching: (ReplicaMessage) -> Boolean) = { inner: LogProcessor.LogsDriver ->
+        object : LogProcessor.LogsDriver by inner {
+            var refused = false
+
+            override suspend fun enqueueToReplica(msg: ReplicaMessage): Deferred<Log.MessageMetadata> {
+                if (!refused && matching(msg)) {
+                    refused = true
+                    throw IOException("the replica log refused the write")
+                }
+
+                return inner.enqueueToReplica(msg)
+            }
+        }
+    }
+
+    private suspend fun assertNeverClaimsAgain(node: TestNode, replicaLog: Log<ReplicaMessage>) {
+        withContext(Dispatchers.Default) { delay(longestElectionTimeout * 4) }
+
+        assertEquals(
+            1L, replicaLog.readRecords(0, 0, replicaLog.latestSubmittedMsgId() + 1).maxOf { it.message.termId },
+            "the failed term is the last this node opened"
+        )
+        assertFalse(node.logProc.isLeader)
+    }
+
+    @Test
+    fun `a node whose term failed holding no block never claims again`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            TestNode(sourceLog, replicaLog, logsDriver = refusingFirst { it.termSeq == 1L }).use { node ->
+                awaitFailure(node)
+
+                assertEquals("the replica log refused the write", node.watchers.exception?.cause?.message)
+                assertNeverClaimsAgain(node, replicaLog)
+            }
+        }
+    }
+
+    @Test
+    fun `a node whose term failed uploading a block never claims again`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            TestNode(sourceLog, replicaLog, logsDriver = refusingFirst { it is ReplicaMessage.BlockUploaded }).use { node ->
+                awaitLeadership(node, expected = true)
+                sourceLog.appendMessage(SourceMessage.FlushBlock(-1))
+
+                awaitFailure(node)
+
+                assertEquals("the replica log refused the write", node.watchers.exception?.cause?.message)
+                assertNeverClaimsAgain(node, replicaLog)
+            }
+        }
+    }
+
+    @Test
+    fun `a leader whose read of the replica log fails stops writing to it`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            val readFails = CompletableDeferred<Unit>()
+            val failingReads = object : Log<ReplicaMessage> by replicaLog {
+                override suspend fun <R> withTail(
+                    partition: Int, afterMsgId: MessageId, action: suspend (Log.Tail<ReplicaMessage>) -> R,
+                ): R = replicaLog.withTail(partition, afterMsgId) { tail ->
+                    action(object : Log.Tail<ReplicaMessage> {
+                        override suspend fun poll(timeout: Duration): List<Log.Record<ReplicaMessage>> {
+                            if (readFails.isCompleted) throw IOException("the replica log refused the read")
+                            return tail.poll(timeout)
+                        }
+                    })
+                }
+            }
+
+            TestNode(sourceLog, failingReads).use { node ->
+                awaitLeadership(node, expected = true)
+                readFails.complete(Unit)
+
+                awaitFailure(node)
+                assertEquals("the replica log refused the read", node.watchers.exception?.cause?.message)
+
+                awaitLeadership(node, expected = false)
+                val lastWritten = replicaLog.latestSubmittedOffset()
+                withContext(Dispatchers.Default) { delay(assertInterval * 10) }
+                assertEquals(lastWritten, replicaLog.latestSubmittedOffset())
             }
         }
     }

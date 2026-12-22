@@ -244,8 +244,8 @@ internal class BlockCutter(
         // Awaited, and not through the append pump: this is the message the whole cluster is waiting on
         // to close the block, this node now included. Queued, a term ending in between would drop it —
         // the pump's shutdown discards whatever it still holds — and a promotion produces the block it
-        // inherits before its term's pump is running. Awaited, a failure to append reaches the term
-        // instead, which leaves the boundary unapplied for the next role to pick up and re-produce.
+        // inherits before its term's pump is running. Awaited, a failure to append reaches the
+        // caller instead, and the block stays unadopted for the next leader to produce again.
         val uploadedMsgId = replicaAppender.appendNow(
             BlockUploaded(
                 Storage.VERSION, bufferPool.epoch,

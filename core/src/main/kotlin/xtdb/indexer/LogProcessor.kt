@@ -70,7 +70,7 @@ internal class ReplicaApply(val record: Log.Record<ReplicaMessage>) {
 
 /**
  * Failure arrives as a cancellation whatever its cause, because the term reports its own: a caller that
- * sees this throw learns only that the term is over and its record still needs a home.
+ * sees this throw learns only that the term is over.
  */
 internal suspend fun SendChannel<ReplicaApply>.applyAndAwait(record: Log.Record<ReplicaMessage>) =
     ReplicaApply(record).also { send(it) }.applied.await()
@@ -242,7 +242,9 @@ class LogProcessor(
     // which under a simulation's virtual clock is a deadlock, the scheduler having nothing left to advance.
     private fun roleScope(job: Job) = scope + job
 
-    private suspend fun tailReplica() {
+    private suspend fun tailReplica() = coroutineScope {
+        val readerScope = this
+
         try {
             replicaLog.withTail(latestReplicaMsgId) { tail ->
                 // Claimed before reading anything, so a database nobody has led is writable without waiting out an election.
@@ -251,10 +253,12 @@ class LogProcessor(
                 while (true) {
                     val records = tail.poll(electionDriver.electionTimeout())
 
-                    currentCoroutineContext().ensureActive()
-                    if (state.job.isCompleted) reopenFollower()
+                    // Read before the check: a failed term cancels this scope before its job completes, so checking first could miss a failure and re-open a follower that claims.
+                    val roleEnded = state.job.isCompleted
+                    readerScope.ensureActive()
+                    if (roleEnded) reopenFollower()
 
-                    if (records.isEmpty()) claimLeadership() else records.forEach { handleRecord(it) }
+                    if (records.isEmpty()) claimLeadership() else records.forEach { handleRecord(it, readerScope) }
                 }
             }
         } catch (e: Throwable) {
@@ -295,7 +299,7 @@ class LogProcessor(
         LOG.debug("[$dbName] claiming leadership at term $termId")
     }
 
-    private suspend fun handleRecord(polled: Log.Record<ReplicaMessage>) {
+    private suspend fun handleRecord(polled: Log.Record<ReplicaMessage>, readerScope: CoroutineScope) {
         val record = bufferPool.resolveOversized(polled)
         val msgTerm = record.message.termId
         val msgSeq = record.message.termSeq
@@ -325,7 +329,7 @@ class LogProcessor(
                 claimLeadership()
             }
 
-            // A role ending cancels the handle mid-record, so the record is re-offered to whatever replaces that role.
+            // A role resigning cancels the handle mid-record, so the record is re-offered to whatever replaces that role.
             Verdict.APPLY ->
                 while (true) {
                     currentCoroutineContext().ensureActive()
@@ -356,21 +360,23 @@ class LogProcessor(
                 }
         }
 
-        // Below the apply: a role ending mid-record leaves the position short, which is what re-offers the record.
+        // Below the apply: a role resigning mid-record leaves the position short, which is what re-offers the record.
         // A record the tail fenced or the role held advances it all the same.
         latestReplicaMsgId = record.msgId
 
-        adjudicateClaim(record, conferring = msgTerm > seenBefore)
+        adjudicateClaim(record, conferring = msgTerm > seenBefore, readerScope)
     }
 
-    private suspend fun adjudicateClaim(record: Log.Record<ReplicaMessage>, conferring: Boolean) {
+    private suspend fun adjudicateClaim(
+        record: Log.Record<ReplicaMessage>, conferring: Boolean, readerScope: CoroutineScope,
+    ) {
         val following = state as? Following ?: return
         if (record.msgId != following.claimMsgId) return
 
         // Cleared whichever way it went, or a node that lost would never claim again.
         following.claimMsgId = null
 
-        if (conferring) cutOverToLeader(following, record.message.termId)
+        if (conferring) cutOverToLeader(following, record.message.termId, readerScope)
         else LOG.debug("[$dbName] claim at ${record.msgId} conferred nothing — still following")
     }
 
@@ -398,7 +404,7 @@ class LogProcessor(
     @Volatile
     private var state: State = openFollower()
 
-    /** A term that has ended stays in [state] until the reader's next poll, and leads nothing meanwhile. */
+    /** A term that has ended leads nothing, though it stays in [state]: until the reader's next poll if it resigned, for good if it or the reader failed. */
     val isLeader get() = state.let { it is Leading && !it.job.isCompleted }
 
     // Held here rather than on the term's cutter, because a Micrometer gauge keeps the state object it was
@@ -428,7 +434,7 @@ class LogProcessor(
     }
 
     /** Runs inline on the reader, so a rival's claim cannot land between reading our own back and leading. */
-    private suspend fun cutOverToLeader(following: Following, termId: Long) {
+    private suspend fun cutOverToLeader(following: Following, termId: Long, readerScope: CoroutineScope) {
         LOG.info("[$dbName] claim at term $termId conferred leadership")
 
         var pendingBlock: PendingBlock? = null
@@ -480,13 +486,14 @@ class LogProcessor(
             // Unbuffered: the reader waits on each record's own handle, so a buffer would only let it read ahead of a term about to end.
             val replicaMsgs = Channel<ReplicaApply>()
 
-            val termJob = scope.launch(CoroutineName("$dbName-term")) {
+            val termJob = readerScope.launch(CoroutineName("$dbName-term")) {
                 try {
                     proc.runTerm(replicaMsgs, resumeAfterMsgId)
                 } catch (t: Throwable) {
                     if (!t.isShutdownSignal) {
                         LOG.error(t) { "[$dbName] leader term failed" }
                         watchers.notifyError(t)
+                        throw t
                     }
                 }
             }
@@ -507,7 +514,8 @@ class LogProcessor(
 
     /**
      * Run one cycle of every garbage collector owned by the leader (block + trie) and wait for
-     * both. No-op unless leading — GC only runs on the leader. Bypasses the collectors'
+     * both. No-op on a follower — GC only runs on the leader — and throws where the term has ended,
+     * so always once one has failed. Bypasses the collectors'
      * `enabled` flag (which gates the auto-signal from the block-boundary path, not direct calls).
      */
     suspend fun awaitNoGarbage() {

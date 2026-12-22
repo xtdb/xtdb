@@ -40,8 +40,8 @@ external entity LeaderTerm {
     -- The claim that opened the term is position 0, and its leader numbers everything it writes after that consecutively from 1, in the one order it appends them.
     term: Integer
 
-    -- A term ends itself — superseded, or failed — so it is over before the node has reconciled the role it still holds.
-    -- False from that moment until the read reconciles it (ReopenFollowerOnTermEnded).
+    -- A term ends itself — it resigns, or it fails — so it is over before the node has reconciled the role it still holds.
+    -- False from that moment until the read reconciles a resignation (ReopenFollowerOnResignation) or stops on a failure (StopOnRoleFailed).
     is_live: Boolean
 
     -- A block this term has produced and not yet adopted: produced during the promotion, adopted on reading a confirmation of it back.
@@ -170,12 +170,18 @@ contract Election {
         -- One read of the replica log serves whichever role is live; the leader additionally consumes the source log.
         --   So a role change continues from the position that read has reached, and no replica record is skipped across one.
         --   It outlives every term it drives, a promotion that failed to start one included, so reading ends only with the database's membership or with the failure of its ingestion.
-        --   Once ingestion has failed, the next record the read reports to the watermarks throws, and the read ends there.
+        --   A role that fails ends the read with it, and a read that fails ends the role (StopOnRoleFailed).
+        --   A failure reported from outside the role's own work ends it at the next record the read reports to the watermarks.
+
+    @invariant AFailedTermIsTheNodesLast
+        -- A node whose leader term has failed neither claims nor leads that database again until it re-opens the database.
+        --   Its copy may hold half of whatever the term was doing when it failed, so a block it cut or a transaction it resolved from that copy would reach every other node.
+        --   A node that resigned holds a whole copy, and follows on from it.
 
     @invariant RoleIsAlwaysBackedByALiveTerm
         -- No record is ever applied through a term that has ended.
         --   A promotion stops its follower before it publishes its leader, so a promotion that fails in between has to re-open a live follower (RecoverFollowerOnFailedPromotion).
-        --   A term that ends on its own leaves the role standing until the next read reconciles it (ReopenFollowerOnTermEnded). Through that window the node reports itself as no longer leading, and a record offered to the ended role is re-offered to the follower that replaces it.
+        --   A term that resigns on its own leaves the role standing until the next read reconciles it (ReopenFollowerOnResignation). Through that window the node reports itself as no longer leading, and a record offered to the ended role is re-offered to the follower that replaces it.
 
     @invariant APendingBlockOutlivesTheRoleHoldingIt
         -- A block produced and not adopted MUST reach the role that replaces the one holding it, in either direction.
@@ -210,12 +216,15 @@ entity LogProcessor {
     -- The role.
     --   following  -- holds a live follower term.
     --   leading    -- holds a live leader term.
-    state: following | leading
+    --   stopped    -- holds no term, and reads nothing further.
+    state: following | leading | stopped
 
     transitions state {
         following -> leading     -- a claim of ours was read back and conferred
-        leading -> following     -- the leader term ended
-        -- No terminal state: a processor cycles following/leading indefinitely.
+        leading -> following     -- the leader term resigned
+        following -> stopped     -- the follower could not apply a record, or the read failed
+        leading -> stopped       -- the leader term failed, or the read failed
+        terminal: stopped
     }
 
     -- The highest term this node has read.
@@ -468,7 +477,7 @@ rule ClaimConferredLeadership {
         -- Requires the follower stopped, so the block cannot be produced twice.
         -- It is not adopted here. This term adopts it, and applies what the follower was holding behind it, on reading a confirmation of it back — db.allium owns the adopt.
         -- That confirmation is this term's own, or the outgoing leader's where that term got one away before it ended: both confirm the same block, and the adopt takes whichever the fence admits first.
-        -- So the block stays in flight across the promotion, and a term that ends before adopting it hands it on again (ReopenFollowerOnTermEnded).
+        -- So the block stays in flight across the promotion, and a term that resigns before adopting it hands it on again (ReopenFollowerOnResignation).
         if processor.follower_term.mid_block:
             DanglingBlockProduced(follower_term: processor.follower_term)
 
@@ -501,11 +510,12 @@ rule ClaimConferredNothing {
 ------------------------------------------------------------
 -- Rules: stand down
 --
--- A leader term ends itself — superseded, or failed — so the node re-opens a follower when it finds the term over.
+-- A leader term resigns — superseded, voided or interrupted — and the node re-opens a follower when it finds the term over.
+-- A role that fails, or whose read fails, is replaced by nothing.
 ------------------------------------------------------------
 
-rule ReopenFollowerOnTermEnded {
-    when: LeaderTermEnded(processor)
+rule ReopenFollowerOnResignation {
+    when: LeaderTermResigned(processor)
 
     requires: processor.state = leading
 
@@ -526,7 +536,21 @@ rule ResignOnVoidedTerm {
 
     ensures:
         processor.leader_term.is_live = false
-        LeaderTermEnded(processor: processor)
+        LeaderTermResigned(processor: processor)
+}
+
+rule StopOnRoleFailed {
+    -- The read and the role end together, so nothing is left on this node to claim, to lead, or to apply a record.
+    -- db.allium's ProcessingErrorHaltsNode owns what the database then answers.
+    when: RoleFailed(processor)
+
+    requires: processor.state != stopped
+
+    ensures:
+        processor.follower_term = null
+        processor.claim_pos = null
+        processor.leader_term = null
+        processor.state = stopped
 }
 
 rule RecoverFollowerOnFailedPromotion {
@@ -558,7 +582,7 @@ invariant RoleHasItsTerm {
 invariant OnlyAnEligibleNodeHoldsAClaim {
     -- A node that may not lead never has a claim outstanding, and so never leads.
     for processor in LogProcessors:
-        (not processor.may_lead) implies (processor.claim_pos = null and processor.state = following)
+        (not processor.may_lead) implies (processor.claim_pos = null and processor.state != leading)
 }
 
 ------------------------------------------------------------
@@ -595,10 +619,13 @@ surface ReplicaLogReading {
         ReadReturnedEmpty(node, processor) when processor.state = following
 
         -- A record was delivered at a position, carrying a term and its position within that term, absent where the node that wrote it predates positions.
-        RecordRead(node, processor, pos, term, term_seq)
+        RecordRead(node, processor, pos, term, term_seq) when processor.state != stopped
 
-        -- The leader term ended — superseded by a higher term, or failed.
-        LeaderTermEnded(node, processor) when processor.state = leading
+        -- The leader term resigned — superseded by a higher term, voided, or interrupted.
+        LeaderTermResigned(node, processor) when processor.state = leading
+
+        -- The leader term failed, the follower could not apply a record, or the read under either of them failed.
+        RoleFailed(node, processor) when processor.state != stopped
 
         -- The promotion stopped the follower and then failed before publishing the leader.
         PromotionFailed(node, processor) when processor.state = following

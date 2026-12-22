@@ -133,7 +133,8 @@ So at most one leader's writes are ever confirmed for a database, without relyin
 
 === Three LogProcessor states
 
-`xtdb.indexer.LogProcessor` is a small state machine, driven by its own replica-log reader — it cuts over when it reads back a claim of its own that conferred, and re-opens a follower when the leader term ends itself:
+`xtdb.indexer.LogProcessor` is a small state machine, driven by its own replica-log reader — it cuts over when it reads back a claim of its own that conferred, and re-opens a follower when the leader term resigns.
+A leader term that fails ends the reader instead, so the node neither claims nor leads that database again until the database is re-opened:
 
 Follower (`FollowerLogProcessor`)::
 The default state for a node that isn't currently leader.
@@ -159,8 +160,9 @@ Clients' `awaitTx` / `awaitSource` calls suspend on it.
 Once poisoned, every call raises the stored `IngestionStoppedException` — no further progress is observable on this node.
 
 Poisoning happens when the node reaches an unrecoverable state.
-The important case is failure *during* the cut-over to leader: if we've started writing to the replica log but can't finish the handover, the node's in-memory state may have diverged from what's been durably committed.
-Rather than continue with divergent state, we poison the watchers and let the node be restarted — it rebuilds its live index from the latest persisted block and catches up from the replica log.
+The important case is a failure while applying a record or leading a term: the node's in-memory state may have diverged from what's been durably committed.
+Rather than continue with divergent state, we poison the watchers, stop reading the replica log and let the node be restarted — it rebuilds its live index from the latest persisted block and catches up from the replica log.
+A promotion that fails before its term starts is logged instead, and the node goes on following.
 
 == External-source databases
 

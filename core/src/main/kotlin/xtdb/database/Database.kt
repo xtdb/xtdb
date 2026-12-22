@@ -202,7 +202,8 @@ class Database(
 
     /**
      * Run one cycle of every garbage collector on the leader (block + trie), waiting for both.
-     * No-op on non-leader nodes — GC only runs on the leader for a database.
+     * No-op on a follower — GC only runs on the leader for a database — and throws where the leader term has ended,
+     * so always once one has failed.
      * Intended for tests and manual admin pokes; bypasses the `enabled` flag.
      */
     fun gcAll() = runBlocking {

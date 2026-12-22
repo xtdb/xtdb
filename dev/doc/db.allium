@@ -125,7 +125,7 @@ entity Database {
 }
 
 entity LogProcessor {
-    -- This node's participation in one database. Starts following, and is always in exactly one role.
+    -- This node's participation in one database. Starts following, and is in exactly one role until that role fails.
     -- log-processor-lifecycle.allium owns the role state machine and the transitions; `mode` here is the coarser view this spec's rules need.
     --
     -- latest_replica_msg_id: the position this node's single replica read has reached — the last record it finished with, applied or discarded.
@@ -149,7 +149,7 @@ entity LogProcessor {
     --   Whichever role is live holds it: a follower that read the boundary, or a leader that produced the block and is waiting to read its own confirmation back.
     --   A block produced and not adopted MUST be handed to the role that replaces the one holding it, in either direction.
     --   The adopt is what moves this node's catalog past the block, so the confirmation does not read as stale; dropped, it reaches a role with no block to match and stops this node's replica read.
-    mode: Leader | Follower
+    mode: Leader | Follower | Stopped
     latest_replica_msg_id: MessageId
     max_leader_term: Integer
     pending_block: PendingBlock?
@@ -191,6 +191,10 @@ variant Leader : LogProcessor {
 
 variant Follower : LogProcessor {
     -- Reads the replica log — and is the sole replica-log consumer for this node — feeding the shared live index from messages that are all already durable.
+}
+
+variant Stopped : LogProcessor {
+    -- A role failed, or the replica read did. This node reads, claims and leads nothing further for the database (see log-processor-lifecycle.allium's StopOnRoleFailed).
 }
 
 entity TxResolver {
@@ -683,8 +687,8 @@ rule TransitionToLeader {
 }
 
 rule TransitionToFollower {
-    -- A term ends itself — superseded on read-back, or failed — and this node re-opens a follower when it finds the term over.
-    when: LeaderTermEnded(database)
+    -- A term resigns — superseded on read-back, voided or interrupted — and this node re-opens a follower when it finds the term over.
+    when: LeaderTermResigned(database)
     requires: log_processor.mode = Leader
 
     ensures:
@@ -1019,7 +1023,7 @@ rule LeaderFaultsOnUnmatchedBlockUpload {
     requires: record.kind = BlockUploadedMessage
 
     ensures:
-        ProcessingError(msg_id: record.msg_id, error: "BlockUploaded reached apply with no block in flight")
+        RoleFailed(msg_id: record.msg_id, error: "BlockUploaded reached apply with no block in flight")
 }
 
 rule LeaderAppliesOwnTriesAdded {
@@ -1134,6 +1138,7 @@ rule LogProcessorDispatchesRecord {
     -- This node's replica read: read one record, fence it, hand what it admits to whichever role is live, await it, advance.
     -- Reading one at a time and awaiting it is what leaves the term fence with a single caller.
     when: ReplicaMessageReceived(record)
+    requires: log_processor.mode != Stopped
 
     ensures:
         -- log-processor-lifecycle.allium's fold, which every reader runs alike: it folds max_leader_term upward and this node's position within that term, and returns the record's verdict.
@@ -1150,12 +1155,12 @@ rule LogProcessorDispatchesRecord {
             RecordDiscarded(record)
             -- A leader has nothing further to read back at or below the voided term, so its term ends here.
             if log_processor.mode = Leader:
-                LeaderTermEnded(database)
+                LeaderTermResigned(database)
         if verdict = admitted:
             -- A record above the term a leader is leading has superseded that term (see Fencing).
             -- The term ends where the record is read, and the record is then offered to the follower that replaces it.
             if log_processor.mode = Leader and record.term_id > log_processor.leader_term:
-                LeaderTermEnded(database)
+                LeaderTermResigned(database)
 
             HandleReplicaMessage(record)
 
@@ -1323,14 +1328,22 @@ rule ExternalSourceLearnsDurableExtent {
 
 rule ProcessingErrorHaltsNode {
     -- A genuine ingestion fault: the watchers move to a failed state, and every subsequent await throws.
-    -- The error names msg_id, the replica record whose apply raised it.
+    -- The error names msg_id, the replica record whose apply raised it, and names none where the role or its read failed outside an apply.
     -- A held record applied as its block closes is named by its own id, not the upload's; a failure in closing the block itself names no record.
     --
     -- A SUPERSESSION is not one of these, and neither is an interruption of the term: see LeaderSuperseded.
     -- Poisoning the watchers on a routine leadership handover would surface it to queries as a failed database.
-    when: ProcessingError(msg_id, error)
+    when: RoleFailed(msg_id, error)
+    requires: log_processor.mode != Stopped
 
     ensures:
+        -- Everything awaiting a leader's term is failed, as on a resignation.
+        if tx_resolver != null:
+            ResolverExited(tx_resolver)
+
+        -- No role replaces this one.
+        log_processor.mode = Stopped.created()
+
         watchers.notifyError(error)
         NodeMarkedUnhealthy()
 }
