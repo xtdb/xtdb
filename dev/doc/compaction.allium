@@ -112,6 +112,10 @@ config {
     -- Whether this node's compactor writes v2.2.1's historical-file format: `_recency` in its historical outputs, and `_iid` run-end encoded.
     -- TODO(#6263): recency branching won't need the opt-in.
     opt_in_221: Boolean = false
+    -- `compactor.optIn222`, or env `XTDB_COMPACTOR_222_OPT_IN`.
+    -- Whether this node's compactor writes 8192-row pages rather than 1024-row ones.
+    -- L0 files keep the indexer's page size whatever the setting.
+    opt_in_222: Boolean = false
 }
 
 ------------------------------------------------------------
@@ -161,7 +165,8 @@ config {
 -- A file whose data carries `_recency` is laid out as RecencyCellLayout sets out instead.
 -- More than a page of versions of one entity can't split on IID: in a file without `_recency` they stay one page.
 --
--- This ensures output pages are consistently sized (~1024 rows), regardless of input distribution.
+-- This ensures output pages are consistently sized, regardless of input distribution.
+-- The page size is 1024 rows, or 8192 with `opt_in_222` on.
 --
 -- == IID layout ==
 --
@@ -205,6 +210,7 @@ contract OutputSegmentLayout {
 
     @invariant FilesReadableWhateverTheSetting
         -- Every node reads files with and without `_recency`, whatever its `opt_in_221` setting.
+        -- Every node reads files of either page size, whatever its `opt_in_222` setting.
 
     @invariant LeavesAtOrBelowPart
         -- Every leaf of a job's output trie sits at or below the IID path its part fixes, however few rows the file holds.
@@ -238,8 +244,8 @@ contract OutputSegmentLayout {
         -- A file whose data carries no `_recency` records none.
 
     @invariant OutputDeterministic
-        -- Every output file, including its recency column and its trie, is a deterministic function of the job and the `opt_in_221` setting.
-        -- Every node compacting a database has the same setting, so every node that runs the job writes identical files.
+        -- Every output file, including its recency column and its trie, is a deterministic function of the job and the `opt_in_221` and `opt_in_222` settings.
+        -- Every node compacting a database has the same settings, so every node that runs the job writes identical files.
 }
 
 ------------------------------------------------------------
