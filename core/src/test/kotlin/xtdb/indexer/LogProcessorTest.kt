@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Timeout
 import org.apache.arrow.memory.BufferAllocator
 import xtdb.NodeBase
 import xtdb.NodeBase.Companion.openBase
+import xtdb.OpenAllocators
 import xtdb.TestPartition
 import xtdb.api.IndexerConfig
 import xtdb.api.log.*
@@ -29,6 +30,7 @@ import java.nio.ByteBuffer
 import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration as KDuration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
@@ -38,14 +40,17 @@ class LogProcessorTest {
     private lateinit var nodeBase: NodeBase
     private lateinit var allocator: BufferAllocator
 
+    private val openAllocators = OpenAllocators()
+
     @BeforeEach
     fun setUp() {
         nodeBase = openBase(openMeterRegistry = false)
-        allocator = nodeBase.allocator.newChildAllocator("test", 0, Long.MAX_VALUE)
+        allocator = nodeBase.allocator.newChildAllocator("test", openAllocators, 0, Long.MAX_VALUE)
     }
 
     @AfterEach
     fun tearDown() {
+        assertEquals(emptyList<String>(), openAllocators.names, "every role frees its allocator")
         allocator.close()
         nodeBase.close()
     }
@@ -53,7 +58,7 @@ class LogProcessorTest {
     /** One node's worth of the fixture, torn down as a unit. */
     private inner class TestNode(
         sourceLog: InMemoryLog<SourceMessage>,
-        replicaLog: InMemoryLog<ReplicaMessage>,
+        replicaLog: Log<ReplicaMessage>,
         boundaryTermId: Long? = null,
         boundaryTermSeq: Long? = null,
         readOnly: Boolean = false,
@@ -99,9 +104,21 @@ class LogProcessorTest {
 
         override fun close() {
             runBlocking { scope.coroutineContext.job.cancelAndJoin() }
-            logProc.close()
             partition.close()
             bufferPool.close()
+        }
+    }
+
+    private class PolledThrough(
+        private val inner: InMemoryLog<ReplicaMessage>,
+        private val onPoll: suspend (Log.Tail<ReplicaMessage>, KDuration) -> List<Log.Record<ReplicaMessage>>,
+    ) : Log<ReplicaMessage> by inner {
+        override suspend fun <R> withTail(
+            partition: Int, afterMsgId: MessageId, action: suspend (Log.Tail<ReplicaMessage>) -> R,
+        ): R = inner.withTail(partition, afterMsgId) { tail ->
+            action(object : Log.Tail<ReplicaMessage> {
+                override suspend fun poll(timeout: KDuration) = onPoll(tail, timeout)
+            })
         }
     }
 
@@ -756,6 +773,37 @@ class LogProcessorTest {
 
                 node.logProc.awaitNoGarbage()
             }
+        }
+    }
+
+    @Test
+    fun `a leader whose replica read fails stops leading`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            val unreadableTerm = 2L
+            val failing = PolledThrough(replicaLog) { tail, timeout ->
+                tail.poll(timeout).also { records ->
+                    if (records.any { it.message.termId == unreadableTerm }) throw IOException("the replica log could not be read")
+                }
+            }
+
+            TestNode(
+                sourceLog, failing, electionDriver = noElectionTimeout(),
+                scope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, _ -> }),
+            ).use { node ->
+                awaitLeadership(node, expected = true)
+
+                replicaLog.appendMessage(ReplicaMessage.NoOp(termId = unreadableTerm))
+
+                awaitFailure(node)
+                assertFalse(node.logProc.isLeader, "the term is over by the time the failure is reported")
+            }
+        }
+    }
+
+    @Test
+    fun `a node cancelled before its reader starts leaves no role open`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            TestNode(sourceLog, replicaLog, scope = CoroutineScope(SupervisorJob().apply { cancel() })).close()
         }
     }
 }

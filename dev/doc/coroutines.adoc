@@ -34,9 +34,10 @@ runBlocking { job?.cancelAndJoin() }                          // Phase 1: stop +
 (partitions.values + listOf(storage, allocator)).closeAll()  // Phase 2: free, children before db allocator
 ----
 
-Each `DatabasePartition.close()` in that `closeAll()` frees its term (`LogProcessor.close()` → the live term's processor) and compactor (`Compactor.ForDatabase.close()` → the driver) child allocators before the database allocator closes last.
+Each `DatabasePartition.close()` in that `closeAll()` frees its compactor's child allocator (`Compactor.ForDatabase.close()` → the driver) before the database allocator closes last.
+The leader or follower a partition was running is already free by then: its replica-log reader runs in the tree that Phase 1 joins, and frees it on the way out.
 
-The same split is mirrored on the open-failure path: in `Database.open`, each coroutine-owning resource registers a `safelyOpening` closeable that cancel-joins its own scope and then frees it, so a mid-open throw tears each resource down two-phase — never freeing a child allocator while its loop is still live.
+The same split is mirrored on the open-failure path: in `Database.open`, each coroutine-owning resource registers a `safelyOpening` closeable that cancel-joins its own scope and then frees whatever it still holds, so a mid-open throw tears each resource down two-phase — never freeing a child allocator while its loop is still live.
 Per-resource rather than one global cancel, so a failure *between* resources can't leave a launched loop uncancelled while its allocator is freed.
 
 Implementation rules that keep this safe:
@@ -80,11 +81,10 @@ A fresh `SupervisorJob` marks a boundary a failure must not cross, which is a se
 That boundary is the database scope: its Job is a supervisor and its handler is `watchers.notifyError`, so a role's fault is reported without cancelling the source-log subscription beside it.
 Within a leader term, a plain `scope.launch` is what you want, because a term's coroutines are meant to fail together — its replica-log appender is a child of the term's Job precisely so that an append that throws ends the term.
 
-=== Accepted behaviour: resources of a self-crashed unit are freed lazily
+=== Accepted behaviour: a term that ends by itself is freed at the reader's next read
 
-Because freeing rides on the explicit teardown (rebalance or db close) rather than on Job completion, a unit that *crashes internally with no following rebalance* holds its resources until the next lifecycle event — a rebalance (which cancel-then-closes the old term) or database close.
-This is by design.
-A self-crashed term has already poisoned `watchers` via `notifyError`, so the node is in an error state headed for shutdown; the window is "until close", not a leak; and wiring crash → close would re-introduce the completion-driven free path this model deliberately removes (see the gotchas below for why that path is hazardous).
+A term that fails or is interrupted has that caught inside its own coroutine, so the replica-log reader learns of it only when its current poll returns, or when the record it handed over is given up.
+Until then the term's resources stay open, though the node already reports itself as not leading.
 
 == Gotchas — why cleanup no longer rides on Job completion
 

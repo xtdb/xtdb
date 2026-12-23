@@ -95,7 +95,7 @@ class LogProcessor(
         OffloadingLogsDriver(RealLogsDriver(partitionStorage), partitionStorage, partitionState),
     private val electionDriver: ElectionDriver = RealElectionDriver(partitionStorage.logs.replicaLog),
     private val readOnly: Boolean = false,
-) : AutoCloseable {
+) {
 
     /** The partition's log appends, behind one seam, so that a test can fail or stall one. */
     interface LogsDriver {
@@ -256,20 +256,27 @@ class LogProcessor(
 
     private suspend fun tailReplica() {
         try {
-            replicaLog.withTail(latestReplicaMsgId) { tail ->
-                // Claimed before reading anything, so a database nobody has led is writable without waiting out an election.
-                if (highestTermSeen == 0L) claimLeadership()
+            state = openFollower()
 
-                val records = ReplicaLogCursor(tail, electionDriver::electionTimeout)
+            try {
+                replicaLog.withTail(latestReplicaMsgId) { tail ->
+                    // Claimed before reading anything, so a database nobody has led is writable without waiting out an election.
+                    if (highestTermSeen == 0L) claimLeadership()
 
-                while (true) {
-                    val record = records.next()
+                    val records = ReplicaLogCursor(tail, electionDriver::electionTimeout)
 
-                    currentCoroutineContext().ensureActive()
-                    state.let { if (it is Leading && it.job.isCompleted) reopenFollower(it) }
+                    while (true) {
+                        val record = records.next()
 
-                    if (record == null) claimLeadership() else handleRecord(record)
+                        currentCoroutineContext().ensureActive()
+                        state.let { if (it is Leading && it.job.isCompleted) reopenFollower(it) }
+
+                        if (record == null) claimLeadership() else handleRecord(record)
+                    }
                 }
+            } finally {
+                withContext(NonCancellable) { (state as? Leading)?.job?.cancelAndJoin() }
+                state.close()
             }
         } catch (e: Throwable) {
             if (!e.isShutdownSignal) watchers.notifyError(e)
@@ -402,7 +409,7 @@ class LogProcessor(
         return Following(proc)
     }
 
-    private var state: State = openFollower()
+    private lateinit var state: State
 
     /** Volatile: written by the live term's coroutine, but the `xtdb.log.leader` gauge reads it from the metrics thread. */
     @Volatile
@@ -510,8 +517,6 @@ class LogProcessor(
             proc
         }
     }
-
-    override fun close() = state.close()
 
     /**
      * Run one cycle of every garbage collector owned by the leader (block + trie) and wait for

@@ -222,7 +222,6 @@ class LogProcessorSimTest : SimulationTestBase() {
             ).also { logProcessor = it }
 
         override fun close() {
-            logProcessor?.close()
             partitionState.close()
         }
     }

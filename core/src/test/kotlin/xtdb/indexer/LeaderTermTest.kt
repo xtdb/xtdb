@@ -68,7 +68,7 @@ internal abstract class LeaderTermTest {
     // and freed before `allocator` closes.
     private val leadersToClose = mutableListOf<AutoCloseable>()
 
-    // Closed after the leaders, as `DatabasePartition.close` closes the log processor before the partition
+    // Closed after the leaders, as the log processor frees each term before `DatabasePartition.close` closes the partition
     // state: a resolver holds staged live tables whose buffers belong to the live index, so the index has
     // to outlive the term that wrote into it. A subclass `@AfterEach` would run first and invert that.
     private val afterTerm = mutableListOf<AutoCloseable>()
