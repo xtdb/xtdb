@@ -159,13 +159,28 @@ class LogProcessor(
     }
 
     /**
-     * Folds one record into this reader's place in the log's terms.
+     * Folds one record into this reader's place in the log's terms, logging it if it isn't to be applied.
      *
      * Every reader folds the same records and so reaches the same verdict on each, whatever its version,
      * role or starting point — see `allium/log-processor-lifecycle.allium`.
      */
-    private fun admit(msgTerm: Long, termSeq: Long?): Verdict {
-        if (msgTerm < highestTermSeen) return Verdict.FENCED
+    private fun admit(record: Log.Record<ReplicaMessage>): Verdict {
+        val msgTerm = record.message.termId
+        val termSeq = record.message.termSeq
+
+        fun fenced() = Verdict.FENCED.also {
+            LOG.debug { "[$dbName] discarding fenced record ${record.msgId} (term $msgTerm < $highestTermSeen)" }
+        }
+
+        fun discarded() = Verdict.DISCARDED.also {
+            LOG.debug { "[$dbName] discarding record ${record.msgId} behind term $msgTerm's position (at $termSeq)" }
+        }
+
+        fun voided() = Verdict.VOIDED.also {
+            LOG.warn("[$dbName] replica record ${record.msgId} (term $msgTerm, position $termSeq) follows a record that never reached the log — voiding the rest of term $msgTerm")
+        }
+
+        if (msgTerm < highestTermSeen) return fenced()
 
         // Claims open a term at position 0, so a new term starting anywhere else has lost its start.
         if (msgTerm > highestTermSeen) {
@@ -173,7 +188,7 @@ class LogProcessor(
             return when (termSeq) {
                 null -> Verdict.APPLY.also { nextTermSeq = UNSEQUENCED }
                 0L -> Verdict.APPLY.also { nextTermSeq = 1 }
-                else -> Verdict.VOIDED.also { nextTermSeq = VOIDED }
+                else -> voided().also { nextTermSeq = VOIDED }
             }
         }
 
@@ -183,15 +198,15 @@ class LogProcessor(
             // The winning claim precedes the boundary, so a claim read after it has lost, and says nothing about the term.
             UNKNOWN_TERM_SEQ -> when (termSeq) {
                 null -> Verdict.APPLY.also { nextTermSeq = UNSEQUENCED }
-                0L -> Verdict.DISCARDED
+                0L -> discarded()
                 else -> Verdict.APPLY.also { nextTermSeq = termSeq + 1 }
             }
 
             // A record with no position in a sequenced term can only be a losing claim from a node predating positions.
             else -> when {
-                termSeq == null || termSeq < next -> Verdict.DISCARDED
+                termSeq == null || termSeq < next -> discarded()
                 termSeq == next -> Verdict.APPLY.also { nextTermSeq = next + 1 }
-                else -> Verdict.VOIDED.also { nextTermSeq = VOIDED }
+                else -> voided().also { nextTermSeq = VOIDED }
             }
         }
     }
@@ -297,21 +312,14 @@ class LogProcessor(
     private suspend fun handleRecord(polled: Log.Record<ReplicaMessage>) {
         val record = bufferPool.resolveOversized(polled)
         val msgTerm = record.message.termId
-        val msgSeq = record.message.termSeq
 
         // Read before the fold, because a claim confers only where it is above every term that precedes it.
         val seenBefore = highestTermSeen
 
-        when (admit(msgTerm, msgSeq)) {
-            Verdict.FENCED ->
-                LOG.debug { "[$dbName] discarding fenced record ${record.msgId} (term $msgTerm < $seenBefore)" }
-
-            Verdict.DISCARDED ->
-                LOG.debug { "[$dbName] discarding record ${record.msgId} behind term $msgTerm's position (at $msgSeq)" }
+        when (admit(record)) {
+            Verdict.FENCED, Verdict.DISCARDED -> Unit
 
             Verdict.VOIDED -> {
-                LOG.warn("[$dbName] replica record ${record.msgId} (term $msgTerm, position $msgSeq) follows a record that never reached the log — voiding the rest of term $msgTerm")
-
                 // Fencing leaves a leader nothing further to read back at or below this term.
                 val role = state
                 if (role is Leading) {
