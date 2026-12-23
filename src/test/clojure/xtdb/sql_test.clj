@@ -4201,3 +4201,25 @@ UNION ALL
 
   (t/is (= #{{:l 1, :n 0} {:l 2, :n 1}}
            (set (xt/q tu/*node* "SELECT l._id AS l, (SELECT COUNT(*) FROM r WHERE r.k = l.k) AS n FROM l")))))
+
+(t/deftest false-filter-on-no-columns-drops-the-row-of-an-ungrouped-aggregate
+  (xt/execute-tx tu/*node* ["INSERT INTO x RECORDS {_id: 1, q: 1}"
+                            "INSERT INTO u RECORDS {_id: 1, k: 1}"])
+
+  (doseq [[sql & args] [["SELECT COUNT(*) AS c FROM u HAVING 1 = 2"]
+                        ["SELECT COUNT(*) AS c FROM u HAVING ? > 5" 1]
+                        ["SELECT s.c FROM (SELECT COUNT(*) AS c FROM u) AS s WHERE 1 = 2"]
+                        ["SELECT s.c FROM (SELECT COUNT(*) AS c FROM u) AS s WHERE ? > 5" 1]
+                        ["SELECT u.k, COUNT(*) AS c FROM u GROUP BY u.k HAVING 1 = 2"]
+                        ["SELECT x._id FROM x WHERE EXISTS (SELECT s.c FROM (SELECT COUNT(*) AS c FROM u) AS s WHERE x.q > 5 ORDER BY s.c LIMIT 1)"]]]
+    (t/is (= [] (xt/q tu/*node* (into [sql] args))) sql))
+
+  (t/is (= [] (xt/q tu/*node* "SELECT x._id, s.c FROM x JOIN (SELECT COUNT(*) AS c FROM u) AS s ON 1 = 2")))
+  (t/is (= [{:xt/id 1}] (xt/q tu/*node* "SELECT x._id, s.c FROM x LEFT JOIN (SELECT COUNT(*) AS c FROM u) AS s ON 1 = 2")))
+  (t/is (= [{:xt/id 1}] (xt/q tu/*node* "SELECT x._id, (SELECT COUNT(*) FROM u WHERE u.k = x.q HAVING 1 = 2) AS c FROM x")))
+  (t/is (= [{:c 0}] (xt/q tu/*node* "SELECT COUNT(*) AS c FROM u WHERE 1 = 2"))
+        "a WHERE of the aggregate's own query filters its input, not its row")
+
+  (doseq [[sql & args] [["SELECT COUNT(*) AS c FROM u HAVING 1 = 1"]
+                        ["SELECT COUNT(*) AS c FROM u HAVING ? > 5" 6]]]
+    (t/is (= [{:c 1}] (xt/q tu/*node* (into [sql] args))) sql)))

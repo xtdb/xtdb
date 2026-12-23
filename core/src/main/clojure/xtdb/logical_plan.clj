@@ -681,10 +681,12 @@
     ;;=>
     (let [{:keys [conjuncts]} opts
           {:keys [columns]} group-by-opts
+          grouped? (some symbol? columns)
           [pushed stay] (split-conjuncts #(and (or push-correlated? (no-correlated-columns? %))
                                                (not (predicate-depends-on-calculated-column? % columns)))
                                          conjuncts)]
-      (when (seq pushed)
+      ;; ungrouped, it emits its one row even when the pushed filter empties its input
+      (when (and grouped? (seq pushed))
         (->select stay [:group-by group-by-opts (->select pushed relation)])))))
 
 (defn- push-selection-down-past-join [push-correlated? z]
