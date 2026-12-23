@@ -266,12 +266,20 @@ class LogProcessor(
                     val records = ReplicaLogCursor(tail, electionDriver::electionTimeout)
 
                     while (true) {
-                        val record = records.next()
+                        val peeked = records.peek()
 
                         currentCoroutineContext().ensureActive()
                         state.let { if (it is Leading && it.job.isCompleted) reopenFollower(it) }
 
-                        if (record == null) claimLeadership() else handleRecord(record)
+                        val role = state
+                        if (role is Leading && peeked != null && peeked.message.termId > role.leaderTerm) {
+                            LOG.info("[$dbName] superseded by term ${peeked.message.termId} — resigning")
+                            role.job.cancelAndJoin()
+                            reopenFollower(role)
+                            continue
+                        }
+
+                        if (peeked == null) claimLeadership() else handleRecord(records.take())
                     }
                 }
             } finally {
@@ -346,13 +354,6 @@ class LogProcessor(
                     val role = state
 
                     try {
-                        if (role is Leading && msgTerm > role.leaderTerm) {
-                            LOG.info("[$dbName] superseded by term $msgTerm — resigning")
-                            role.job.cancelAndJoin()
-                            reopenFollower(role)
-                            continue
-                        }
-
                         role.handleReplicaMessage(record)
                         break
                     } catch (e: CancellationException) {

@@ -75,4 +75,40 @@ class ReplicaLogCursorTest {
             }
         }
     }
+
+    @Test
+    fun `a record peeked at is still the next one taken`() = runTest {
+        openLog().use { log ->
+            log.append(3)
+
+            log.withTail(0, -1) { tail ->
+                val cursor = ReplicaLogCursor(tail) { 1.seconds }
+
+                assertEquals(listOf(0L, 0L), List(2) { cursor.peek()?.logOffset })
+                assertEquals(0L, cursor.take().logOffset)
+
+                assertEquals(1L, cursor.peek()?.logOffset)
+                assertEquals(listOf(1L, 2L), List(2) { cursor.next()?.logOffset })
+            }
+        }
+    }
+
+    @Test
+    fun `a peek draws one timeout, and taking what it found draws none`() = runTest {
+        openLog().use { log ->
+            log.withTail(0, -1) { tail ->
+                var draws = 0
+                val cursor = ReplicaLogCursor(tail) { draws++; 5.seconds }
+
+                assertNull(cursor.peek())
+                assertEquals(1, draws)
+                assertEquals(5_000, testScheduler.currentTime)
+
+                log.append(1)
+                assertEquals(0L, cursor.peek()?.logOffset)
+                assertEquals(0L, cursor.next()?.logOffset)
+                assertEquals(2, draws)
+            }
+        }
+    }
 }

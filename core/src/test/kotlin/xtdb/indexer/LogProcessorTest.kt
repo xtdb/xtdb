@@ -244,7 +244,6 @@ class LogProcessorTest {
 
                 awaitLeadership(node, expected = false)
 
-                // The term resigns before folding, so the record is re-offered to the follower that replaces it — and the position advances only once that follower has folded it.
                 awaitReplicaMsg(node, superseding.msgId)
                 assertEquals(2L, node.logProc.highestTermSeen)
             }
@@ -749,6 +748,54 @@ class LogProcessorTest {
                 )
                 assertTrue(node.logProc.isLeader, "and the fenced one cost the term nothing")
                 assertNull(node.watchers.exception)
+            }
+        }
+    }
+
+    @Test
+    fun `a rival's claim and the records behind it in the same poll are applied by the follower`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            val rival = listOf(
+                ReplicaMessage.NoOp(termId = 2, termSeq = 0),
+                ReplicaMessage.BlockBoundary(0, 0, termId = 2, termSeq = 1),
+                tx(1, termId = 2, termSeq = 2),
+                ReplicaMessage.BlockUploaded(Storage.VERSION, 0, 0, 0, emptyList(), termId = 2, termSeq = 3),
+            )
+
+            // The node's own claim comes back alone, then everything the rival wrote.
+            val batchSizes = ArrayDeque(listOf(1, rival.size))
+            val batched = PolledThrough(replicaLog) { tail, timeout ->
+                val batchSize = batchSizes.removeFirstOrNull() ?: 1
+                buildList { while (size < batchSize) addAll(tail.poll(timeout)) }
+            }
+
+            TestNode(sourceLog, batched, electionDriver = noElectionTimeout()).use { node ->
+                node.writeBlockFile(0)
+                awaitLeadership(node, expected = true)
+
+                val last = rival.map { replicaLog.appendMessage(it) }.last()
+                awaitReplicaMsg(node, last.msgId)
+
+                assertFalse(node.logProc.isLeader)
+                assertEquals(1L, node.watchers.latestTxId)
+                assertEquals(0L, node.partitionState.tableCatalog.snap().blockIdx, "the boundary and its upload both applied")
+                assertNull(node.watchers.exception)
+            }
+        }
+    }
+
+    @Test
+    fun `a leader superseded by a term that has lost its start claims the one above it`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            TestNode(sourceLog, replicaLog, electionDriver = noElectionTimeout()).use { node ->
+                awaitLeadership(node, expected = true)
+
+                replicaLog.appendMessage(tx(1, termId = 2, termSeq = 1))
+
+                awaitFence(node, 3)
+                awaitLeadership(node, expected = true)
+                assertEquals(3L, node.logProc.highestTermSeen)
+                assertEquals(-1L, node.watchers.latestTxId)
             }
         }
     }
