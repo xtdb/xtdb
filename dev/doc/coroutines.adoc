@@ -47,18 +47,41 @@ Implementation rules that keep this safe:
 * `close()` MUST stay non-suspend, so a rebalance callback that closes a term mid-flight completes within the joined coroutine frame rather than suspending.
 * Standing resources are acquired before the loop and freed by `close()`.
   Resources a coroutine acquires *itself* mid-flight still belong in `.use`/`try-finally` inside the body — they are not standing resources and are not Phase 2's concern.
-* A leader term is modelled as `(job, closeable)` (`LogProcessor.Leading`) so that a job-less or unfreeable term is unrepresentable.
-  A follower (`LogProcessor.Following`) launches nothing and applies each record as a call on the replica-log reader, so it has only the closeable.
+
+=== A unit with one caller runs inside a call
+
+Where one coroutine opens a unit, waits for it to end and then frees it, both phases are the shape of a suspend function: `use` for the resources, `coroutineScope` inside it for the coroutines.
+`coroutineScope` joins its children before it returns or throws, and `use` closes after that, so Phase 2 can't run early and no caller has to remember it.
+
+`LogProcessor` runs each role this way, from the one coroutine that reads the partition's replica log:
+
+[source,kotlin]
+----
+var follower = openFollower()
+
+while (true) {
+    val won = follow(records, follower)
+    follower = lead(records, won)
+}
+----
+
+* `follow` applies each record to its follower as a plain call, so it has resources to free and nothing to join.
+  It returns once a claim of this node's confers leadership.
+* `lead` opens a leader and launches its term as a child, so the term's Job is a local of the function that cancels it.
+  It returns the follower that takes over, opened once the leader is closed.
+* A function that is handed an open resource calls `use` on it before it does anything else.
+  One that returns an open resource guards whatever it does in between with `closeOnCatch`.
+* State a role hands on, such as its pending block, is read after its coroutines are joined and before it is closed.
 
 === Who launches a unit's coroutines
 
 Two-phase teardown says a unit's `close()` runs after its Job is joined.
 It doesn't say who launched that Job, and the answer follows from whose lifetime the unit has.
 
-A unit whose lifetime is strictly *inside* its owner's exposes a `run`/`runTerm` suspend function that the owner launches, and the owner holds the Job::
+A unit whose lifetime is strictly *inside* its owner's exposes a `run`/`runTerm` suspend function that the owner launches::
 A leader term is the case.
 Several come and go over one partition's life, and it is the transport, through the owner, that decides when one ends — at a moment the term itself doesn't choose.
-So the owner needs a handle in order to stop it, and that handle is what `LogProcessor.Leading` pairs with the processor to free.
+So the owner launches it in a `coroutineScope` of its own and cancels it from there.
 
 A unit whose lifetime *is* its owner's launches from its own initialiser, and takes the scope as a constructor parameter::
 `LogProcessor` is the case.
@@ -79,6 +102,7 @@ Two arguments look like reasons to split and aren't:
 
 A fresh `SupervisorJob` marks a boundary a failure must not cross, which is a separate question from who launched the unit and from how many coroutines it runs.
 That boundary is the database scope: its Job is a supervisor and its handler is `watchers.notifyError`, so a role's fault is reported without cancelling the source-log subscription beside it.
+A leader term's fault stops short of that boundary: `LogProcessor.lead` catches and reports it, because the term runs under the replica-log reader and would otherwise end it.
 Within a leader term, a plain `scope.launch` is what you want, because a term's coroutines are meant to fail together — its replica-log appender is a child of the term's Job precisely so that an append that throws ends the term.
 
 === Accepted behaviour: a term that ends by itself is freed at the reader's next read

@@ -224,27 +224,6 @@ class LogProcessor(
         override fun close() = proc.close()
     }
 
-    private class Leading(
-        val proc: LeaderLogProcessor,
-        private val scope: CoroutineScope,
-        private val replicaMsgs: SendChannel<ReplicaApply>,
-        val leaderTerm: Long,
-    ) : AutoCloseable {
-        val job get() = scope.coroutineContext.job
-
-        override fun close() = proc.close()
-
-        suspend fun handleReplicaMessage(record: Log.Record<ReplicaMessage>) {
-            scope.async { replicaMsgs.applyAndAwait(record) }.await()
-        }
-    }
-
-    // A term's scope is the database's, with a job of its own so that stopping the term leaves the
-    // partition's tail running. Derived from `scope` rather than built from the job alone: a bare
-    // `CoroutineScope(job)` carries no dispatcher, so every apply would land on Dispatchers.Default —
-    // which under a simulation's virtual clock is a deadlock, the scheduler having nothing left to advance.
-    private fun termScope(job: Job) = scope + job
-
     private suspend fun tailReplica() {
         try {
             replicaLog.withTail(latestReplicaMsgId) { tail ->
@@ -325,9 +304,9 @@ class LogProcessor(
     private suspend fun lead(records: ReplicaLogCursor, won: WonTerm): Following {
         LOG.info("[$dbName] claim at term ${won.termId} conferred leadership")
 
-        val leading =
+        val leader =
             try {
-                startTerm(won)
+                openLeader(won.termId, won.pendingBlock)
             } catch (e: Throwable) {
                 if (e.isShutdownSignal) throw e
 
@@ -339,54 +318,72 @@ class LogProcessor(
         var unapplied: Log.Record<ReplicaMessage>? = null
 
         // Closed before a follower applies anything: its resolver holds staged tables over the live index.
-        val pendingBlock = try {
-            while (leading.job.isActive) {
-                val peeked = records.peek()
-                currentCoroutineContext().ensureActive()
+        val pendingBlock = leader.use {
+            val resumeAfterMsgId = watchers.latestSourceMsgId
 
-                if (!leading.job.isActive) break
-                if (peeked == null) continue
+            coroutineScope {
+                // Unbuffered: the reader waits on each record's own handle, so a buffer would only let it read ahead of a term about to end.
+                val replicaMsgs = Channel<ReplicaApply>()
 
-                val msgTerm = peeked.message.termId
-
-                // Left for the follower to take: a record folded here and again there could be discarded.
-                if (msgTerm > leading.leaderTerm) {
-                    LOG.info("[$dbName] superseded by term $msgTerm — resigning")
-                    leading.job.cancel()
-                    break
+                val term = launch(CoroutineName("$dbName-term")) {
+                    liveLeader = leader
+                    try {
+                        leader.runTerm(replicaMsgs, resumeAfterMsgId)
+                    } catch (t: Throwable) {
+                        if (!t.isShutdownSignal) {
+                            LOG.error(t) { "[$dbName] leader term failed" }
+                            watchers.notifyError(t)
+                        }
+                    } finally {
+                        liveLeader = null
+                    }
                 }
 
-                val record = bufferPool.resolveOversized(records.take())
+                LOG.info("[$dbName] leader startup complete, resuming after $resumeAfterMsgId")
 
-                when (admit(record)) {
-                    Verdict.FENCED, Verdict.DISCARDED -> Unit
+                while (term.isActive) {
+                    val peeked = records.peek()
+                    currentCoroutineContext().ensureActive()
 
-                    Verdict.VOIDED -> {
-                        // Fencing leaves a leader nothing further to read back at or below this term.
-                        LOG.info("[$dbName] term $msgTerm voided — resigning")
-                        leading.job.cancel()
+                    if (!term.isActive) break
+                    if (peeked == null) continue
+
+                    val msgTerm = peeked.message.termId
+
+                    // Left for the follower to take: a record folded here and again there could be discarded.
+                    if (msgTerm > won.termId) {
+                        LOG.info("[$dbName] superseded by term $msgTerm — resigning")
+                        term.cancel()
+                        break
                     }
 
-                    Verdict.APPLY ->
-                        try {
-                            leading.handleReplicaMessage(record)
-                        } catch (_: CancellationException) {
-                            currentCoroutineContext().ensureActive()
-                            unapplied = record
-                            break
-                        }
-                }
+                    val record = bufferPool.resolveOversized(records.take())
 
-                latestReplicaMsgId = record.msgId
+                    when (admit(record)) {
+                        Verdict.FENCED, Verdict.DISCARDED -> Unit
+
+                        Verdict.VOIDED -> {
+                            // Fencing leaves a leader nothing further to read back at or below this term.
+                            LOG.info("[$dbName] term $msgTerm voided — resigning")
+                            term.cancel()
+                        }
+
+                        Verdict.APPLY ->
+                            try {
+                                (this + term).async { replicaMsgs.applyAndAwait(record) }.await()
+                            } catch (_: CancellationException) {
+                                unapplied = record
+                                break
+                            }
+                    }
+
+                    latestReplicaMsgId = record.msgId
+                }
             }
 
-            // Read once the term is joined: its last apply may be the adopt that closes this block.
+            // Read once the scope has joined the term, whose last apply may be the adopt that closes this block.
             // See [BlockCutter.pendingBlock] for what dropping the handover costs.
-            leading.job.join()
-            leading.proc.pendingBlock
-        } finally {
-            withContext(NonCancellable) { leading.job.cancelAndJoin() }
-            leading.close()
+            leader.pendingBlock
         }
 
         LOG.info("[$dbName] role ended — re-opening follower")
@@ -465,32 +462,6 @@ class LogProcessor(
         }
 
         scope.launch(CoroutineName("$dbName-replica-tail")) { tailReplica() }
-    }
-
-    private suspend fun startTerm(won: WonTerm): Leading {
-        val proc = openLeader(won.termId, won.pendingBlock)
-        val resumeAfterMsgId = watchers.latestSourceMsgId
-
-        // Unbuffered: the reader waits on each record's own handle, so a buffer would only let it read ahead of a term about to end.
-        val replicaMsgs = Channel<ReplicaApply>()
-
-        val termJob = scope.launch(CoroutineName("$dbName-term")) {
-            liveLeader = proc
-            try {
-                proc.runTerm(replicaMsgs, resumeAfterMsgId)
-            } catch (t: Throwable) {
-                if (!t.isShutdownSignal) {
-                    LOG.error(t) { "[$dbName] leader term failed" }
-                    watchers.notifyError(t)
-                }
-            } finally {
-                liveLeader = null
-            }
-        }
-
-        LOG.info("[$dbName] leader startup complete, resuming after $resumeAfterMsgId")
-
-        return Leading(proc, termScope(termJob), replicaMsgs, won.termId)
     }
 
     private suspend fun openLeader(termId: Long, pendingBlock: PendingBlock?): LeaderLogProcessor {
