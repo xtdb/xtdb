@@ -237,7 +237,6 @@ class LogProcessor(
         val proc: LeaderLogProcessor,
         private val scope: CoroutineScope,
         private val replicaMsgs: SendChannel<ReplicaApply>,
-        val awaitNoGarbage: suspend () -> Unit,
         val leaderTerm: Long,
     ) : State {
         val job get() = scope.coroutineContext.job
@@ -403,12 +402,13 @@ class LogProcessor(
         return Following(proc)
     }
 
-    // Volatile: the replica reader is the sole writer, but the `xtdb.log.leader` gauge reads it from the metrics thread.
-    @Volatile
     private var state: State = openFollower()
 
-    /** A term that has ended stays in [state] until the reader next reads, and leads nothing meanwhile. */
-    val isLeader get() = state.let { it is Leading && !it.job.isCompleted }
+    /** Volatile: written by the live term's coroutine, but the `xtdb.log.leader` gauge reads it from the metrics thread. */
+    @Volatile
+    private var liveLeader: LeaderLogProcessor? = null
+
+    val isLeader get() = liveLeader != null
 
     // Held here rather than on the term's cutter, because a Micrometer gauge keeps the state object it was
     // registered with: a per-term one would be dropped and the gauge would go on reporting the first
@@ -454,6 +454,7 @@ class LogProcessor(
             val replicaMsgs = Channel<ReplicaApply>()
 
             val termJob = scope.launch(CoroutineName("$dbName-term")) {
+                liveLeader = proc
                 try {
                     proc.runTerm(replicaMsgs, resumeAfterMsgId)
                 } catch (t: Throwable) {
@@ -461,10 +462,12 @@ class LogProcessor(
                         LOG.error(t) { "[$dbName] leader term failed" }
                         watchers.notifyError(t)
                     }
+                } finally {
+                    liveLeader = null
                 }
             }
 
-            state = Leading(proc, termScope(termJob), replicaMsgs, awaitNoGarbage = proc.gc::awaitNoGarbage, termId)
+            state = Leading(proc, termScope(termJob), replicaMsgs, termId)
 
             LOG.info("[$dbName] leader startup complete, resuming after $resumeAfterMsgId")
         } catch (e: Throwable) {
@@ -516,6 +519,6 @@ class LogProcessor(
      * `enabled` flag (which gates the auto-signal from the block-boundary path, not direct calls).
      */
     suspend fun awaitNoGarbage() {
-        (state as? Leading)?.awaitNoGarbage?.invoke()
+        liveLeader?.gc?.awaitNoGarbage()
     }
 }

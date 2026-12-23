@@ -735,4 +735,27 @@ class LogProcessorTest {
             }
         }
     }
+
+    private fun interruptedAppending(interrupts: (ReplicaMessage) -> Boolean) = { inner: LogProcessor.LogsDriver ->
+        object : LogProcessor.LogsDriver by inner {
+            override suspend fun enqueueToReplica(msg: ReplicaMessage): Deferred<Log.MessageMetadata> =
+                if (interrupts(msg)) throw InterruptedException() else inner.enqueueToReplica(msg)
+        }
+    }
+
+    @Test
+    fun `awaitNoGarbage is a no-op once an interrupt has ended the term`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            TestNode(
+                sourceLog, replicaLog, electionDriver = noElectionTimeout(),
+                logsDriver = interruptedAppending { it.termSeq == 1L },
+            ).use { node ->
+                awaitLeadership(node, expected = true)
+                sourceLog.appendMessage(SourceMessage.FlushBlock(null))
+                awaitLeadership(node, expected = false)
+
+                node.logProc.awaitNoGarbage()
+            }
+        }
+    }
 }
