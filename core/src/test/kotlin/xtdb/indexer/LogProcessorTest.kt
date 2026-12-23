@@ -824,6 +824,117 @@ class LogProcessorTest {
     }
 
     @Test
+    fun `a record read after an interrupt ended the term is applied by the follower`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            TestNode(
+                sourceLog, replicaLog, electionDriver = noElectionTimeout(),
+                logsDriver = interruptedAppending { it.termSeq == 1L },
+            ).use { node ->
+                awaitLeadership(node, expected = true)
+                sourceLog.appendMessage(SourceMessage.FlushBlock(null))
+                awaitLeadership(node, expected = false)
+
+                val next = replicaLog.appendMessage(tx(1, termId = 1, termSeq = 1))
+                awaitReplicaMsg(node, next.msgId)
+
+                assertEquals(1L, node.watchers.latestTxId)
+                assertNull(node.watchers.exception)
+            }
+        }
+    }
+
+    @Test
+    fun `a record an interrupt stopped the term applying is applied by the follower`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            TestNode(
+                sourceLog, replicaLog, electionDriver = noElectionTimeout(),
+                logsDriver = interruptedAppending { it is ReplicaMessage.BlockUploaded },
+            ).use { node ->
+                awaitLeadership(node, expected = true)
+
+                // The term reads its own boundary back, and is interrupted announcing the block it produces from it.
+                val flush = sourceLog.appendMessage(SourceMessage.FlushBlock(-1))
+                awaitLeadership(node, expected = false)
+
+                val upload = replicaLog.appendMessage(
+                    ReplicaMessage.BlockUploaded(Storage.VERSION, 0, 0, flush.msgId, emptyList(), termId = 1, termSeq = 2)
+                )
+                awaitReplicaMsg(node, upload.msgId)
+
+                assertEquals(
+                    0L, node.partitionState.tableCatalog.snap().blockIdx,
+                    "the follower opened the block on the record handed to it, and closed it on the upload"
+                )
+                assertNull(node.watchers.exception)
+            }
+        }
+    }
+
+    @Test
+    fun `a record that neither a term nor the follower replacing it can apply stops the reader`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            val readerFailure = CompletableDeferred<Throwable>()
+            val scope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e -> readerFailure.complete(e) })
+
+            TestNode(sourceLog, replicaLog, electionDriver = noElectionTimeout(), scope = scope).use { node ->
+                awaitLeadership(node, expected = true)
+
+                val unapplicable = replicaLog.appendMessage(tx(1, termId = 1, termSeq = 1))
+
+                withContext(Dispatchers.Default) {
+                    withTimeout(5_000) { readerFailure.await() }
+                }
+
+                assertFalse(node.logProc.isLeader)
+                assertEquals(unapplicable.msgId, node.watchers.exception?.msgId)
+                assertTrue(node.logProc.latestReplicaMsgId < unapplicable.msgId, "the reader never got past the record")
+            }
+        }
+    }
+
+    @Test
+    fun `a node whose term ended by itself claims again on a quiet read of its own`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            val leaderPolling = CompletableDeferred<Unit>()
+            val termOver = CompletableDeferred<Unit>()
+            val quietReadsBeforeClaim = CompletableDeferred<Int>()
+            var reads = 0
+            var quietReads = 0
+
+            val quiet = PolledThrough(replicaLog) { tail, timeout ->
+                if (reads++ == 0) tail.poll(timeout)
+                else {
+                    leaderPolling.complete(Unit)
+                    termOver.await()
+                    tail.poll(KDuration.ZERO).also { if (it.isEmpty()) quietReads++ }
+                }
+            }
+
+            TestNode(
+                sourceLog, quiet, electionDriver = noElectionTimeout(),
+                logsDriver = { inner ->
+                    object : LogProcessor.LogsDriver by inner {
+                        override suspend fun enqueueToReplica(msg: ReplicaMessage): Deferred<Log.MessageMetadata> {
+                            if (msg.termId == 2L && msg.termSeq == 0L) quietReadsBeforeClaim.complete(quietReads)
+                            if (msg.termId == 1L && msg.termSeq == 1L) throw InterruptedException()
+                            return inner.enqueueToReplica(msg)
+                        }
+                    }
+                },
+            ).use { node ->
+                awaitLeadership(node, expected = true)
+                leaderPolling.await()
+                sourceLog.appendMessage(SourceMessage.FlushBlock(null))
+                awaitLeadership(node, expected = false)
+                termOver.complete(Unit)
+
+                assertTrue(quietReadsBeforeClaim.await() > 1, "the read that found the term over was the leader's")
+                awaitLeadership(node, expected = true)
+            }
+        }
+    }
+
+    @Test
     fun `a leader whose replica read fails stops leading`() = runTest {
         withFreshLogs { sourceLog, replicaLog ->
             val unreadableTerm = 2L
