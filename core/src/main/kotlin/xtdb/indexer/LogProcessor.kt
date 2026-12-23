@@ -217,13 +217,6 @@ class LogProcessor(
         partitionState.tableCatalog.snap().boundaryReplicaMsgId ?: -1
         private set
 
-    private class Following(val proc: FollowerLogProcessor) : AutoCloseable {
-        /** Set while a claim of ours is in flight, cleared when we read it back. */
-        var claimMsgId: MessageId? = null
-
-        override fun close() = proc.close()
-    }
-
     private suspend fun tailReplica() {
         try {
             replicaLog.withTail(latestReplicaMsgId) { tail ->
@@ -242,38 +235,36 @@ class LogProcessor(
         }
     }
 
-    private suspend fun claimLeadership(following: Following) {
-        if (readOnly) return
-        if (following.claimMsgId != null) return
+    private suspend fun claimLeadership(): MessageId? {
+        if (readOnly) return null
 
         val termId = highestTermSeen + 1
 
-        try {
-            following.claimMsgId = logsDriver.appendToReplica(NoOp(termId = termId, termSeq = 0)).msgId
+        return try {
+            logsDriver.appendToReplica(NoOp(termId = termId, termSeq = 0)).msgId
+                .also { LOG.debug("[$dbName] claiming leadership at term $termId") }
         } catch (e: Throwable) {
             if (e.isShutdownSignal) throw e
 
             // Not reported: a replica log refusing writes would otherwise fail every follower at once, none of which was leading.
             LOG.warn(e, "[$dbName] could not append a leadership claim — still following")
-            return
+            null
         }
-
-        LOG.debug("[$dbName] claiming leadership at term $termId")
     }
 
     private class WonTerm(val termId: Long, val pendingBlock: PendingBlock?)
 
-    private suspend fun follow(records: ReplicaLogCursor, following: Following): WonTerm {
-        following.use {
+    private suspend fun follow(records: ReplicaLogCursor, follower: FollowerLogProcessor): WonTerm {
+        follower.use {
             // Rather than waiting for an empty read: with no term, or a voided one, there is no incumbent to wait out.
-            if (highestTermSeen == 0L || nextTermSeq == VOIDED) claimLeadership(following)
+            var claimMsgId = if (highestTermSeen == 0L || nextTermSeq == VOIDED) claimLeadership() else null
 
             while (true) {
                 val polled = records.next()
                 currentCoroutineContext().ensureActive()
 
                 if (polled == null) {
-                    claimLeadership(following)
+                    claimMsgId = claimMsgId ?: claimLeadership()
                     continue
                 }
 
@@ -285,23 +276,23 @@ class LogProcessor(
 
                 when (admit(record)) {
                     Verdict.FENCED, Verdict.DISCARDED -> Unit
-                    Verdict.VOIDED -> claimLeadership(following)
-                    Verdict.APPLY -> applyRecord(following, record)
+                    Verdict.VOIDED -> claimMsgId = claimMsgId ?: claimLeadership()
+                    Verdict.APPLY -> applyRecord(follower, record)
                 }
 
                 latestReplicaMsgId = record.msgId
 
-                if (record.msgId == following.claimMsgId) {
-                    if (msgTerm > seenBefore) return WonTerm(msgTerm, following.proc.pendingBlock)
+                if (record.msgId == claimMsgId) {
+                    if (msgTerm > seenBefore) return WonTerm(msgTerm, follower.pendingBlock)
 
                     LOG.debug("[$dbName] claim at ${record.msgId} conferred nothing — still following")
-                    following.claimMsgId = null
+                    claimMsgId = null
                 }
             }
         }
     }
 
-    private suspend fun lead(records: ReplicaLogCursor, won: WonTerm): Following {
+    private suspend fun lead(records: ReplicaLogCursor, won: WonTerm): FollowerLogProcessor {
         LOG.info("[$dbName] claim at term ${won.termId} conferred leadership")
 
         val leader =
@@ -398,9 +389,9 @@ class LogProcessor(
         }
     }
 
-    private fun applyRecord(following: Following, record: Log.Record<ReplicaMessage>) {
+    private fun applyRecord(follower: FollowerLogProcessor, record: Log.Record<ReplicaMessage>) {
         try {
-            following.proc.handleRecord(record)
+            follower.handleRecord(record)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -412,7 +403,7 @@ class LogProcessor(
         }
     }
 
-    private fun openFollower(pendingBlock: PendingBlock? = null): Following {
+    private fun openFollower(pendingBlock: PendingBlock? = null): FollowerLogProcessor {
         LOG.info {
             buildString {
                 append("[$dbName] starting follower: ")
@@ -422,14 +413,12 @@ class LogProcessor(
             }
         }
 
-        val proc = FollowerLogProcessor(
+        return FollowerLogProcessor(
             allocator, partitionStorage.bufferPool, partitionState, dbName, compactor, watchers,
             dbCatalog, pendingBlock,
             hasExternalSource = hasExternalSource,
             meterRegistry = base.meterRegistry,
         )
-
-        return Following(proc)
     }
 
     /** Volatile: written by the live term's coroutine, but the `xtdb.log.leader` gauge reads it from the metrics thread. */
