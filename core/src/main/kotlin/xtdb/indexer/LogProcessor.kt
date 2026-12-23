@@ -439,36 +439,7 @@ class LogProcessor(
             following.close()
             pendingBlock = following.proc.pendingBlock
 
-            val replicaAppender = ReplicaLogAppender(logsDriver, termId, electionDriver)
-
-            val blockCutter =
-                BlockCutter(
-                    partitionStorage, partitionState, dbName, termId, replicaAppender,
-                    compactor, dbCatalog, base.meterRegistry, lastBlockUploadEpochSeconds, scope,
-                    ioDispatcher
-                )
-
-            // Closed on the way out because it is not in `state` yet, so nothing else can reach it to close it.
-            // Its resolver holds a child allocator that would otherwise refuse the database's own close for the rest of the node's life.
-            val proc = LeaderLogProcessor(
-                allocator, base, partitionStorage, crashLogger, partitionState, dbName, logsDriver,
-                blockCutter, watchers,
-                replicaAppender,
-                externalSource,
-                skipTxs, dbCatalog,
-                leaderTerm = termId,
-                flushTimeout = flushTimeout,
-                ioDispatcher = ioDispatcher,
-            ).closeOnCatch { proc ->
-                pendingBlock?.let { pending ->
-                    LOG.debug("[${dbName}] transition: producing pending block b${pending.blockIdx} with ${pending.bufferedRecords.size} held records")
-
-                    // Closed only once the term reads this upload back, so a failure in between hands the block to a re-opened follower that closes it on the same message.
-                    blockCutter.upload(pending)
-                }
-                proc
-            }
-
+            val proc = openLeader(termId, pendingBlock)
             val resumeAfterMsgId = watchers.latestSourceMsgId
 
             // Unbuffered: the reader waits on each record's own handle, so a buffer would only let it read ahead of a term about to end.
@@ -494,6 +465,38 @@ class LogProcessor(
 
             // Reported, not rethrown: unwinding the reader would leave the follower just re-opened reading nothing.
             LOG.error(e) { "[$dbName] promotion failed — still following" }
+        }
+    }
+
+    private suspend fun openLeader(termId: Long, pendingBlock: PendingBlock?): LeaderLogProcessor {
+        val replicaAppender = ReplicaLogAppender(logsDriver, termId, electionDriver)
+
+        val blockCutter =
+            BlockCutter(
+                partitionStorage, partitionState, dbName, termId, replicaAppender,
+                compactor, dbCatalog, base.meterRegistry, lastBlockUploadEpochSeconds, scope,
+                ioDispatcher
+            )
+
+        // Closed on the way out because it has not been returned yet, so nothing else can reach it to close it.
+        // Its resolver holds a child allocator that would otherwise refuse the database's own close for the rest of the node's life.
+        return LeaderLogProcessor(
+            allocator, base, partitionStorage, crashLogger, partitionState, dbName, logsDriver,
+            blockCutter, watchers,
+            replicaAppender,
+            externalSource,
+            skipTxs, dbCatalog,
+            leaderTerm = termId,
+            flushTimeout = flushTimeout,
+            ioDispatcher = ioDispatcher,
+        ).closeOnCatch { proc ->
+            pendingBlock?.let { pending ->
+                LOG.debug("[${dbName}] transition: producing pending block b${pending.blockIdx} with ${pending.bufferedRecords.size} held records")
+
+                // Closed only once the term reads this upload back, so a failure in between hands the block to a re-opened follower that closes it on the same message.
+                blockCutter.upload(pending)
+            }
+            proc
         }
     }
 
