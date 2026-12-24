@@ -53,6 +53,8 @@ module "xtdb_azure_bench" {
   ## Application Pool Config
   aks_application_pool_vm_size            = "Standard_F4amds_v7"
   aks_application_pool_cpu_manager_policy = "static"
+  # AKS's movable system pods outrank a benchmark, and evict it if they land here without room
+  aks_application_pool_node_taints        = ["xtdb-bench=true:NoSchedule"]
   aks_application_pool_node_max_count     = 4
   aks_application_pool_node_min_count     = 0
   aks_application_pool_availability_zones = ["1", "2", "3"]

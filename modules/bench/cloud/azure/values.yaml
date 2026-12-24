@@ -11,6 +11,10 @@ providerConfig:
     azure.workload.identity/client-id: "<user_assigned_managed_identity_client_id>"
   nodeSelector:
     node_pool: xtdbpool
+  tolerations:
+    - key: xtdb-bench
+      operator: Exists
+      effect: NoSchedule
   # We mount and use the below YAML for configuring the XTDB nodes and their modules.
   # The !Env values are set by Environment Variables
   # See the XTDB configuration documentation for options: https://docs.xtdb.com/ops/config.html
@@ -45,6 +49,10 @@ providerConfig:
       port: 8080
 
 kafka:
+  # Leaves room on the system node for AKS's own pods, which would otherwise evict Kafka
+  resources:
+    requests:
+      cpu: "250m"
   controller:
     nodeSelector:
       node_pool: xtdbpool

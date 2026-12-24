@@ -95,6 +95,7 @@ providerConfig:
   podLabels: {}
   serviceAccountAnnotations: {}
   nodeSelector: {}
+  tolerations: []
   nodeConfig:
 
 image:
