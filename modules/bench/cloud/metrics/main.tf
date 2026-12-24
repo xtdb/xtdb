@@ -434,7 +434,7 @@ resource "azapi_resource" "bench_anomaly" {
                       ContainerLog
                       | where LogEntry startswith "{" and LogEntry has "benchmark"
                       | extend log = parse_json(LogEntry)
-                      | where isnotnull(log.benchmark) and log.stage != "init"
+                      | where isnotnull(log.benchmark) and log.stage != "init"${var.anomaly_baseline_since == null ? "" : " and TimeGenerated >= datetime(${var.anomaly_baseline_since})"}
                       | extend benchmark = tostring(log.benchmark),
                                metric_value = todouble(log[${each.value.metric_path}]),
                                run_id = coalesce(tostring(log['github-run-id']), "n/a"),
@@ -450,8 +450,8 @@ resource "azapi_resource" "bench_anomaly" {
                       | where TimeGenerated < latestTime
                       | order by TimeGenerated desc
                       | top N by TimeGenerated desc
-                      | summarize baseline_mean = avg(metric_value), baseline_std = stdev(metric_value)
-                      | where isnotnull(baseline_std) and baseline_std > 0
+                      | summarize baseline_mean = avg(metric_value), baseline_std = stdev(metric_value), baseline_runs = count()
+                      | where baseline_runs >= ${var.anomaly_min_baseline_n} and isnotnull(baseline_std) and baseline_std > 0
                       | extend k = 1;
                   let latestWithBaseline =
                       latestRuns

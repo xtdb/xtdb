@@ -56,6 +56,10 @@ Each benchmark has its own set of variables:
 - `anomaly_schedule_timezone` — timezone for schedule
 - `anomaly_timespan` — ISO8601 timespan for the Logs Query API (e.g., `P30D`)
 - `anomaly_baseline_n` — number of prior runs to compute baseline
+- `anomaly_min_baseline_n` — minimum number of baseline runs before an anomaly can be reported
+- `anomaly_baseline_since` — ignore runs before this time (ISO8601).
+  Set it to when a change such as new hardware made earlier runs incomparable: each alert then stays silent until it has `anomaly_confirm_window` + `anomaly_min_baseline_n` newer runs.
+  Dashboards still show the earlier runs.
 - `anomaly_sigma` — sigma multiplier for thresholding (e.g., `2` for ±2σ)
 - `anomaly_new_normal_relative_threshold` — threshold for suppressing "new normal" alerts
 

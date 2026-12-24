@@ -117,6 +117,18 @@ variable "anomaly_baseline_n" {
   default     = 30
 }
 
+variable "anomaly_baseline_since" {
+  description = "Ignore runs before this time (ISO8601, e.g. 2027-01-04T00:00:00Z) when detecting anomalies. Set it when a change such as new hardware makes earlier runs incomparable. Null considers every run in anomaly_timespan."
+  type        = string
+  default     = null
+}
+
+variable "anomaly_min_baseline_n" {
+  description = "Minimum number of baseline runs, not counting the confirmation window, before an anomaly can be reported"
+  type        = number
+  default     = 5
+}
+
 variable "anomaly_sigma" {
   description = "Sigma multiplier for the stddev-based threshold (e.g., 2.0 for 2σ)"
   type        = number

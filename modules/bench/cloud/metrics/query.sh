@@ -102,6 +102,8 @@ get_var() {
 # Get variables with defaults from variables.tf
 ANOMALY_BASELINE_N=$(get_var "anomaly_baseline_n" "30")
 ANOMALY_BASELINE_N_TIMES_20=$((ANOMALY_BASELINE_N * 20))
+ANOMALY_MIN_BASELINE_N=$(get_var "anomaly_min_baseline_n" "5")
+ANOMALY_BASELINE_SINCE=$(get_var "anomaly_baseline_since" "")
 ANOMALY_SIGMA=$(get_var "anomaly_sigma" "2")
 ANOMALY_CONFIRM_WINDOW=$(get_var "anomaly_confirm_window" "3")
 ANOMALY_CONFIRM_THRESHOLD=$(get_var "anomaly_confirm_threshold" "2")
@@ -287,11 +289,19 @@ render_query() {
     METRIC_EXTEND="| extend ${METRIC_NAME} = duration_ms"
   fi
 
+  # Pre-compute the Terraform ternary: ${var.anomaly_baseline_since == null ? "" : "..."}
+  local BASELINE_SINCE_CLAUSE=""
+  if [[ -n "$ANOMALY_BASELINE_SINCE" ]]; then
+    BASELINE_SINCE_CLAUSE=" and TimeGenerated >= datetime(${ANOMALY_BASELINE_SINCE})"
+  fi
+
   echo "$QUERY_TEMPLATE" | \
     sed "s/^.\{${MIN_INDENT}\}//" | \
     sed "s/\${var.anomaly_baseline_n}/${ANOMALY_BASELINE_N}/g" | \
     sed "s/\${var.anomaly_baseline_n \* 20}/${ANOMALY_BASELINE_N_TIMES_20}/g" | \
     sed "s/\${var.tpch_anomaly_scale_factor}/${TPCH_ANOMALY_SCALE_FACTOR}/g" | \
+    sed "s/\${var.anomaly_min_baseline_n}/${ANOMALY_MIN_BASELINE_N}/g" | \
+    sed "s/\${var.anomaly_baseline_since == null .*)\"}/${BASELINE_SINCE_CLAUSE}/" | \
     sed "s/\${var.anomaly_sigma}/${ANOMALY_SIGMA}/g" | \
     sed "s/\${var.anomaly_confirm_window}/${ANOMALY_CONFIRM_WINDOW}/g" | \
     sed "s/\${var.anomaly_confirm_threshold}/${ANOMALY_CONFIRM_THRESHOLD}/g" | \
