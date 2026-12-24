@@ -689,14 +689,15 @@
       (when (and grouped? (seq pushed))
         (->select stay [:group-by group-by-opts (->select pushed relation)])))))
 
+(def ^:private joins-emitting-only-lhs-rows
+  #{:cross-join :join :semi-join :anti-join :left-outer-join :single-join :mark-join})
+
 (defn- push-selection-down-past-join [push-correlated? z]
   (r/zmatch z
     [:select opts
      [join-op join-map lhs rhs]]
     ;;=>
-    (when (contains?
-            #{:cross-join :join :semi-join :anti-join :left-outer-join :single-join :mark-join} ;TODO full-outer-join
-            join-op)
+    (when (contains? joins-emitting-only-lhs-rows join-op)
       (let [{:keys [conjuncts]} opts
             {lhs-conjuncts :lhs, rhs-conjuncts :rhs, stay :stay}
             (group-by (fn [predicate]
