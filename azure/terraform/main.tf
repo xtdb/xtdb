@@ -103,6 +103,7 @@ module "aks" {
         # The azurerm provider sends false when this is unset, which stops the kubelet enforcing CPU limits
         cpu_cfs_quota_enabled = true
       }
+      node_taints = var.aks_application_pool_node_taints
       node_labels = {
         "node_pool" = "xtdbpool"
       }

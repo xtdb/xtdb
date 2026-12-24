@@ -112,6 +112,12 @@ variable "aks_application_pool_cpu_manager_policy" {
   default     = null
 }
 
+variable "aks_application_pool_node_taints" {
+  description = "Taints for the XTDB AKS application node pool, e.g. [\"xtdb=true:NoSchedule\"]. Pods without a matching toleration, XTDB's own included, aren't scheduled there. Null leaves the pool untainted."
+  type        = list(string)
+  default     = null
+}
+
 variable "create_log_analytics_workspace" {
   description = "Whether to provision a new Log Analytics workspace for the AKS cluster."
   type        = bool
