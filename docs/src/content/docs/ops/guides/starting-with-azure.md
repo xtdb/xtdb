@@ -83,7 +83,7 @@ The sample Terraform directory sets up a few distinct parts of the infrastructur
     - Configured with associated resources using the [**Azure/avm-res-storage-storageaccount**](https://registry.terraform.io/modules/Azure/avm-res-storage-storageaccount/azurerm/latest) Terraform module.
     - Adds required permissions to the User Assigned Managed Identity.
 - **AKS Cluster**
-    - Configured with associated resources using the [**Azure/aks**](https://registry.terraform.io/modules/Azure/aks/azurerm/latest) Terraform module.
+    - Configured with associated resources using the [**Azure/aks**](https://github.com/Azure/terraform-azurerm-aks) Terraform module.
 
 :::note
 The above infrastructure is designed for creating a simple starting point for running XTDB on Azure & Kubernetes.

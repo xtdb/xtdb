@@ -54,14 +54,14 @@ module "xtdb_storage" {
 
 # Sets up an AKS cluster to be used by XTDB
 # For more configuration options, see:
-# https://registry.terraform.io/modules/Azure/aks/azurerm/latest
+# https://github.com/Azure/terraform-azurerm-aks/tree/9.3.0
 module "aks" {
   depends_on = [
     azurerm_resource_group.xtdb_infra,
     azurerm_user_assigned_identity.xtdb_infra
   ]
-  source  = "Azure/aks/azurerm"
-  version = "9.3.0"
+  # The commit tagged 9.3.0: the Terraform registry no longer serves Azure/aks/azurerm
+  source = "git::https://github.com/Azure/terraform-azurerm-aks.git?ref=778b76529f7e94e3754269ba25782453b7305bbe"
 
   # Resource group settings
   location            = azurerm_resource_group.xtdb_infra.location
