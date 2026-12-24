@@ -68,7 +68,7 @@ internal abstract class LeaderTermTest {
     // and freed before `allocator` closes.
     private val leadersToClose = mutableListOf<AutoCloseable>()
 
-    // Closed after the leaders, as `DatabasePartition.close` closes the log processor before the partition
+    // Closed after the leaders, as the log processor frees each term before `DatabasePartition.close` closes the partition
     // state: a resolver holds staged live tables whose buffers belong to the live index, so the index has
     // to outlive the term that wrote into it. A subclass `@AfterEach` would run first and invert that.
     private val afterTerm = mutableListOf<AutoCloseable>()
@@ -158,7 +158,7 @@ internal abstract class LeaderTermTest {
             leadersToClose += it
             val replicaMsgs = Channel<ReplicaApply>()
 
-            // A sibling of the term, as `cutOverToLeader` launches it: a term that ends hands its cause
+            // A sibling of the term: a term that ends hands its cause
             // to the source through the task channel, which a source cancelled with the term never reads.
             launch { proc.extSrcProc?.run() }
 
@@ -172,8 +172,6 @@ internal abstract class LeaderTermTest {
                 try {
                     proc.runTerm(replicaMsgs, afterSourceMessageId = -1)
                 } catch (t: Throwable) {
-                    // Reporting a term's failure belongs to whoever started it, not to the term — see
-                    // LogProcessor.cutOverToLeader.
                     if (!t.isShutdownSignal) watchers.notifyError(t)
                 } finally {
                     reader.cancel()
