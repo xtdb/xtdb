@@ -92,6 +92,30 @@
                                     SELECT COUNT(*) FROM cte) AS c
                             FROM x ORDER BY x._id"))))
 
+(t/deftest correlated-filter-on-a-left-joins-right-input-keeps-unmatched-left-rows-6643
+  (xt/execute-tx tu/*node* ["INSERT INTO x RECORDS {_id: 1, q: 1}"
+                            "INSERT INTO t RECORDS {_id: 1, b: 10}"
+                            "INSERT INTO u RECORDS {_id: 1, a: 2, b: 10}"])
+
+  (t/is (= [{:xt/id 1}]
+           (xt/q tu/*node* "SELECT x._id FROM x
+                            WHERE EXISTS (SELECT t.b
+                                          FROM t
+                                          LEFT JOIN (SELECT u.a, u.b FROM u WHERE u.a = x.q) AS uu
+                                          ON TRUE)"))))
+
+(t/deftest correlated-filter-on-a-left-joins-right-input-keeps-unmatched-left-rows-when-on-reads-both-inputs
+  (xt/execute-tx tu/*node* ["INSERT INTO x RECORDS {_id: 1, q: 1}"
+                            "INSERT INTO t RECORDS {_id: 1, b: 10}"
+                            "INSERT INTO u RECORDS {_id: 1, a: 2, b: 10}"])
+
+  (t/is (= [{:xt/id 1}]
+           (xt/q tu/*node* "SELECT x._id FROM x
+                            WHERE EXISTS (SELECT t.b
+                                          FROM t
+                                          LEFT JOIN (SELECT u.a, u.b FROM u WHERE u.a = x.q) AS uu
+                                          ON uu.b = t.b)"))))
+
 (t/deftest not-in-stays-unknown-against-a-null-the-where-keeps
   (xt/execute-tx tu/*node* ["INSERT INTO x RECORDS {_id: 1, v: 5, q: 1}"
                             "INSERT INTO t RECORDS {_id: 1, z: NULL, p: 1}, {_id: 2, z: 6, p: 1}"])

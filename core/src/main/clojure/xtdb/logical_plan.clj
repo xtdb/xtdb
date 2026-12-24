@@ -893,12 +893,6 @@
       (when (seq pulled)
         (->select pulled [:join join-opts lhs (->select stay rhs)])))
 
-    [:left-outer-join join-opts lhs [:select opts rhs]] ;;TODO full-outer-join but also is this correct for LOJ
-    ;;=>
-    (let [[pulled stay] (split-conjuncts correlated? (:conjuncts opts))]
-      (when (seq pulled)
-        (->select pulled [:left-outer-join join-opts lhs (->select stay rhs)])))
-
     [:rename rename-opts
      [:select select-opts
       relation]]
