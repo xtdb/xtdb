@@ -689,14 +689,18 @@
       (when (and grouped? (seq pushed))
         (->select stay [:group-by group-by-opts (->select pushed relation)])))))
 
+(def ^:private joins-emitting-only-lhs-rows
+  #{:cross-join :join :semi-join :anti-join :left-outer-join :single-join :mark-join})
+
+(def ^:private ops-emitting-only-lhs-rows
+  (into joins-emitting-only-lhs-rows #{:apply :intersect :difference}))
+
 (defn- push-selection-down-past-join [push-correlated? z]
   (r/zmatch z
     [:select opts
      [join-op join-map lhs rhs]]
     ;;=>
-    (when (contains?
-            #{:cross-join :join :semi-join :anti-join :left-outer-join :single-join :mark-join} ;TODO full-outer-join
-            join-op)
+    (when (contains? joins-emitting-only-lhs-rows join-op)
       (let [{:keys [conjuncts]} opts
             {lhs-conjuncts :lhs, rhs-conjuncts :rhs, stay :stay}
             (group-by (fn [predicate]
@@ -876,23 +880,18 @@
       (when (seq pulled)
         (->select pulled [:cross-join {} lhs (->select stay rhs)])))
 
-    [join-op join-map [:select opts lhs] rhs]
+    [op op-opts [:select opts lhs] rhs]
     ;;=>
-    (let [[pulled stay] (split-conjuncts correlated? (:conjuncts opts))]
-      (when (seq pulled)
-        (->select pulled [join-op join-map (->select stay lhs) rhs])))
+    (when (contains? ops-emitting-only-lhs-rows op)
+      (let [[pulled stay] (split-conjuncts correlated? (:conjuncts opts))]
+        (when (seq pulled)
+          (->select pulled [op op-opts (->select stay lhs) rhs]))))
 
     [:join join-opts lhs [:select opts rhs]]
     ;;=>
     (let [[pulled stay] (split-conjuncts correlated? (:conjuncts opts))]
       (when (seq pulled)
         (->select pulled [:join join-opts lhs (->select stay rhs)])))
-
-    [:left-outer-join join-opts lhs [:select opts rhs]] ;;TODO full-outer-join but also is this correct for LOJ
-    ;;=>
-    (let [[pulled stay] (split-conjuncts correlated? (:conjuncts opts))]
-      (when (seq pulled)
-        (->select pulled [:left-outer-join join-opts lhs (->select stay rhs)])))
 
     [:rename rename-opts
      [:select select-opts

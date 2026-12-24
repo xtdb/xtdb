@@ -66,3 +66,43 @@
 (t/deftest exists-in-a-projection-keeps-its-mark-join
   (let [ops (plan-ops "SELECT EXISTS (SELECT 1 FROM y WHERE y.z = x.y) AS e FROM x")]
     (t/is (not (contains? ops :semi-join)))))
+
+(t/deftest exists-decorrelates-around-a-nested-scalar-subquery
+  (xt/execute-tx tu/*node* ["INSERT INTO x RECORDS {_id: 1, q: 1}, {_id: 2, q: 2}"
+                            "INSERT INTO u RECORDS {_id: 1, a: 1, k: 7}"
+                            "INSERT INTO t RECORDS {_id: 1, b: 1, k: 7}"])
+
+  (let [sql "SELECT x._id FROM x
+             WHERE EXISTS (SELECT (SELECT t.b FROM t WHERE t.k = u.k) AS b
+                           FROM u WHERE u.a = x.q)"
+        ops (plan-ops sql {#xt/table x #{"_id" "q"}, #xt/table u #{"a" "k"}, #xt/table t #{"b" "k"}})]
+    (t/is (= [{:xt/id 1}] (xt/q tu/*node* sql)))
+    (t/is (contains? ops :semi-join))))
+
+(t/deftest exists-over-intersect-all-decorrelates
+  (xt/execute-tx tu/*node* ["INSERT INTO x RECORDS {_id: 1, q: 1}, {_id: 2, q: 2}"
+                            "INSERT INTO u RECORDS {_id: 1, a: 1, k: 7}"
+                            "INSERT INTO t RECORDS {_id: 1, b: 1, k: 7}"])
+
+  (let [sql "SELECT x._id FROM x
+             WHERE EXISTS (SELECT u.a FROM u WHERE u.a = x.q
+                           INTERSECT ALL
+                           SELECT t.b AS a FROM t)"
+        ops (plan-ops sql {#xt/table x #{"_id" "q"}, #xt/table u #{"a" "k"}, #xt/table t #{"b" "k"}})]
+    (t/is (= [{:xt/id 1}] (xt/q tu/*node* sql)))
+    (t/is (contains? ops :semi-join))
+    (t/is (not (contains? ops :apply)))))
+
+(t/deftest exists-over-except-all-decorrelates
+  (xt/execute-tx tu/*node* ["INSERT INTO x RECORDS {_id: 1, q: 1}, {_id: 2, q: 2}"
+                            "INSERT INTO u RECORDS {_id: 1, a: 1, k: 7}"
+                            "INSERT INTO t RECORDS {_id: 1, b: 10, k: 7}"])
+
+  (let [sql "SELECT x._id FROM x
+             WHERE EXISTS (SELECT u.a FROM u WHERE u.a = x.q
+                           EXCEPT ALL
+                           SELECT t.b AS a FROM t)"
+        ops (plan-ops sql {#xt/table x #{"_id" "q"}, #xt/table u #{"a" "k"}, #xt/table t #{"b" "k"}})]
+    (t/is (= [{:xt/id 1}] (xt/q tu/*node* sql)))
+    (t/is (contains? ops :semi-join))
+    (t/is (not (contains? ops :apply)))))
