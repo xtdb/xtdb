@@ -51,7 +51,8 @@ module "xtdb_azure_bench" {
   aks_system_pool_availability_zones = ["1", "2"]
 
   ## Application Pool Config
-  aks_application_pool_vm_size            = "Standard_D4pds_v6"
+  aks_application_pool_vm_size            = "Standard_F4amds_v7"
+  aks_application_pool_cpu_manager_policy = "static"
   aks_application_pool_node_max_count     = 4
   aks_application_pool_node_min_count     = 0
   aks_application_pool_availability_zones = ["1", "2", "3"]

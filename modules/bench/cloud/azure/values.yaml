@@ -49,3 +49,22 @@ kafka:
     nodeSelector:
       node_pool: xtdbpool
 
+xtdbConfig:
+  jdkOptions: "-Xmx10g -Xms10g -XX:MaxDirectMemorySize=10g -XX:MaxMetaspaceSize=500m --enable-native-access=ALL-UNNAMED -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/dumps -XX:+ExitOnOutOfMemoryError"
+
+# The kubelet only pins CPUs for a pod whose every container, init containers included, has requests equal to limits, and a whole number of CPUs here
+resources:
+  limits:
+    cpu: "3"
+    memory: "26Gi"
+  requests:
+    cpu: "3"
+    memory: "26Gi"
+
+dumpUpload:
+  # A full heap dump is about the size of -Xmx, and the pod is evicted if it outgrows this
+  volumeSizeLimit: "15Gi"
+  resources:
+    requests:
+      memory: "768Mi"
+      cpu: "200m"
