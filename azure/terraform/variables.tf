@@ -106,6 +106,12 @@ variable "aks_application_pool_os_disk_size_gb" {
   default     = 220
 }
 
+variable "aks_application_pool_cpu_manager_policy" {
+  description = "Kubelet CPU manager policy for the XTDB AKS application node pool ('none' or 'static'). Null leaves the AKS default. Changing it replaces the pool."
+  type        = string
+  default     = null
+}
+
 variable "create_log_analytics_workspace" {
   description = "Whether to provision a new Log Analytics workspace for the AKS cluster."
   type        = bool

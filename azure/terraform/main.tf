@@ -98,6 +98,11 @@ module "aks" {
       os_disk_type        = var.aks_application_pool_os_disk_type
       os_disk_size_gb     = var.aks_application_pool_os_disk_size_gb
       enable_auto_scaling = true
+      kubelet_config = var.aks_application_pool_cpu_manager_policy == null ? null : {
+        cpu_manager_policy = var.aks_application_pool_cpu_manager_policy
+        # The azurerm provider sends false when this is unset, which stops the kubelet enforcing CPU limits
+        cpu_cfs_quota_enabled = true
+      }
       node_labels = {
         "node_pool" = "xtdbpool"
       }
