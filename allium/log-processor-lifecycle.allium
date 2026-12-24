@@ -461,7 +461,8 @@ rule ClaimConferredLeadership {
     requires: term > processor.highest_term_read
 
     ensures:
-        -- Stop the follower first: it goes on acting on records until it stops, and one of them may be the confirmation that closes its block.
+        -- Stop the follower first: a block in flight has one role to close it, and from here that is the incoming term.
+        -- The follower applies records on the log reader, which is also what runs this promotion, so it is never partway through one when it stops.
         FollowerStopped(follower_term: processor.follower_term)
 
         -- Produce any block an earlier leader left dangling: this leader writes its files and appends the confirmation, under its own term.
