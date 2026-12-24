@@ -25,6 +25,9 @@ spec:
         # consumers with out-of-range offsets (IngestionStoppedException).
         cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
     spec:
+      {{- with .Values.kafka.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
       containers:
         - name: kafka
           image: "{{ .Values.kafka.image.repository }}:{{ .Values.kafka.image.tag }}"

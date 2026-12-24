@@ -49,7 +49,8 @@ providerConfig:
       port: 8080
 
 kafka:
-  # Leaves room on the system node for AKS's own pods, which would otherwise evict Kafka
+  # metrics-server is replaced whenever the node count changes enough, and evicts Kafka from the system node if Kafka ranks below it
+  priorityClassName: system-node-critical
   resources:
     requests:
       cpu: "250m"
