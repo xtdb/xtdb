@@ -692,6 +692,9 @@
 (def ^:private joins-emitting-only-lhs-rows
   #{:cross-join :join :semi-join :anti-join :left-outer-join :single-join :mark-join})
 
+(def ^:private ops-emitting-only-lhs-rows
+  (into joins-emitting-only-lhs-rows #{:apply :intersect :difference}))
+
 (defn- push-selection-down-past-join [push-correlated? z]
   (r/zmatch z
     [:select opts
@@ -877,11 +880,12 @@
       (when (seq pulled)
         (->select pulled [:cross-join {} lhs (->select stay rhs)])))
 
-    [join-op join-map [:select opts lhs] rhs]
+    [op op-opts [:select opts lhs] rhs]
     ;;=>
-    (let [[pulled stay] (split-conjuncts correlated? (:conjuncts opts))]
-      (when (seq pulled)
-        (->select pulled [join-op join-map (->select stay lhs) rhs])))
+    (when (contains? ops-emitting-only-lhs-rows op)
+      (let [[pulled stay] (split-conjuncts correlated? (:conjuncts opts))]
+        (when (seq pulled)
+          (->select pulled [op op-opts (->select stay lhs) rhs]))))
 
     [:join join-opts lhs [:select opts rhs]]
     ;;=>
