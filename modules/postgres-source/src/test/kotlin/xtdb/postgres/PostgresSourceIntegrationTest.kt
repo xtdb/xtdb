@@ -32,6 +32,7 @@ import xtdb.postgres.proto.PostgresSourceToken
 import org.postgresql.PGConnection
 import org.postgresql.PGProperty
 import org.postgresql.replication.LogSequenceNumber
+import org.postgresql.util.PSQLException
 import org.testcontainers.containers.Network
 import org.testcontainers.kafka.ConfluentKafkaContainer
 import org.testcontainers.lifecycle.Startables
@@ -39,6 +40,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer
 import xtdb.XtdbInternal
 import xtdb.api.Xtdb
 import xtdb.api.error.Conflict
+import xtdb.api.error.Incorrect
 import xtdb.api.log.KafkaCluster
 import xtdb.time.Interval
 import java.math.BigDecimal
@@ -362,11 +364,16 @@ class PostgresSourceIntegrationTest {
     private fun sourceDriver(slotName: String, pubName: String): PostgresDriver =
         ResilientDriver(
             "cdc",
-            PgWireDriver(
-                "cdc", postgres.host, postgres.getMappedPort(5432), postgres.databaseName,
-                postgres.username, postgres.password, slotName, pubName, emptySet(), null,
-            ),
+            pgWireDriver(slotName, pubName),
             ReconnectPolicy(initialDelay = 100.milliseconds, maxDelay = 500.milliseconds),
+        )
+
+    private fun quoted(name: String) = "\"${name.replace("\"", "\"\"")}\""
+
+    private fun pgWireDriver(slotName: String, pubName: String) =
+        PgWireDriver(
+            "cdc", postgres.host, postgres.getMappedPort(5432), postgres.databaseName,
+            postgres.username, postgres.password, slotName, pubName, emptySet(), null,
         )
 
     private fun createSlot(slotName: String): Long =
@@ -998,6 +1005,124 @@ class PostgresSourceIntegrationTest {
             }
         } finally {
             runCatching { dedicatedPg.stop() }
+        }
+    }
+
+    @Test
+    fun `a published table is snapshotted whatever its name`() = runTest(timeout = 60.seconds) {
+        val pubName = "test_pub_${UUID.randomUUID().toString().replace("-", "_")}"
+        val schema = "schema\""
+        val tables = listOf("docs\" AS \"x", "x:y", "b\\c", "what?", "<table>", "it's")
+
+        pgExecute(
+            "CREATE SCHEMA ${quoted(schema)}",
+            "CREATE TABLE ${quoted(schema)}.docs (_id INT PRIMARY KEY, name TEXT)",
+            "INSERT INTO ${quoted(schema)}.docs (_id, name) VALUES (1, 'unpublished')",
+        )
+        tables.forEach { table ->
+            pgExecute(
+                "CREATE TABLE ${quoted(schema)}.${quoted(table)} (_id INT PRIMARY KEY, name TEXT)",
+                "INSERT INTO ${quoted(schema)}.${quoted(table)} (_id, name) VALUES (1, 'published')",
+            )
+        }
+        pgExecute("CREATE PUBLICATION $pubName FOR TABLE ${tables.joinToString { "${quoted(schema)}.${quoted(it)}" }}")
+
+        val slotName = "test_slot_${UUID.randomUUID().toString().replace("-", "_")}"
+
+        val puts = pgWireDriver(slotName, pubName).openSnapshot().use { it.batches().flatten().toList() }
+
+        assertEquals(
+            tables.map { RowOp.Put(schema, it, mapOf("_id" to 1, "name" to "published")) }.toSet(),
+            puts.toSet(),
+        )
+    }
+
+    private suspend fun assertSourceUsesSlot(configuredSlotName: String, slotName: String) {
+        val suffix = UUID.randomUUID().toString().replace("-", "_")
+        val pubName = "test_pub_$suffix"
+        val table = "pg_slot_name_$suffix"
+
+        pgExecute(
+            "CREATE TABLE $table (_id INT PRIMARY KEY, name TEXT)",
+            "INSERT INTO $table (_id, name) VALUES (1, 'Alice')",
+            "CREATE PUBLICATION $pubName FOR TABLE $table",
+        )
+
+        openNode("test-topic-${UUID.randomUUID()}").use { node ->
+            attachPostgresSource(node, slotName = "'$configuredSlotName'", publicationName = pubName)
+            awaitTxs(node, 2, db = "cdc")
+            assertEquals(true, pgSlotFailover(slotName))
+
+            pgExecute("INSERT INTO $table (_id, name) VALUES (2, 'Bob')")
+
+            eventually(30.seconds) {
+                assertEquals(
+                    setOf("Alice", "Bob"),
+                    xtQueryDb(node, "cdc", "SELECT name FROM public.$table").map { it["name"] }.toSet(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a mixed-case slot name reaches the slot Postgres folds it to`() = runTest(timeout = 60.seconds) {
+        val suffix = UUID.randomUUID().toString().replace("-", "_")
+        assertSourceUsesSlot("Test_Slot_$suffix", "test_slot_$suffix")
+    }
+
+    @Test
+    fun `a slot name in its own double quotes reaches the bare slot`() = runTest(timeout = 60.seconds) {
+        val slotName = "test_slot_${UUID.randomUUID().toString().replace("-", "_")}"
+        assertSourceUsesSlot("\"$slotName\"", slotName)
+    }
+
+    @Test
+    fun `a publication is snapshotted and streamed whatever its name`() = runTest(timeout = 60.seconds) {
+        val pubName = "Pub,it's \"quoted\" ${UUID.randomUUID()}"
+
+        pgExecute(
+            "CREATE TABLE IF NOT EXISTS pg_odd_pub (_id INT PRIMARY KEY, name TEXT)",
+            "INSERT INTO pg_odd_pub (_id, name) VALUES (1, 'Alice')",
+            "CREATE PUBLICATION ${quoted(pubName)} FOR TABLE pg_odd_pub",
+        )
+
+        openNode("test-topic-${UUID.randomUUID()}").use { node ->
+            attachPostgresSource(node, publicationName = "'${pubName.replace("'", "''")}'")
+            awaitTxs(node, 2, db = "cdc")
+
+            pgExecute("INSERT INTO pg_odd_pub (_id, name) VALUES (2, 'Bob')")
+
+            eventually(30.seconds) {
+                assertEquals(
+                    setOf("Alice", "Bob"),
+                    xtQueryDb(node, "cdc", "SELECT name FROM public.pg_odd_pub").map { it["name"] }.toSet(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a slot name can't change the replication commands`() = runTest(timeout = 60.seconds) {
+        val slotName = "test_slot_${UUID.randomUUID().toString().replace("-", "_")}"
+        val slotLsn = createSlot(slotName)
+
+        try {
+            listOf(
+                "$slotName TEMPORARY",
+                "\"$slotName\" TEMPORARY",
+                "\"$slotName\" TEMPORARY \"x\"",
+                "$slotName\"x",
+                "\"$slotName",
+                "$slotName\"",
+            ).forEach { hostile ->
+                val creation = assertThrows<Incorrect>(hostile) { pgWireDriver(hostile, "test_pub").openSnapshot().close() }
+                assertTrue(creation.message!!.contains("contains invalid character"), "create $hostile, got: ${creation.message}")
+
+                val start = runCatching { pgWireDriver(hostile, "test_pub").openStream(slotLsn).close() }.exceptionOrNull()
+                assertTrue(start is PSQLException && start.message!!.contains("does not exist"), "start $hostile, got: $start")
+            }
+        } finally {
+            eventually(10.seconds) { pgExecute("SELECT pg_drop_replication_slot('$slotName')") }
         }
     }
 

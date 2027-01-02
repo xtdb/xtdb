@@ -4,6 +4,11 @@ import kotlinx.coroutines.*
 import org.jdbi.v3.core.Handle
 import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.core.kotlin.KotlinPlugin
+import org.jdbi.v3.core.statement.ParsedSql
+import org.jdbi.v3.core.statement.SqlParser
+import org.jdbi.v3.core.statement.SqlStatement
+import org.jdbi.v3.core.statement.StatementContext
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel.REPEATABLE_READ
 import org.postgresql.PGConnection
 import org.postgresql.PGProperty
@@ -56,38 +61,54 @@ private const val SQLSTATE_DUPLICATE_OBJECT = "42710"
 
 private data class CreatedSlot(val consistentPoint: Long, val snapshotName: String)
 
+private val Connection.pg: PGConnection get() = unwrap(PGConnection::class.java)
+
+// Postgres folds an unquoted slot name to lower case, and rejects a quoted one that isn't already.
+// Attached sources can have a `slotName` that carries its own double quotes, from when it was sent as configured.
+private fun PGConnection.quoteSlotName(slotName: String): String =
+    escapeIdentifier(slotName.removeSurrounding("\"").lowercase())
+
+// Jdbi looks for parameters after it has rendered the template, and its own parsers can find one inside a quoted name.
+private object NoParamsSqlParser : SqlParser {
+    override fun parse(sql: String, ctx: StatementContext): ParsedSql = ParsedSql.builder().append(sql).build()
+    override fun nameParameter(rawName: String, ctx: StatementContext): String = rawName
+}
+
+private fun <S : SqlStatement<S>> S.defineQuoted(key: String, quote: PGConnection.() -> String): S =
+    setSqlParser(NoParamsSqlParser).define(key, handle.connection.pg.quote())
+
 private fun Connection.createLogicalSlot(slotName: String): CreatedSlot =
-    createStatement().use { stmt ->
-        val created =
-            try {
-                stmt.executeQuery("CREATE_REPLICATION_SLOT $slotName LOGICAL pgoutput (SNAPSHOT 'export', FAILOVER)")
-            } catch (e: PSQLException) {
-                val data = mapOf("slot-name" to slotName, "psql/state" to e.sqlState)
-
-                throw if (e.sqlState == SQLSTATE_DUPLICATE_OBJECT)
-                    Conflict(
-                        "Replication slot '$slotName' already exists: ${e.message}",
-                        "xtdb.postgres/slot-exists", data, e,
+    Jdbi.create(this).open().use { handle ->
+        try {
+            handle.createQuery("CREATE_REPLICATION_SLOT <slot> LOGICAL pgoutput (SNAPSHOT 'export', FAILOVER)")
+                .defineQuoted("slot") { quoteSlotName(slotName) }
+                .map { rs, _ ->
+                    CreatedSlot(
+                        consistentPoint = LogSequenceNumber.valueOf(rs.getString("consistent_point")).asLong(),
+                        snapshotName = rs.getString("snapshot_name"),
                     )
-                else
-                    Incorrect(
-                        "Failed to create replication slot '$slotName' with failover enabled" +
-                                " — postgres-source needs PostgreSQL 17 or later, connected to a primary: ${e.message}",
-                        "xtdb.postgres/slot-creation-failed", data, e,
-                    )
-            }
+                }
+                .findOne()
+        } catch (e: UnableToExecuteStatementException) {
+            val cause = e.cause as? PSQLException ?: throw e
+            val data = mapOf("slot-name" to slotName, "psql/state" to cause.sqlState)
 
-        created.use { rs ->
-            if (!rs.next())
-                throw Fault(
-                    "CREATE_REPLICATION_SLOT returned no row for slot '$slotName'",
-                    errorCode = "xtdb.postgres/slot-creation-no-result",
-                    data = mapOf("slot-name" to slotName),
+            throw if (cause.sqlState == SQLSTATE_DUPLICATE_OBJECT)
+                Conflict(
+                    "Replication slot '$slotName' already exists: ${cause.message}",
+                    "xtdb.postgres/slot-exists", data, cause,
                 )
-
-            CreatedSlot(
-                consistentPoint = LogSequenceNumber.valueOf(rs.getString("consistent_point")).asLong(),
-                snapshotName = rs.getString("snapshot_name"),
+            else
+                Incorrect(
+                    "Failed to create replication slot '$slotName' with failover enabled" +
+                            " — postgres-source needs PostgreSQL 17 or later, connected to a primary: ${cause.message}",
+                    "xtdb.postgres/slot-creation-failed", data, cause,
+                )
+        }.orElseThrow {
+            Fault(
+                "CREATE_REPLICATION_SLOT returned no row for slot '$slotName'",
+                errorCode = "xtdb.postgres/slot-creation-no-result",
+                data = mapOf("slot-name" to slotName),
             )
         }
     }
@@ -160,7 +181,9 @@ class PgWireDriver(
                     handle.transactionIsolationLevel = REPEATABLE_READ
 
                     LOG.debug { "[$dbName] SET TRANSACTION SNAPSHOT '$snapshotName'" }
-                    handle.execute("SET TRANSACTION SNAPSHOT '$snapshotName'")
+                    handle.createUpdate("SET TRANSACTION SNAPSHOT <snapshot>")
+                        .defineQuoted("snapshot") { "'${escapeLiteral(snapshotName)}'" }
+                        .use { it.execute() }
 
                     // PgType.PgInterval.readText is ISO-8601 only.
                     handle.execute("SET LOCAL IntervalStyle = 'iso_8601'")
@@ -181,7 +204,9 @@ class PgWireDriver(
                         LOG.info("[$dbName] Snapshotting $fullTableName (${columns.size} columns: ${columns.joinToString { it.name }})")
 
                         var rowCount = 0
-                        handle.createQuery("SELECT * FROM \"$schema\".\"$table\"")
+                        handle.createQuery("SELECT * FROM <schema>.<table>")
+                            .defineQuoted("schema") { escapeIdentifier(schema) }
+                            .defineQuoted("table") { escapeIdentifier(table) }
                             .setFetchSize(SNAPSHOT_BATCH_SIZE)
                             .map { rs, _ ->
                                 columns.associate { col ->
@@ -245,7 +270,7 @@ class PgWireDriver(
     override suspend fun openStream(startLsn: Long): PostgresDriver.ChangeStream {
         LOG.debug { "[$dbName] Opening replication connection for streaming" }
         return openReplicationConnection().closeOnCatch { replConn ->
-            val pgReplConn = replConn.unwrap(PGConnection::class.java)
+            val pgReplConn = replConn.pg
 
             // pgoutput inherits the WAL sender's IntervalStyle; must be set before start().
             replConn.createStatement().use { it.execute("SET IntervalStyle = 'iso_8601'") }
@@ -366,10 +391,11 @@ class PgWireDriver(
         pgReplConn.replicationAPI
             .replicationStream()
             .logical()
-            .withSlotName(slotName)
+            .withSlotName(pgReplConn.quoteSlotName(slotName))
             .withStartPosition(LogSequenceNumber.valueOf(startLsn))
             .withSlotOption("proto_version", "1")
-            .withSlotOption("publication_names", publicationName)
+            // pgjdbc puts the value between single quotes unescaped, and Postgres reads it as a comma-separated list of identifiers
+            .withSlotOption("publication_names", pgReplConn.escapeLiteral(pgReplConn.escapeIdentifier(publicationName)))
             // on by default, and pgjdbc's flush is not ours: a keepalive otherwise raises its flush
             // LSN to the server's, which the next status update sends, confirming the slot without
             // ever reaching [acknowledge]. The two LSNs its guard compares both start invalid, so
