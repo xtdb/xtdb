@@ -599,15 +599,11 @@
                                           first :cnt)
                        _ (log/info (format "Readings table has %d rows" readings-count))
                        ;; Get min/max valid_from
-                       time-bounds (first (xt/q node
-                                                "SELECT MIN(_valid_from) AS min_time, MAX(_valid_from) AS max_time
-                                                 FROM readings FOR ALL VALID_TIME"))
+                       time-bounds (first (xt/q node (readings-valid-time-bounds-sqlvec)))
                        _ (log/info (format "Time bounds from valid_from: %s" (pr-str time-bounds)))
                        ;; If valid_from is null, try system_from
                        time-bounds (if (nil? (:min-time time-bounds))
-                                     (let [sys-bounds (first (xt/q node
-                                                                   "SELECT MIN(_system_from) AS min_time, MAX(_system_from) AS max_time
-                                                                    FROM readings FOR ALL SYSTEM_TIME"))]
+                                     (let [sys-bounds (first (xt/q node (readings-system-time-bounds-sqlvec)))]
                                        (log/info (format "Time bounds from system_from: %s" (pr-str sys-bounds)))
                                        sys-bounds)
                                      time-bounds)

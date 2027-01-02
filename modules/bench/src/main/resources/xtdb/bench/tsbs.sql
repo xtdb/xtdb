@@ -264,3 +264,11 @@ FROM (SELECT _id, current_load, fuel_state, _system_from,
              ROW_NUMBER() OVER (PARTITION BY _id ORDER BY _system_from DESC) AS rn
       FROM diagnostics FOR ALL VALID_TIME) d
 WHERE d.rn = 1
+
+-- :name readings-valid-time-bounds :? :1
+SELECT MIN(_valid_from) AS min_time, MAX(_valid_from) AS max_time
+FROM readings FOR ALL VALID_TIME
+
+-- :name readings-system-time-bounds :? :1
+SELECT MIN(_system_from) AS min_time, MAX(_system_from) AS max_time
+FROM readings FOR ALL SYSTEM_TIME
