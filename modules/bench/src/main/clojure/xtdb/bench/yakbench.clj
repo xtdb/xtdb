@@ -1,6 +1,5 @@
 (ns xtdb.bench.yakbench
   (:require [clojure.pprint :as pp]
-            [clojure.string :as str]
             [clojure.test.check.random]
             [clojure.tools.logging :as log]
             [hugsql.core :as hugsql]
@@ -16,8 +15,7 @@
             [xtdb.util :as util])
   (:import (java.time Duration)))
 
-(defn ?s [n]
-  (str "(" (str/join ", " (repeat n "?")) ")"))
+(hugsql/def-sqlvec-fns "xtdb/bench/yakbench.sql" xt-hugsql/quoted-identifiers)
 
 (defn get-conn ^java.sql.Connection [^xtdb.api.DataSource node]
   (.build (.createConnectionBuilder node)))
@@ -30,217 +28,60 @@
 
 (defn benchmarks-queries
   [active-user-ids biggest-feed]
-  [{:id :active-users-by-joined-at
-    :f #(xt/q % ["select _id from users where user$joined_at > ?"
-                 active-inst])}
-   {:id :active-users-by-viewed-at
-    :f #(xt/q % ["select distinct user_item$user from user_items where user_item$viewed_at > ?"
-                 active-inst])}
-   {:id :active-users-by-ad-updated
-    :f #(xt/q % ["select ad$user from ads where ad$updated_at > ?"
-                 active-inst])}
-   {:id :active-users-by-ad-clicked
-    :f #(xt/q % ["select distinct ad$click$user from ad_clicks where ad$click$created_at > ?"
-                 active-inst])}
-   {:id :favorited-urls
-    :f #(xt/q % [(str "select item$url "
-                      "from items "
-                      "join user_items on user_item$item = items._id "
-                      "where user_item$favorited_at is not null")])}
-
-   {:id :direct-urls
-    :f #(xt/q % ["select item$url from items where item$doc_type = 'item/direct'"])}
-
-   {:id :unique-ad-clicks
-    :f #(xt/q % [(str "select ad$click$ad, count(distinct ad$click$user) "
-                      "from ad_clicks "
-                      "group by ad$click$ad")])}
-
-   {:id :latest-ad-clicks
-    :f #(xt/q % [(str "select ad$click$ad, max(ad$click$created_at) "
-                      "from ad_clicks "
-                      "group by ad$click$ad")])}
-
-   {:id :charge-amounts-by-status
-    :f #(xt/q % [(str "select ad$credit$ad, ad$credit$charge_status, sum(ad$credit$amount) "
-                      "from ad_credits "
-                      "where ad$credit$charge_status is not null "
-                      "group by ad$credit$ad, ad$credit$charge_status")])}
-
-   {:id :candidate-statuses
-    :f #(xt/q % [(str "select item$direct$candidate_status, count(_id) "
-                      "from items "
-                      "where item$direct$candidate_status is not null "
-                      "group by item$direct$candidate_status")])}
-
-   {:id :favorites
-    :f #(xt/q % [(str "select user_item$user, user_item$item "
-                      "from user_items "
-                      "where user_item$favorited_at is not null")])}
-
-   {:id :approved-candidates
-    :f #(xt/q % [(str "select _id, item$url "
-                      "from items "
-                      "where item$direct$candidate_status = 'approved'")])}
-
-   {:id :ad-recent-cost
-    :f #(xt/q % [(str "select ad$click$ad, sum(ad$click$cost) "
-                      "from ad_clicks "
-                      "where ad$click$created_at > ? "
-                      "group by ad$click$ad")
-                 recent-ad-inst])}
-
-   {:id :ads-clicked-at
-    :f #(xt/q % [(str "select ad$click$ad, ad$click$user, max(ad$click$created_at) "
-                      "from ad_clicks "
-                      "group by ad$click$ad, ad$click$user")])}
-
-   {:id :all-n-likes
-    :f #(xt/q % [(str "select user_item$item, count(_id) "
-                      "from user_items "
-                      "where user_item$favorited_at is not null "
-                      "group by user_item$item")])}
-   {:id :feeds-to-sync
-    :f #(xt/q %
-              (vec (concat [(str "select distinct sub$feed$feed "
-                                 "from subs "
-                                 "join feeds on feeds._id = sub$feed$feed "
-                                 "where sub$user in " (?s (count active-user-ids))
-                                 " and (feed$synced_at is null or feed$synced_at < ?)")]
-                           active-user-ids
-                           [feed-sync-inst])))}
-   {:id :existing-feed-titles
-    :f #(xt/q %
-              (vec
-               (concat [(str "select item$title "
-                             "from items "
-                             "where item$feed$feed = ? "
-                             "and item$title in " (?s (count (:titles biggest-feed))))
-                        (:id biggest-feed)]
-                       (:titles biggest-feed))))}])
-
+  [{:id :active-users-by-joined-at, :sqlvec (active-users-by-joined-at-sqlvec {:since active-inst})}
+   {:id :active-users-by-viewed-at, :sqlvec (active-users-by-viewed-at-sqlvec {:since active-inst})}
+   {:id :active-users-by-ad-updated, :sqlvec (active-users-by-ad-updated-sqlvec {:since active-inst})}
+   {:id :active-users-by-ad-clicked, :sqlvec (active-users-by-ad-clicked-sqlvec {:since active-inst})}
+   {:id :favorited-urls, :sqlvec (favorited-urls-sqlvec)}
+   {:id :direct-urls, :sqlvec (direct-urls-sqlvec)}
+   {:id :unique-ad-clicks, :sqlvec (unique-ad-clicks-sqlvec)}
+   {:id :latest-ad-clicks, :sqlvec (latest-ad-clicks-sqlvec)}
+   {:id :charge-amounts-by-status, :sqlvec (charge-amounts-by-status-sqlvec)}
+   {:id :candidate-statuses, :sqlvec (candidate-statuses-sqlvec)}
+   {:id :favorites, :sqlvec (favorites-sqlvec)}
+   {:id :approved-candidates, :sqlvec (approved-candidates-sqlvec)}
+   {:id :ad-recent-cost, :sqlvec (ad-recent-cost-sqlvec {:since recent-ad-inst})}
+   {:id :ads-clicked-at, :sqlvec (ads-clicked-at-sqlvec)}
+   {:id :all-n-likes, :sqlvec (all-n-likes-sqlvec)}
+   {:id :feeds-to-sync, :sqlvec (feeds-to-sync-sqlvec {:user-ids active-user-ids, :synced-before feed-sync-inst})}
+   {:id :existing-feed-titles, :sqlvec (existing-feed-titles-sqlvec {:feed-id (:id biggest-feed), :titles (:titles biggest-feed)})}])
 
 (defn user-specific-benchmarks-queries
   [{:keys [user-id user-email]}]
-  [{:id :get-user-by-email
-    :f #(xt/q % ["select * from users where user$email = ?" user-email])}
-   {:id :get-user-by-id
-    :f #(xt/q % ["select * from users where _id = ?" user-id])}
-   {:id :get-user-id-by-email
-    :f #(xt/q % ["select _id from users where user$email = ?" user-email])}
-   {:id :get-user-email-by-id
-    :f #(xt/q % ["select user$email from users where _id = ?" user-id])}
-   {:id :get-feeds
-    :f #(xt/q % [(str "select count(sub$feed$feed) from subs "
-                      "where sub$user = ? and sub$feed$feed is not null")
-                 user-id])}
-   {:id :get-items
-    :f #(xt/q % [(str "select count(i._id) "
-                      "from subs s "
-                      "join items i on i.item$feed$feed = s.sub$feed$feed "
-                      "where s.sub$user = ? "
-                      "and s.sub$feed$feed is not null")
-                 user-id])}
-   {:id :read-urls
-    :f #(xt/q % [(str "select distinct i.item$author_url "
-                      "from user_items ui "
-                      "join items i on i._id = ui.user_item$item "
-                      "where ui.user_item$user = ? "
-                      "and coalesce(ui.user_item$viewed_at, ui.user_item$favorited_at, ui.user_item$skipped_at) is not null "
-                      "and i.item$author_url is not null")
-                 user-id])}
-   {:id :email-items
-    :f #(xt/q % [(str "select s._id as sub_id, i._id as item_id "
-                      "from subs s "
-                      "join items i on i.item$email$sub = s._id "
-                      "where s.sub$user = ?")
-                 user-id])}
-   {:id :rss-items
-    :f #(xt/q % [(str "select s._id as sub_id, i._id as item_id "
-                      "from subs s "
-                      "join items i on i.item$feed$feed = s.sub$feed$feed "
-                      "where s.sub$user = ? and s.sub$feed$feed is not null")
-                 user-id])}
-   {:id :user-items
-    :f #(xt/q % [(str "select user_item$item, user_item$viewed_at, user_item$favorited_at, user_item$skipped_at "
-                      "from user_items where user_item$user = ?")
-                 user-id])}
-
-   {:id :recent-email-items
-    :f #(xt/q % [(str "select items._id, item$ingested_at "
-                      "from subs "
-                      "join items on subs._id = item$email$sub "
-                      "where sub$user = ? "
-                      "and item$ingested_at > ?")
-                 user-id
-                 recent-inst])}
-
-   {:id :recent-rss-items
-    :f #(xt/q % [(str "select items._id, item$ingested_at "
-                      "from subs "
-                      "join items on item$feed$feed = sub$feed$feed "
-                      "where sub$user = ? "
-                      "and sub$feed$feed is not null "
-                      "and item$ingested_at > ?")
-                 user-id
-                 recent-inst])}
-
-   {:id :recent-bookmarks
-    :f #(xt/q % [(str "select user_item$item, user_item$bookmarked_at "
-                      "from user_items "
-                      "where user_item$user = ? "
-                      "and user_item$bookmarked_at > ?")
-                 user-id
-                 recent-bookmarks-inst])}
-
-   {:id :subscription-status
-    :f #(xt/q % [(str "select _id, sub$email$unsubscribed_at "
-                      "from subs "
-                      "where sub$user = ?")
-                 user-id])}
-
-   {:id :latest-emails-received-at
-    :f #(xt/q % [(str "select subs._id, max(item$ingested_at) "
-                      "from subs "
-                      "join items on item$email$sub = subs._id "
-                      "where sub$user = ? "
-                      "group by subs._id")
-                 user-id])}])
+  [{:id :get-user-by-email, :sqlvec (user-by-email-sqlvec {:email user-email})}
+   {:id :get-user-by-id, :sqlvec (user-by-id-sqlvec {:user-id user-id})}
+   {:id :get-user-id-by-email, :sqlvec (user-id-by-email-sqlvec {:email user-email})}
+   {:id :get-user-email-by-id, :sqlvec (user-email-by-id-sqlvec {:user-id user-id})}
+   {:id :get-feeds, :sqlvec (user-feed-count-sqlvec {:user-id user-id})}
+   {:id :get-items, :sqlvec (user-feed-item-count-sqlvec {:user-id user-id})}
+   {:id :read-urls, :sqlvec (read-urls-sqlvec {:user-id user-id})}
+   {:id :email-items, :sqlvec (email-items-sqlvec {:user-id user-id})}
+   {:id :rss-items, :sqlvec (rss-items-sqlvec {:user-id user-id})}
+   {:id :user-items, :sqlvec (user-items-sqlvec {:user-id user-id})}
+   {:id :recent-email-items, :sqlvec (recent-email-items-sqlvec {:user-id user-id, :since recent-inst})}
+   {:id :recent-rss-items, :sqlvec (recent-rss-items-sqlvec {:user-id user-id, :since recent-inst})}
+   {:id :recent-bookmarks, :sqlvec (recent-bookmarks-sqlvec {:user-id user-id, :since recent-bookmarks-inst})}
+   {:id :subscription-status, :sqlvec (subscription-status-sqlvec {:user-id user-id})}
+   {:id :latest-emails-received-at, :sqlvec (latest-emails-received-at-sqlvec {:user-id user-id})}])
 
 (defn get-max-user
   [conn]
-  (let [row (first (xt/q conn [(str
-                                "select u._id, u.user$email, count(ui._id) as cnt "
-                                "from user_items ui "
-                                "join users u on u._id = ui.user_item$user "
-                                "group by u._id, u.user$email "
-                                "order by cnt desc "
-                                "limit 1")]))]
+  (let [row (first (xt/q conn (max-user-sqlvec)))]
     {:user-id (:xt/id row)
      :user-email (:user/email row)}))
 
 (defn get-mean-user
   [conn]
-  (let [row (first (xt/q conn [(str
-                                 "with per as ("
-                                 "  select u._id as _id, u.user$email as user_email, count(ui._id) as cnt "
-                                 "  from user_items ui "
-                                 "  join users u on u._id = ui.user_item$user "
-                                 "  group by u._id, u.user$email"
-                                 "), stats as (select avg(cnt) as avg_cnt from per) "
-                                 "select u._id, u.user$email, per.cnt "
-                                 "from per join users u on u._id = per._id, stats "
-                                 "order by (per.cnt - stats.avg_cnt)*(per.cnt - stats.avg_cnt) asc "
-                                 "limit 1")]))]
+  (let [row (first (xt/q conn (mean-user-sqlvec)))]
     {:user-id (:xt/id row)
      :user-email (:user/email row)}))
 
 (defn get-active-users
   [conn ^java.util.Random random scale-factor]
   (let [active-users (stats/round-down (* yakbench/active-user-baseline scale-factor))
-        joined (xt/q conn ["select u._id as _id from users u where u.user$joined_at > ?" active-inst])
-        viewed (xt/q conn ["select distinct ui.user_item$user as _id from user_items ui where ui.user_item$viewed_at > ?" active-inst])
-        ad-updated (xt/q conn ["select distinct a.ad$user as _id from ads a where a.ad$updated_at > ?" active-inst])
+        joined (xt/q conn (users-joined-since-sqlvec {:since active-inst}))
+        viewed (xt/q conn (users-viewed-since-sqlvec {:since active-inst}))
+        ad-updated (xt/q conn (users-ad-updated-since-sqlvec {:since active-inst}))
         ids (->> (concat joined viewed ad-updated)
                  (map :xt/id)
                  (filter some?)
@@ -255,14 +96,9 @@
 
 (defn get-biggest-feed
   [conn random]
-  (let [feed (first (xt/q conn [(str
-                                 "select item$feed$feed as _id, count(*) as cnt "
-                                 "from items "
-                                 "group by item$feed$feed "
-                                 "order by cnt desc "
-                                 "limit 1")]))]
+  (let [feed (first (xt/q conn (biggest-feed-sqlvec)))]
     (when feed
-      (let [titles (map :item/title (xt/q conn ["select item$title from items where item$feed$feed = ? limit 10" (:xt/id feed)]))
+      (let [titles (map :item/title (xt/q conn (feed-titles-sqlvec {:feed-id (:xt/id feed)})))
             random-titles (repeatedly (count titles) #(random/next-string random (+ 10 (random/next-int random 10))))
             titles (concat titles random-titles)]
         {:id (:xt/id feed)
@@ -289,51 +125,37 @@
 (defn profile
   [node iterations suite]
   (with-open [conn (get-conn node)]
-    (let [_throwaway (doseq [{:keys [f]} suite]
-                       (f conn))
+    (let [_throwaway (doseq [{:keys [sqlvec]} suite]
+                       (xt/q conn sqlvec))
           [_ pstats] (tufte/profiled
                       {}
-                      (doseq [{:keys [id f]} suite
+                      (doseq [{:keys [id sqlvec]} suite
                               _ (range iterations)]
-                        (p id (f conn))))]
+                        (p id (xt/q conn sqlvec))))]
       {:profile (profile-data @pstats)
        :formatted (tufte/format-pstats pstats)})))
 
 (defn stats-from-sql
-  "Run a SQL that returns rows with a single count column (aliased as `cnt` by default)
+  "Run a query that returns rows with a single count column (aliased as `cnt` by default)
    and compute distribution stats over those counts. Provide `count-key` if alias differs."
-  ([conn sql]
-   (stats-from-sql conn sql :cnt))
-  ([conn sql count-key]
-   (let [rows (xt/q conn [sql])
+  ([conn sqlvec]
+   (stats-from-sql conn sqlvec :cnt))
+  ([conn sqlvec count-key]
+   (let [rows (xt/q conn sqlvec)
          counts (map count-key rows)]
      (stats/distribution-stats counts))))
 
 (defn user-items-stats
   [conn]
-  (stats-from-sql conn
-                        (str "select count(*) as cnt "
-                             "from user_items ui "
-                             "group by ui.user_item$user")
-                        :cnt))
+  (stats-from-sql conn (items-per-user-sqlvec)))
 
 (defn user-subs-stats
   [conn]
-  (stats-from-sql conn
-                        (str "select count(*) as cnt "
-                             "from subs s "
-                             "group by s.sub$user")
-                        :cnt))
+  (stats-from-sql conn (subs-per-user-sqlvec)))
 
 (defn feed-items-stats
   [conn]
-  (stats-from-sql conn
-                        (str "select count(*) as cnt "
-                             "from items i "
-                             "group by i.item$feed$feed")
-                        :cnt))
-
-(hugsql/def-sqlvec-fns "xtdb/bench/yakbench.sql" xt-hugsql/quoted-identifiers)
+  (stats-from-sql conn (items-per-feed-sqlvec)))
 
 (defn inspect
   [node {{:keys [user-id]} :max-user :keys [active-users]}]
@@ -350,26 +172,22 @@
       (pp/print-table [:table :count] rows)
       (println))
 
-    (let [queries [["subs" "select count(*) from subs where sub$user = ?" [user-id]]
-                   ["items" "select count(*) from items where item$feed$feed is not null and item$feed$feed in (select sub$feed$feed from subs where sub$user = ?)" [user-id]]
-                   ["user_items" "select count(*) from user_items where user_item$user = ?" [user-id]]
-                   ["ad_clicks" "select count(*) from ad_clicks where ad$click$user = ?" [user-id]]
-                   ["digests" "select count(*) from digests where digest$user = ?" [user-id]]
-                   ["skips" "select count(*) from skips where skip$user = ?" [user-id]]
-                   ["ads" "select count(*) from ads where ad$user = ?" [user-id]]
-                   ["ad_credits"
-                    (str "select count(c._id) \n"
-                         "from ad_credits c \n"
-                         "join ads a on c.ad$credit$ad = a._id \n"
-                         "where a.`ad$user` = ?")
-                    [user-id]]]]
+    (let [params {:user-id user-id}
+          queries [["subs" (count-user-subs-sqlvec params)]
+                   ["items" (count-user-feed-items-sqlvec params)]
+                   ["user_items" (count-user-items-sqlvec params)]
+                   ["ad_clicks" (count-user-ad-clicks-sqlvec params)]
+                   ["digests" (count-user-digests-sqlvec params)]
+                   ["skips" (count-user-skips-sqlvec params)]
+                   ["ads" (count-user-ads-sqlvec params)]
+                   ["ad_credits" (count-user-ad-credits-sqlvec params)]]]
 
-      (println "Picked User" (xt/q conn ["select * from users where _id = ?" user-id]))
+      (println "Picked User" (xt/q conn (user-by-id-sqlvec params)))
       (println)
       (println "Max User Counts")
-      (let [rows (for [[label sql args] queries]
+      (let [rows (for [[label sqlvec] queries]
                    {:table label
-                    :count (:xt/column-1 (first (xt/q conn (into [sql] args))))})]
+                    :count (:xt/column-1 (first (xt/q conn sqlvec)))})]
         (pp/print-table [:table :count] rows))
       (println))
 
