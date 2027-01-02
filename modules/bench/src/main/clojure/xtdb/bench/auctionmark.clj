@@ -2,8 +2,10 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [xtdb.api :as xt]
             [xtdb.bench :as b]
+            [xtdb.hugsql :as xt-hugsql]
             [xtdb.time :as time])
   (:import (java.time Duration)
            (java.util Map UUID)
@@ -388,13 +390,15 @@
    :item-comment [:_id :item_id :response]
    :item-max-bid [:_id :max_bid_id :curr_bid]})
 
+(hugsql/def-sqlvec-fns "xtdb/bench/auctionmark.sql" xt-hugsql/quoted-identifiers)
+
 (defn create-tables! [node]
   (xt/execute-tx node
                  (for [[table cols] tables
                        :let [t (str/replace (name table) \- \_)]]
-                   [:sql (if (seq cols)
-                           (format "CREATE TABLE %s (%s)" t (str/join ", " (map name cols)))
-                           (str "CREATE TABLE " t))])))
+                   [:sql (first (if (seq cols)
+                                  (create-table-with-cols-sqlvec {:table t, :cols (map name cols)})
+                                  (create-table-sqlvec {:table t})))])))
 
 (defn load-phase-submit-tasks [sf]
   [{:t :call, :f (fn [{:keys [node]}] (create-tables! node))}

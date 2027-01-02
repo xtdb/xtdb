@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [clojure.test.check.random]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [taoensso.tufte :as tufte :refer [p]]
             [xtdb.api :as xt]
             [xtdb.bench :as b]
@@ -10,6 +11,7 @@
             [xtdb.bench.random :as random]
             [xtdb.compactor :as c]
             [xtdb.datasets.yakbench :as yakbench]
+            [xtdb.hugsql :as xt-hugsql]
             [xtdb.test-util :as tu]
             [xtdb.util :as util])
   (:import (java.time Duration)))
@@ -331,6 +333,8 @@
                              "group by i.item$feed$feed")
                         :cnt))
 
+(hugsql/def-sqlvec-fns "xtdb/bench/yakbench.sql" xt-hugsql/quoted-identifiers)
+
 (defn inspect
   [node {{:keys [user-id]} :max-user :keys [active-users]}]
   (with-open [conn (get-conn node)]
@@ -340,7 +344,7 @@
                   "bulk_sends" "skips"]
           rows (for [t tables]
                  {:table t
-                  :count (:xt/column-1 (first (xt/q conn [(str "select count(*) from " t)])))})]
+                  :count (:xt/column-1 (first (xt/q conn (count-rows-sqlvec {:table t}))))})]
       (println)
       (println "Table counts")
       (pp/print-table [:table :count] rows)
