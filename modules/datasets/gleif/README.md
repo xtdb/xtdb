@@ -44,7 +44,7 @@ This README is the map; those comments are the copy-paste.
    The Postgres-load step has its own rich comment, with `psql` verification queries and how to watch per-batch progress, at the bottom of `xtdb.datasets.gleif.pg`.
 
 After the load, `SELECT count(*) FROM lei;` should return **227,922** — that alone confirms the dataset and loader.
-Once the `gleif` database is attached, the `q-entity-as-of-system-time` / `q-entity-as-of-valid-time` / `q-legal-name-history` queries (defined in `xtdb.datasets.gleif`) show truth-as-of-then versus corrected-truth-now — the point the federation makes.
+Once the `gleif` database is attached, the `entity-as-of-system-time` / `entity-as-of-valid-time` / `legal-name-history` queries (defined in `xtdb/datasets/gleif.sql`) show truth-as-of-then versus corrected-truth-now — the point the federation makes.
 
 ## Exploring the data
 

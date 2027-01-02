@@ -84,27 +84,6 @@
 
 (hugsql/def-sqlvec-fns "xtdb/datasets/gleif/pg.sql" xt-hugsql/quoted-identifiers)
 
-(def ^:private lei-upsert
-  "INSERT INTO lei
-     (lei, legal_name, legal_address, hq_address, jurisdiction, legal_form_code,
-      entity_category, entity_status, entity_creation_date, registration_status,
-      initial_registration_date, last_update_date, next_renewal_date, managing_lou,
-      other_names)
-   VALUES (?,?,?,?,?,?,
-           ?::entity_category,?::entity_status,?,?::registration_status,
-           ?,?,?,?,?)
-   ON CONFLICT (lei) DO UPDATE SET
-     legal_name = EXCLUDED.legal_name, legal_address = EXCLUDED.legal_address,
-     hq_address = EXCLUDED.hq_address, jurisdiction = EXCLUDED.jurisdiction,
-     legal_form_code = EXCLUDED.legal_form_code,
-     entity_category = EXCLUDED.entity_category, entity_status = EXCLUDED.entity_status,
-     entity_creation_date = EXCLUDED.entity_creation_date,
-     registration_status = EXCLUDED.registration_status,
-     initial_registration_date = EXCLUDED.initial_registration_date,
-     last_update_date = EXCLUDED.last_update_date,
-     next_renewal_date = EXCLUDED.next_renewal_date, managing_lou = EXCLUDED.managing_lou,
-     other_names = EXCLUDED.other_names")
-
 (defn- lei-params [{:keys [registration] :as record}]
   [(:lei record) (:legal-name record) (->jsonb (:legal-address record)) (->jsonb (:hq-address record))
    (:jurisdiction record) (:legal-form-code record)
@@ -186,7 +165,7 @@
                                  (for [ev events :when (recorded-since? since ev)] [record ev])))
                        (group-by (comp :type second)))]
       ;; the lei rows — current state, always upserted:
-      (upsert-batch! conn "lei" lei-upsert (map lei-params records) batch-size)
+      (upsert-batch! conn "lei" (first (lei-upsert-sqlvec)) (map lei-params records) batch-size)
       ;; the events, fanned out by type into their own tables. An unmapped type is
       ;; a data surprise — surface it rather than dropping the event.
       (doseq [[type rec+events] by-type]

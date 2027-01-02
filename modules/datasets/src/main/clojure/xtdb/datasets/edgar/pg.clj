@@ -68,12 +68,6 @@
   (mapv #(get doc %) (concat (statement-key-cols statement)
                              (statement-value-cols statement))))
 
-(def ^:private issuer-upsert
-  "INSERT INTO issuer (cik, entity_name, filed) VALUES (?,?,?)
-   ON CONFLICT (cik) DO UPDATE SET
-     entity_name = EXCLUDED.entity_name,
-     filed = LEAST(issuer.filed, EXCLUDED.filed)")
-
 (defn- upsert! [conn sql ->params docs]
   (when (seq docs)
     (jdbc/execute-batch! conn sql (mapv ->params docs) {})))
@@ -98,7 +92,7 @@
     (let [{:keys [issuer income_statement balance_sheet]}
           (group-by #(:table (meta %)) batch-docs)]
       (jdbc/with-transaction [tx conn]
-        (upsert! tx issuer-upsert
+        (upsert! tx (first (issuer-upsert-sqlvec))
                  (fn [doc] [(:cik doc) (:entity-name doc) (:filed doc)]) issuer)
         (upsert! tx @income-upsert (partial statement-params :income_statement)
                  income_statement)

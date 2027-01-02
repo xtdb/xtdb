@@ -28,6 +28,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [xtdb.api :as xt]
             [xtdb.datasets.edgar.parse :as parse]
             [xtdb.serde :as serde])
@@ -130,53 +131,9 @@
           quarters)
   (log/info "EDGAR load complete."))
 
-;;; Demo queries — run via (xt/q node [<query> & params]).
+;;; Demo queries — run via (xt/q node (<query>-sqlvec {…})).
 
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
-(def q-income-as-of-system-time
-  "An income-statement figure as XTDB knew it at a given system-time — FOR SYSTEM_TIME
-   AS OF returns the belief current at T, and a restatement supersedes the prior in
-   system-time. Run before vs after a restatement's filing date to see the value
-   change; the earlier instant still yields the original, since prior system-time is
-   immutable. A period_end can carry both a quarterly and a year-to-date duration
-   (distinct statements), so period_start is selected to tell them apart."
-  ;; params: [system-time-instant, cik, period-end-date]
-  "SELECT s.period_start, s.net_income_loss, s.form, s.filed
-   FROM income_statement FOR SYSTEM_TIME AS OF ? AS s
-   WHERE s.cik = ? AND s.period_end = ?
-   ORDER BY s.period_start")
-
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
-(def q-income-restatement-history
-  "Every vintage of an income statement for a period_end, oldest filing first — the
-   restatement trail. FOR ALL SYSTEM_TIME yields each belief we held; where a value
-   changes between consecutive `filed` dates, a restatement occurred. A period_end can
-   carry both a quarterly and a year-to-date duration (distinct statements), so
-   period_start is selected and ordered on to keep each duration's trail together."
-  ;; params: [cik, period-end-date]
-  "SELECT s.period_start, s.net_income_loss, s.form, s.filed, s.accession
-   FROM income_statement FOR ALL SYSTEM_TIME AS s
-   WHERE s.cik = ? AND s.period_end = ?
-   ORDER BY s.period_start, s.filed")
-
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
-(def q-balance-as-of-valid-time
-  "The assets balance effective at a real-world date — the most recent as-of
-   balance valid then. Instant balances carry valid-from = their period end, so
-   FOR VALID_TIME AS OF walks the genuine valid-time timeline; ordering by
-   period_end desc and taking the first gives the balance in force on that date."
-  ;; params: [valid-date, cik]
-  "SELECT b.assets, b.period_end
-   FROM balance_sheet FOR VALID_TIME AS OF ? AS b
-   WHERE b.cik = ? AND b.assets IS NOT NULL
-   ORDER BY b.period_end DESC
-   LIMIT 1")
-
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
-(def q-issuer
-  "The issuer reference for a cik, as XTDB knows it now."
-  ;; params: [cik]
-  "SELECT i.cik, i.entity_name FROM issuer AS i WHERE i.cik = ?")
+(hugsql/def-sqlvec-fns "xtdb/datasets/edgar.sql")
 
 (comment
   ;; End-to-end federation demo: Postgres is the current-state sec-master; XTDB
@@ -237,8 +194,8 @@ $$"]))
     (edgar-pg/submit-edgar-pg! pg-conn (dataset "src/test/resources/data/edgar")))
 
 
-  ;; 5. Query the bitemporal history against the `edgar` database. q-income-restatement-history
-  ;;    et al. (above) show truth-as-of-then vs corrected-truth-now. The trail keys on
+  ;; 5. Query the bitemporal history against the `edgar` database. income-restatement-history
+  ;;    et al. (in edgar.sql) show truth-as-of-then vs corrected-truth-now. The trail keys on
   ;;    (cik, period_end); a period_end can carry both a quarterly and a year-to-date duration,
   ;;    so period_start rides along in the output (ordered on) to keep the two apart. Find a real
   ;;    restatement (net income that actually changed across vintages) first:
@@ -249,6 +206,6 @@ $$"]))
   ;;          HAVING COUNT(DISTINCT net_income_loss) > 1 LIMIT 5"]).
   (with-open [conn (.build (-> (.createConnectionBuilder node) (.database "edgar")))]
     ;; ENERGY FOCUS, INC. FY2024 net income: +1.6M → restated -1.6M → refined -1.582M.
-    (xt/q conn [q-income-restatement-history "0000924168" #xt/date "2024-12-31"]))
+    (xt/q conn (income-restatement-history-sqlvec {:cik "0000924168", :period-end #xt/date "2024-12-31"})))
 
   (.close node))
