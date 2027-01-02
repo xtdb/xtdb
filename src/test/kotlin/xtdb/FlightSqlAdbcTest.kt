@@ -1305,13 +1305,11 @@ class FlightSqlAdbcTest {
 
     @Test
     fun `a prepared statement with no result set tells the client to execute it as an update, and a query doesn't`() {
-        val isUpdateField = 4
-
         for (sql in listOf("INSERT INTO foo RECORDS {_id: 1}", "SET TIME ZONE ?")) {
-            assertEquals(listOf(1L), createPreparedStatementRaw(sql).unknownFields.getField(isUpdateField).varintList, sql)
+            assertTrue(createPreparedStatementRaw(sql).isUpdate, sql)
         }
 
-        assertFalse(createPreparedStatementRaw("SELECT 1 AS x").unknownFields.hasField(isUpdateField))
+        assertFalse(createPreparedStatementRaw("SELECT 1 AS x").hasIsUpdate())
     }
 
     @Test

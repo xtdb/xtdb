@@ -90,6 +90,20 @@ class ListVectorTest {
     }
 
     @Test
+    fun `an empty map's batch survives Arrow's unloader without moving the shared empty buffer`() {
+        val entries = StructVector(allocator, false, linkedMapOf("key" to IntVector.open(allocator, false), "value" to Utf8Vector(allocator, true)))
+        val map = MapVector(ListVector(allocator, false, entries), false)
+
+        Relation(allocator, linkedMapOf<String, Vector>("m" to map), 0).use { rel ->
+            rel.openAsRoot(allocator).use { root ->
+                VectorUnloader(root).recordBatch.use { rb -> rb.buffers.forEach { it.nioBuffer() } }
+            }
+        }
+
+        assertEquals(0, allocator.empty.writerIndex())
+    }
+
+    @Test
     fun `an empty list leg's batch survives Arrow's unloader without moving the shared empty buffer`() {
         Relation.openFromRows(allocator, listOf(mapOf("l" to listOf(1L), "u" to listOf("a")), mapOf("u" to 1L))).use { rel ->
             Relation(allocator, rel.schema).use { empty ->

@@ -15,6 +15,7 @@ import xtdb.arrow.VectorType.Companion.listTypeOf
 import xtdb.arrow.VectorType.Companion.maybe
 import xtdb.arrow.VectorType.Companion.ofType
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.ClosedByInterruptException
@@ -226,6 +227,26 @@ class RelationTest {
             Relation(allocator, loader.schema).use { rel ->
                 assertThrows<ClosedByInterruptException> { loader.loadPage(0, rel) }
             }
+        }
+
+        assertEquals(0, allocator.allocatedMemory)
+    }
+
+    @Test
+    fun `a page read that hits the end of the channel fails, and releases its buffer`() {
+        val inner = Relation(allocator, "i32" ofType VectorType.I32).use { rel ->
+            rel.writeRows(mapOf("i32" to 1))
+            rel.asArrowFile.asChannel
+        }
+
+        var ended = false
+        val ch = object : SeekableByteChannel by inner {
+            override fun read(dst: ByteBuffer): Int = if (ended) -1 else inner.read(dst)
+        }
+
+        ArrowFileLoader.openFromChannel(allocator, ch).use { loader ->
+            ended = true
+            assertThrows<IOException> { loader.openPage(0) }
         }
 
         assertEquals(0, allocator.allocatedMemory)
