@@ -18,9 +18,11 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [next.jdbc :as jdbc]
             [xtdb.datasets.edgar :as edgar]
-            [xtdb.datasets.edgar.parse :as parse])
+            [xtdb.datasets.edgar.parse :as parse]
+            [xtdb.hugsql :as xt-hugsql])
   (:import [java.util.zip GZIPInputStream]))
 
 ;; pgjdbc maps java.time.LocalDate ↔ date and BigDecimal ↔ numeric directly, and
@@ -33,26 +35,23 @@
   [k]
   (str/replace (name k) "-" "_"))
 
+(hugsql/def-sqlvec-fns "xtdb/datasets/edgar/pg.sql" xt-hugsql/quoted-identifiers)
+
 (defn- upsert-sql
   "Build an UPSERT keeping the latest vintage: overwrite only when the incoming
    filing is at least as recent (files arrive in arbitrary order, so guard on
    `filed` rather than trusting load order). `key-cols` are the conflict target.
    Column keys (kebab or snake) are munged to snake PG column names."
   [table key-cols value-cols]
-  (let [all-cols (concat key-cols value-cols)
-        placeholders (str/join "," (repeat (count all-cols) "?"))
-        updates (->> value-cols
-                     (map #(str (col-name %) " = EXCLUDED." (col-name %)))
-                     (str/join ", "))]
-    (format "INSERT INTO %s (%s) VALUES (%s)
-             ON CONFLICT (%s) DO UPDATE SET %s
-             WHERE EXCLUDED.filed >= %s.filed"
-            (name table)
-            (str/join "," (map col-name all-cols))
-            placeholders
-            (str/join "," (map col-name key-cols))
-            updates
-            (name table))))
+  (let [all-cols (concat key-cols value-cols)]
+    (first (statement-upsert-sqlvec
+            {:table (name table)
+             :cols (map col-name all-cols)
+             :placeholders (str/join "," (repeat (count all-cols) "?"))
+             :key-cols (map col-name key-cols)
+             :updates [(->> value-cols
+                            (map #(first (column-update {:col (col-name %)})))
+                            (str/join ", "))]}))))
 
 (defn- statement-key-cols [statement]
   (case statement

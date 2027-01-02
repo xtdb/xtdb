@@ -19,9 +19,11 @@
    fails the insert — surfacing unmodelled data rather than silently coercing."
   (:require [clojure.java.io :as io]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [jsonista.core :as json]
             [next.jdbc :as jdbc]
-            [xtdb.datasets.gleif :as gleif])
+            [xtdb.datasets.gleif :as gleif]
+            [xtdb.hugsql :as xt-hugsql])
   (:import [java.time Instant ZoneOffset]
            [java.util.zip GZIPInputStream]
            [org.postgresql.util PGobject]))
@@ -80,6 +82,8 @@
 
 ;;; --- upserts ------------------------------------------------------------------
 
+(hugsql/def-sqlvec-fns "xtdb/datasets/gleif/pg.sql" xt-hugsql/quoted-identifiers)
+
 (def ^:private lei-upsert
   "INSERT INTO lei
      (lei, legal_name, legal_address, hq_address, jurisdiction, legal_form_code,
@@ -120,14 +124,7 @@
 ;;; occurrences — date-only
 
 (defn- occurrence-upsert [table]
-  (format "INSERT INTO %s
-             (lei, effective_date, recorded_date, status, group_type, validation_documents)
-           VALUES (?,?,?,?::event_status,?::event_group_type,?)
-           ON CONFLICT (lei, effective_date) DO UPDATE SET
-             recorded_date = EXCLUDED.recorded_date, status = EXCLUDED.status,
-             group_type = EXCLUDED.group_type,
-             validation_documents = EXCLUDED.validation_documents"
-          table))
+  (first (occurrence-upsert-sqlvec {:table table})))
 
 (defn- occurrence-params [lei {:keys [recorded-date status group-type validation-documents] :as ev}]
   [lei (->ts (event-effective ev)) (->ts recorded-date)
@@ -136,16 +133,8 @@
 
 ;;; state changes — carry the then-current attribute value off the record
 
-(defn- state-change-upsert [{:keys [table value-col]}]
-  (format "INSERT INTO %s
-             (lei, effective_date, recorded_date, status, group_type, validation_documents, %s)
-           VALUES (?,?,?,?::event_status,?::event_group_type,?,?)
-           ON CONFLICT (lei, effective_date) DO UPDATE SET
-             recorded_date = EXCLUDED.recorded_date, status = EXCLUDED.status,
-             group_type = EXCLUDED.group_type,
-             validation_documents = EXCLUDED.validation_documents,
-             %s = EXCLUDED.%s"
-          table value-col value-col value-col))
+(defn- state-change-upsert [spec]
+  (first (state-change-upsert-sqlvec spec)))
 
 (defn- state-change-params [{:keys [value-fn jsonb?]} record {:keys [recorded-date status group-type validation-documents] :as ev}]
   (let [value (value-fn record)]

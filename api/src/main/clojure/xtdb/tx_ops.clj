@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [hugsql.core :as hugsql]
             [xtdb.error :as err]
+            [xtdb.hugsql :as xt-hugsql]
             [xtdb.time :as time])
   (:import xtdb.util.NormalForm))
 
@@ -149,8 +150,7 @@
                                      "Please use ASSERTs and SQL DML statements instead - "
                                      "see the release notes for more information."]))))
 
-;; `:no-dot-split` is undocumented in HugSQL: without it, a name holding a dot renders as several identifiers.
-(hugsql/def-sqlvec-fns "xtdb/tx_ops.sql" {:quoting :ansi, :no-dot-split true})
+(hugsql/def-sqlvec-fns "xtdb/tx_ops.sql" xt-hugsql/quoted-identifiers)
 
 (defn- sql-params [{:keys [table-name valid-from valid-to]}]
   {:schema (namespace table-name)
