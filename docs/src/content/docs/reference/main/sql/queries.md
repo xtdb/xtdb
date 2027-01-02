@@ -5,6 +5,12 @@ title: SQL Queries
 <details>
 <summary>Changelog (last updated v2.2.2)</summary>
 
+v2.2.2: a doubled quote in a quoted identifier reads as one
+
+: `"a""b"` is the [identifier](#identifiers) `a"b`, as in PostgreSQL, and likewise `` `a``b` `` is ``a`b``.
+
+  Previously the doubled quote was kept as written, so `"a""b"` named `a""b`, and no double-quoted identifier could name `a"b`.
+
 v2.2.2: outer joins no longer match NULL join keys
 
 : An [outer join](#from-clause-joins)'s `ON a.k = b.k` matches no row where either key is NULL, as an inner join's already didn't.
@@ -238,6 +244,18 @@ Use `ONLY` when you want each row's projected validity to reflect the *intersect
 Use the plain form when you want to know the row's *full* stored validity and only use `[X, Y)` to filter which rows come back.
 
 `ONLY` also lets the engine skip pages that would only contribute to the parts of `_valid_from` / `_valid_to` that get clamped away, so it is generally faster than projecting a `GREATEST` / `LEAST` clamp on top of the plain form.
+
+## Identifiers
+
+Tables, columns, aliases, roles and users are named by identifiers, which are either regular or quoted:
+
+- A regular identifier - `film_title` - starts with an ASCII letter or an underscore, and continues with ASCII letters, digits, underscores and `$`.
+  It is case-insensitive: `Film_Title` and `film_title` are the same name.
+- A quoted identifier is enclosed in double quotes or backticks - `"Film Title"`, `` `Film Title` `` - and is case-sensitive.
+  It may contain any character except `/`.
+
+  To include the enclosing quote character, double it: `"a""b"` is the name `a"b`, and `` `a``b` `` is the name ``a`b``.
+  The other quote character needs no doubling: `` `a"b` `` is also the name `a"b`.
 
 ## Expressions
 

@@ -79,9 +79,7 @@
 
                      (visitRegularIdentifier [_ ctx] (symbol (util/str->normal-form-str (.getText ctx))))
 
-                     (visitDelimitedIdentifier [_ ctx]
-                       (let [di-str (.getText ctx)]
-                         (symbol (subs di-str 1 (dec (count di-str))))))))))
+                     (visitDelimitedIdentifier [_ ctx] (symbol (SqlParser/delimitedIdentifierName ctx)))))))
 
 (defrecord QueryExpr [plan col-syms])
 
