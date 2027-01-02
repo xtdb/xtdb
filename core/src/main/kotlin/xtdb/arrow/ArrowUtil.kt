@@ -34,21 +34,16 @@ object ArrowUtil {
 
         val metadataBuf = toByteBuffer(offset + prefixSize, metadataLength - prefixSize)
 
+        val msg = Message.getRootAsMessage(metadataBuf.asReadOnlyBuffer())
+        val recordBatchFB = RecordBatch().also { msg.header(it) }
+
         val bodyBuf = slice(offset + metadataLength, bodyLength).also { it.referenceManager.retain() }
 
-        try {
-            val msg = Message.getRootAsMessage(metadataBuf.asReadOnlyBuffer())
-            val recordBatchFB = RecordBatch().also { msg.header(it) }
-
-            return deserializeRecordBatch(
-                recordBatchFB,
-                bodyBuf ?: error(errorString ?: "Failed to deserialize record batch at offset $offset")
-            )
-
-        } catch (t: Throwable) {
-            bodyBuf.referenceManager.release()
-            throw t
-        }
+        // releases `bodyBuf`, even if it throws
+        return deserializeRecordBatch(
+            recordBatchFB,
+            bodyBuf ?: error(errorString ?: "Failed to deserialize record batch at offset $offset")
+        )
     }
 
     private val ARROW_MAGIC = "ARROW1".toByteArray(StandardCharsets.UTF_8)
@@ -124,12 +119,8 @@ object ArrowUtil {
         val bodyBuffer = slice(block.offset + block.metadataLength, block.bodyLength)
             .apply { referenceManager.retain() }
 
-        return try {
-            deserializeRecordBatch(batch, bodyBuffer)
-        } catch (e: Exception) {
-            bodyBuffer.referenceManager.release()
-            throw e
-        }
+        // releases `bodyBuffer`, even if it throws
+        return deserializeRecordBatch(batch, bodyBuffer)
     }
 
     @JvmOverloads
