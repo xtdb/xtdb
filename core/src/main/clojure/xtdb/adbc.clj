@@ -10,6 +10,7 @@
             [xtdb.error :as err]
             [xtdb.serde :as serde]
             [xtdb.time :as time]
+            [xtdb.tx-ops :as tx-ops]
             [xtdb.util :as util]
             [xtdb.vector.writer :as vw])
   (:import (clojure.lang IReduceInit)
@@ -98,20 +99,20 @@
   "Converts one parsed tx-op map to core `TxOp`s. put/patch build native doc ops; delete/erase/sql
   become a single `TxOp.Sql` (indexed as SQL DML, as the pgwire path does) whose arg-rows are one
   multi-row `RelationReader` — a batch, matching how the connection's own DML coalescing works."
-  [^BufferAllocator al {:keys [op table-name docs doc-ids valid-from valid-to sql arg-rows]}]
+  [^BufferAllocator al {:keys [op table-name docs doc-ids valid-from valid-to sql arg-rows] :as tx-op}]
   (let [[schema table] (when table-name [(namespace table-name) (name table-name)]) ; nil for :sql
-        for-vt (when (or valid-from valid-to) "FOR VALID_TIME FROM ? TO ?")]
+        valid-time? (or valid-from valid-to)]
     (case op
       :put-docs [(TxOp$PutDocs/openFromRows al schema table docs valid-from valid-to)]
       :patch-docs [(TxOp$PatchDocs/openFromRows al schema table docs valid-from valid-to)]
 
       :delete-docs (when (seq doc-ids)
-                     (let [dsql (format "DELETE FROM \"%s\".\"%s\" %s WHERE _id = ?" schema table (or for-vt ""))]
-                       [(TxOp$Sql. dsql (apply vw/open-args al (map #(if for-vt [valid-from valid-to %] [%]) doc-ids)))]))
+                     [(TxOp$Sql. (tx-ops/delete-docs-sql tx-op)
+                                 (apply vw/open-args al (map #(if valid-time? [valid-from valid-to %] [%]) doc-ids)))])
 
       :erase-docs (when (seq doc-ids)
-                    (let [esql (format "ERASE FROM \"%s\".\"%s\" WHERE _id = ?" schema table)]
-                      [(TxOp$Sql. esql (apply vw/open-args al (map vector doc-ids)))]))
+                    [(TxOp$Sql. (tx-ops/erase-docs-sql tx-op)
+                                (apply vw/open-args al (map vector doc-ids)))])
 
       :sql (cond
              (nil? arg-rows) [(TxOp$Sql. sql nil)]

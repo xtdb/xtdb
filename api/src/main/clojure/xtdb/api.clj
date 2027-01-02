@@ -174,45 +174,34 @@
           (map second)
           kvs)))
 
-(defn- for-valid-time-sql [valid-from valid-to]
-  (if (or valid-from valid-to)
-    "FOR VALID_TIME FROM ? TO ?"
-    ""))
-
-(defn- put-docs! [{:keys [table-name docs valid-from valid-to]} conn]
+(defn- put-docs! [{:keys [docs valid-from valid-to] :as tx-op} conn]
   (let [docs (cond->> docs
                (or valid-from valid-to)
                (map (partial into (->> {:xt/valid-from valid-from, :xt/valid-to valid-to}
                                        (into {} (remove (comp nil? val)))))))
-        copy-in (xt-jdbc/copy-in conn (format "COPY \"%s\".\"%s\" FROM STDIN WITH (FORMAT 'transit-json')"
-                                              (namespace table-name) (name table-name)))
+        copy-in (xt-jdbc/copy-in conn (tx-ops/put-docs-sql tx-op))
         bytes (serde/write-transit-seq docs :json)]
     (.writeToCopy copy-in bytes 0 (alength bytes))
     (.endCopy copy-in)))
 
-(defn- patch-docs! [{:keys [table-name docs valid-from valid-to]} conn]
-  (with-open [stmt (jdbc/prepare conn [(format "PATCH INTO \"%s\".\"%s\" %s RECORDS ?"
-                                               (namespace table-name) (name table-name)
-                                               (for-valid-time-sql valid-from valid-to))])]
+(defn- patch-docs! [{:keys [docs valid-from valid-to] :as tx-op} conn]
+  (with-open [stmt (jdbc/prepare conn [(tx-ops/patch-docs-sql tx-op)])]
     (jdbc/execute-batch! stmt (mapv (fn [doc]
                                       (if (or valid-from valid-to)
                                         [valid-from valid-to doc]
                                         [doc]))
                                     docs))))
 
-(defn- delete-docs! [{:keys [table-name doc-ids valid-from valid-to]} conn]
-  (with-open [stmt (jdbc/prepare conn [(format "DELETE FROM \"%s\".\"%s\" %s WHERE _id = ?"
-                                               (namespace table-name) (name table-name)
-                                               (for-valid-time-sql valid-from valid-to))])]
+(defn- delete-docs! [{:keys [doc-ids valid-from valid-to] :as tx-op} conn]
+  (with-open [stmt (jdbc/prepare conn [(tx-ops/delete-docs-sql tx-op)])]
     (jdbc/execute-batch! stmt (mapv (fn [doc-id]
                                       (if (or valid-from valid-to)
                                         [valid-from valid-to doc-id]
                                         [doc-id]))
                                     doc-ids))))
 
-(defn- erase-docs! [{:keys [table-name doc-ids]} conn]
-  (with-open [stmt (jdbc/prepare conn [(format "ERASE FROM \"%s\".\"%s\" WHERE _id = ?"
-                                               (namespace table-name) (name table-name))])]
+(defn- erase-docs! [{:keys [doc-ids] :as tx-op} conn]
+  (with-open [stmt (jdbc/prepare conn [(tx-ops/erase-docs-sql tx-op)])]
     (jdbc/execute-batch! stmt (mapv vector doc-ids))))
 
 (defn- sql! [{:keys [sql arg-rows]} conn]

@@ -14,6 +14,7 @@
             [xtdb.protocols :as xtp]
             [xtdb.serde :as serde]
             [xtdb.time :as time]
+            [xtdb.tx-ops :as tx-ops]
             [xtdb.util :as util]
             [xtdb.vector.writer :as vw])
   (:import (clojure.lang IReduceInit)
@@ -126,14 +127,6 @@
 
 ;; -- tx ops --
 
-(defn- table-sql [table-name]
-  (format "\"%s\".\"%s\"" (namespace table-name) (name table-name)))
-
-(defn- for-valid-time-sql [valid-from valid-to]
-  (if (or valid-from valid-to)
-    "FOR VALID_TIME FROM ? TO ?"
-    ""))
-
 (defn- records-stmts
   "Renders a doc op as `RECORDS {\"col\": ?, …}` statements — one per run of consecutive docs sharing a
   column set, so a homogeneous batch stays a single statement while document order is preserved.
@@ -141,15 +134,13 @@
   The columns go in the statement text rather than in a `RECORDS ?` struct param, because the latter
   can only be planned once the arg struct is known: FlightSQL plans a statement at `prepare`, before the
   args arrive (the pgwire path sidesteps this by not preparing its DML at all)."
-  [verb table-name for-vt vt-args docs]
+  [->sql vt-args docs]
   (for [run (partition-by keys (map (fn [doc]
                                       (into (sorted-map)
                                             (map (juxt (comp util/->normal-form-str key) val))
                                             doc))
                                     docs))]
-    {:sql (format "%s %s %s RECORDS {%s}" verb (table-sql table-name) for-vt
-                  (str/join ", " (map #(format "\"%s\": ?" (str/replace % "\"" "\"\""))
-                                      (keys (first run)))))
+    {:sql (->sql (keys (first run)))
      :arg-rows (mapv #(into (vec vt-args) (vals %)) run)}))
 
 (defn- op->stmts
@@ -160,24 +151,23 @@
 
   put-docs has no `FOR VALID_TIME` form on INSERT, so its valid-time bounds ride in the record itself,
   as they do on the pgwire path's COPY."
-  [{:keys [op table-name docs doc-ids valid-from valid-to sql arg-rows]}]
-  (let [for-vt (for-valid-time-sql valid-from valid-to)
-        vt-args (when (seq for-vt) [valid-from valid-to])]
+  [{:keys [op docs doc-ids valid-from valid-to sql arg-rows] :as tx-op}]
+  (let [vt-args (when (or valid-from valid-to) [valid-from valid-to])]
     (case op
-      :put-docs (records-stmts "INSERT INTO" table-name "" nil
+      :put-docs (records-stmts #(tx-ops/insert-records-sql tx-op %) nil
                                (cond->> docs
                                  (or valid-from valid-to)
                                  (map (partial into (->> {:xt/valid-from valid-from, :xt/valid-to valid-to}
                                                          (into {} (remove (comp nil? val))))))))
 
-      :patch-docs (records-stmts "PATCH INTO" table-name for-vt vt-args docs)
+      :patch-docs (records-stmts #(tx-ops/patch-records-sql tx-op %) vt-args docs)
 
       :delete-docs (when (seq doc-ids)
-                     [{:sql (format "DELETE FROM %s %s WHERE _id = ?" (table-sql table-name) for-vt)
+                     [{:sql (tx-ops/delete-docs-sql tx-op)
                        :arg-rows (mapv (fn [doc-id] (conj (vec vt-args) doc-id)) doc-ids)}])
 
       :erase-docs (when (seq doc-ids)
-                    [{:sql (format "ERASE FROM %s WHERE _id = ?" (table-sql table-name))
+                    [{:sql (tx-ops/erase-docs-sql tx-op)
                       :arg-rows (mapv vector doc-ids)}])
 
       :sql [{:sql sql, :arg-rows arg-rows}])))
