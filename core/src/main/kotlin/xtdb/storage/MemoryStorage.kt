@@ -33,24 +33,35 @@ internal class MemoryStorage(
 
     companion object {
         private fun objectMissingException(path: Path) = IllegalStateException("Object $path doesn't exist.")
+    }
 
-        private fun <K, V> Map<K, V>.lockAndGet(key: K): V? = synchronized(this) { get(key) }
+    private inline fun <T> withRetainedBuf(key: Path, block: (ArrowBuf) -> T): T {
+        val buf = synchronized(memoryStore) {
+            (memoryStore[key] ?: throw objectMissingException(key)).also {
+                it.referenceManager.retain()
+            }
+        }
+        return try {
+            block(buf)
+        } finally {
+            buf.referenceManager.release()
+        }
     }
 
     override fun getByteArray(key: Path): ByteArray =
-        (memoryStore.lockAndGet(key) ?: throw objectMissingException(key)).toByteArray()
+        withRetainedBuf(key) { it.toByteArray() }
 
     override suspend fun getFooter(key: Path): ArrowFooter =
-        (memoryStore.lockAndGet(key) ?: throw objectMissingException(key)).readArrowFooter()
+        withRetainedBuf(key) { it.readArrowFooter() }
 
     override suspend fun getRecordBatch(key: Path, idx: Int): ArrowRecordBatch {
         try {
-            val arrowBuf = memoryStore.lockAndGet(key) ?: throw objectMissingException(key)
+            return withRetainedBuf(key) { arrowBuf ->
+                val arrowBlock = arrowBuf.readArrowFooter().recordBatches.getOrNull(idx)
+                    ?: throw IndexOutOfBoundsException("Record batch index out of bounds of arrow file")
 
-            val arrowBlock = arrowBuf.readArrowFooter().recordBatches.getOrNull(idx)
-                ?: throw IndexOutOfBoundsException("Record batch index out of bounds of arrow file")
-
-            return arrowBuf.toArrowRecordBatchView(arrowBlock)
+                arrowBuf.toArrowRecordBatchView(arrowBlock)
+            }
         } catch (e: Exception) {
             throw IllegalStateException("Failed opening record batch '$key'", e)
         }
