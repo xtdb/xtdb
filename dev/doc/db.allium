@@ -647,7 +647,7 @@ rule TransitionToLeader {
         FollowerStopped(log_processor)
 
         -- Capture the follower's pending block, where it saw a boundary but no upload before the claim.
-        -- The read follows the stop: the follower goes on applying records until then, and one of them may be the upload that closes this very block.
+        -- The follower applies records on the log reader, which is also what runs this promotion, so nothing else can be closing the block now.
         let pending_block = log_processor.pending_block
 
         -- Take the leader role.
@@ -694,7 +694,7 @@ rule TransitionToFollower {
             ResolverExited(tx_resolver)
 
         -- A block this term produced and has not adopted is carried to the new follower, which closes it on a confirmation of that block that the fence admits.
-        -- It is read after the term has ended, as a promotion reads the follower's: the term goes on applying records until then, and one of them may be the upload that closes this very block.
+        -- It is read after the term has ended: the term goes on applying records until then, and one of them may be the upload that closes this very block.
         -- Ending the term mid-boundary leaves no block here at all: that record's apply is incomplete, so it is offered again and the follower opens the block itself, as on any other boundary.
         -- The follower continues from this node's replica position rather than being seeded with one: the read spans the role change.
         log_processor.mode = Follower.created()

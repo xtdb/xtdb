@@ -131,9 +131,9 @@ Each record a leader writes to the replica log is stamped with its term.
 A leader applies and acknowledges a write only after it has read that write back from the replica log at its own term, with no higher-term record ahead of it; a superseded leader reads a higher-term record back, recognises it, and resigns without acknowledging its unconfirmed writes.
 So at most one leader's writes are ever confirmed for a database, without relying on Kafka's transactional producer.
 
-=== Three LogProcessor states
+=== LogProcessor roles
 
-`xtdb.indexer.LogProcessor` is a small state machine, driven by its own replica-log reader — it cuts over when it reads back a claim of its own that conferred, and re-opens a follower when the leader term ends itself:
+`xtdb.indexer.LogProcessor` alternates between two roles on its own replica-log reader — it leads once it reads back a claim of its own that conferred, and follows again once that leader term is over:
 
 Follower (`FollowerLogProcessor`)::
 The default state for a node that isn't currently leader.

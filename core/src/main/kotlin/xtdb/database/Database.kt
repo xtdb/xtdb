@@ -155,8 +155,8 @@ class Database(
     override fun hashCode() = Objects.hash(name)
 
     // Phase 1: cancel-join this database's job tree. A suspend (not `runBlocking`) so DETACH's closer
-    // coroutine needn't park a thread. `close` MUST follow a returned `cancelAndJoin` — see the
-    // SubSystem precedent in LogProcessor. Node shutdown cancels the whole catalog tree at once
+    // coroutine needn't park a thread. `close` MUST follow a returned `cancelAndJoin`.
+    // Node shutdown cancels the whole catalog tree at once
     // instead, so its owner cancel-joins on its behalf and only `close` runs per database.
     suspend fun cancelAndJoin() = job?.cancelAndJoin()
 
@@ -333,7 +333,7 @@ class Database(
             val compactorScope = CoroutineScope(Job(job))
 
             // For open-failure unwinding, each coroutine-owning resource registers a closeable that
-            // cancel-joins its scope then frees it. Per-resource (rather than one global cancel
+            // cancel-joins its scope then frees what it still holds. Per-resource (rather than one global cancel
             // registered last) so a failure *between* resources can't leave safelyOpening freeing a
             // child allocator while its loop is still live. safelyOpening unwinds last-registered-
             // first, so these run before the plain allocator/storage/state closes — children first.
@@ -353,8 +353,8 @@ class Database(
                 watchers.notifyError(e)
             })
 
-            // One per database, outliving every leader term: the partition frees it after the processor that
-            // borrows it, and the `open` registration covers only an open that fails before we get there.
+            // One per database, outliving every leader term: the partition frees it once the job the terms
+            // run under has been joined, and the `open` registration covers only an open that fails before we get there.
             // Gated exactly as the processor's own eligibility to lead is, so a read-only or non-indexing node opens no source and validates no source config.
             val extSource =
                 if (indexerConfig.enabled && !readOnly)
@@ -372,10 +372,7 @@ class Database(
                     flushTimeout = indexerConfig.flushDuration,
                     readOnly = readOnly,
                 )
-                    .also { lp ->
-                        // job.cancelAndJoin joins the term *and* the partition's replica-log reader.
-                        open { AutoCloseable { runBlocking { job.cancelAndJoin() }; lp.close() } }
-                    }
+                    .also { open { AutoCloseable { runBlocking { job.cancelAndJoin() } } } }
             } else null
 
             val meterRegistry = base.meterRegistry
