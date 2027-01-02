@@ -19,9 +19,11 @@
    fails the insert — surfacing unmodelled data rather than silently coercing."
   (:require [clojure.java.io :as io]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [jsonista.core :as json]
             [next.jdbc :as jdbc]
-            [xtdb.datasets.gleif :as gleif])
+            [xtdb.datasets.gleif :as gleif]
+            [xtdb.hugsql :as xt-hugsql])
   (:import [java.time Instant ZoneOffset]
            [java.util.zip GZIPInputStream]
            [org.postgresql.util PGobject]))
@@ -80,26 +82,7 @@
 
 ;;; --- upserts ------------------------------------------------------------------
 
-(def ^:private lei-upsert
-  "INSERT INTO lei
-     (lei, legal_name, legal_address, hq_address, jurisdiction, legal_form_code,
-      entity_category, entity_status, entity_creation_date, registration_status,
-      initial_registration_date, last_update_date, next_renewal_date, managing_lou,
-      other_names)
-   VALUES (?,?,?,?,?,?,
-           ?::entity_category,?::entity_status,?,?::registration_status,
-           ?,?,?,?,?)
-   ON CONFLICT (lei) DO UPDATE SET
-     legal_name = EXCLUDED.legal_name, legal_address = EXCLUDED.legal_address,
-     hq_address = EXCLUDED.hq_address, jurisdiction = EXCLUDED.jurisdiction,
-     legal_form_code = EXCLUDED.legal_form_code,
-     entity_category = EXCLUDED.entity_category, entity_status = EXCLUDED.entity_status,
-     entity_creation_date = EXCLUDED.entity_creation_date,
-     registration_status = EXCLUDED.registration_status,
-     initial_registration_date = EXCLUDED.initial_registration_date,
-     last_update_date = EXCLUDED.last_update_date,
-     next_renewal_date = EXCLUDED.next_renewal_date, managing_lou = EXCLUDED.managing_lou,
-     other_names = EXCLUDED.other_names")
+(hugsql/def-sqlvec-fns "xtdb/datasets/gleif/pg.sql" xt-hugsql/quoted-identifiers)
 
 (defn- lei-params [{:keys [registration] :as record}]
   [(:lei record) (:legal-name record) (->jsonb (:legal-address record)) (->jsonb (:hq-address record))
@@ -120,14 +103,7 @@
 ;;; occurrences — date-only
 
 (defn- occurrence-upsert [table]
-  (format "INSERT INTO %s
-             (lei, effective_date, recorded_date, status, group_type, validation_documents)
-           VALUES (?,?,?,?::event_status,?::event_group_type,?)
-           ON CONFLICT (lei, effective_date) DO UPDATE SET
-             recorded_date = EXCLUDED.recorded_date, status = EXCLUDED.status,
-             group_type = EXCLUDED.group_type,
-             validation_documents = EXCLUDED.validation_documents"
-          table))
+  (first (occurrence-upsert-sqlvec {:table table})))
 
 (defn- occurrence-params [lei {:keys [recorded-date status group-type validation-documents] :as ev}]
   [lei (->ts (event-effective ev)) (->ts recorded-date)
@@ -136,16 +112,8 @@
 
 ;;; state changes — carry the then-current attribute value off the record
 
-(defn- state-change-upsert [{:keys [table value-col]}]
-  (format "INSERT INTO %s
-             (lei, effective_date, recorded_date, status, group_type, validation_documents, %s)
-           VALUES (?,?,?,?::event_status,?::event_group_type,?,?)
-           ON CONFLICT (lei, effective_date) DO UPDATE SET
-             recorded_date = EXCLUDED.recorded_date, status = EXCLUDED.status,
-             group_type = EXCLUDED.group_type,
-             validation_documents = EXCLUDED.validation_documents,
-             %s = EXCLUDED.%s"
-          table value-col value-col value-col))
+(defn- state-change-upsert [spec]
+  (first (state-change-upsert-sqlvec spec)))
 
 (defn- state-change-params [{:keys [value-fn jsonb?]} record {:keys [recorded-date status group-type validation-documents] :as ev}]
   (let [value (value-fn record)]
@@ -197,7 +165,7 @@
                                  (for [ev events :when (recorded-since? since ev)] [record ev])))
                        (group-by (comp :type second)))]
       ;; the lei rows — current state, always upserted:
-      (upsert-batch! conn "lei" lei-upsert (map lei-params records) batch-size)
+      (upsert-batch! conn "lei" (first (lei-upsert-sqlvec)) (map lei-params records) batch-size)
       ;; the events, fanned out by type into their own tables. An unmapped type is
       ;; a data surprise — surface it rather than dropping the event.
       (doseq [[type rec+events] by-type]

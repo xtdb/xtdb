@@ -70,7 +70,7 @@
           (f))))))
 
 (defn- net-income-as-of [t]
-  (-> (xt/q *node* [edgar/q-income-as-of-system-time t cik fy2023-end])
+  (-> (xt/q *node* (edgar/income-as-of-system-time-sqlvec {:system-time t, :cik cik, :period-end fy2023-end}))
       first :net-income-loss))
 
 (t/deftest test-restatement-on-system-time
@@ -86,5 +86,5 @@
 (t/deftest test-restatement-history
   (t/is (= [{:net-income-loss 1000M :form "10-K" :filed #xt/date "2024-02-02"}
             {:net-income-loss 1200M :form "10-K/A" :filed #xt/date "2024-08-01"}]
-           (->> (xt/q *node* [edgar/q-income-restatement-history cik fy2023-end])
+           (->> (xt/q *node* (edgar/income-restatement-history-sqlvec {:cik cik, :period-end fy2023-end}))
                 (mapv #(select-keys % [:net-income-loss :form :filed]))))))

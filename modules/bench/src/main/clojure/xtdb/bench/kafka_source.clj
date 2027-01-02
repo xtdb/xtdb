@@ -10,9 +10,11 @@
    Run: ./gradlew kafka-source -PmessageCount=10000 [-Pyourkit]"
   (:require [clojure.data.json :as json]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [next.jdbc :as jdbc]
             [xtdb.api :as xt]
             [xtdb.bench :as b]
+            [xtdb.hugsql :as xt-hugsql]
             [xtdb.util :as util])
   (:import [io.micrometer.core.instrument Counter DistributionSummary Gauge Meter MeterRegistry]
            [java.sql Connection Statement]
@@ -54,12 +56,10 @@
       (log/infof "produced %,d messages in %.3fs (%.1f msgs/sec)"
                  (long message-count) secs (/ message-count secs)))))
 
-(defn- attach-source-db! [node {:keys [db-name ^String source-topic]}]
-  (with-open [^Connection conn (jdbc/get-connection node)
-              ^Statement stmt (.createStatement conn)]
-    (.execute stmt
-              (format "ATTACH DATABASE %s WITH $$
-log: !Kafka
+(hugsql/def-sqlvec-fns "xtdb/bench/kafka_source.sql" xt-hugsql/quoted-identifiers)
+
+(defn- source-db-config [source-topic]
+  (format "log: !Kafka
   cluster: kafkaCluster
   topic: %s-replica
 externalSource: !KafkaConnect
@@ -70,15 +70,20 @@ externalSource: !KafkaConnect
     value.converter: org.apache.kafka.connect.json.JsonConverter
     value.converter.schemas.enable: \"false\"
   indexer: !Docs
-    table: patient
-$$"
-                      db-name source-topic source-topic))))
+    table: patient"
+          source-topic source-topic))
+
+(defn- attach-source-db! [node {:keys [db-name source-topic]}]
+  (with-open [^Connection conn (jdbc/get-connection node)
+              ^Statement stmt (.createStatement conn)]
+    (.execute stmt (first (attach-source-db-sqlvec {:db-name db-name
+                                                    :config (source-db-config source-topic)})))))
 
 (defn- drain! [node {:keys [db-name ^long message-count]}]
-  (let [query (format "SELECT COUNT(*) n FROM %s.public.patient" db-name)
+  (let [query (count-patients-sqlvec {:db-name db-name})
         ;; table only exists once the source has indexed its first record
         row-count (fn [] (or (try
-                               (:n (first (xt/q node [query])))
+                               (:n (first (xt/q node query)))
                                (catch Exception _ nil))
                              0))
         start-ms (System/currentTimeMillis)]
@@ -97,11 +102,11 @@ $$"
                 (recur logged-ms logged-n))))))))
 
 (defn- verify! [node {:keys [db-name ^long message-count sample]}]
-  (let [n (:n (first (xt/q node [(format "SELECT COUNT(*) n FROM %s.public.patient" db-name)])))]
+  (let [n (:n (first (xt/q node (count-patients-sqlvec {:db-name db-name}))))]
     (when-not (= message-count n)
       (throw (ex-info "row count mismatch" {:expected message-count, :actual n}))))
   (doseq [{:keys [_id] :as doc} @sample]
-    (let [row (first (xt/q node [(format "SELECT * FROM %s.public.patient WHERE _id = ?" db-name) _id]))]
+    (let [row (first (xt/q node (patient-by-id-sqlvec {:db-name db-name, :id _id})))]
       (when-not (= {:xt/id _id
                     :resource-type (:resource_type doc)
                     :status (:status doc)

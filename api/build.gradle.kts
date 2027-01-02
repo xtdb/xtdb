@@ -44,6 +44,8 @@ dependencies {
 
     api(libs.caffeine)
 
+    api(libs.hugsql.core)
+
     implementation(libs.pgjdbc)
 
     testImplementation(libs.next.jdbc)

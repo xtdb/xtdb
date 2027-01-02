@@ -15,6 +15,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [cognitect.transit :as transit]
+            [hugsql.core :as hugsql]
             [xtdb.serde :as serde])
   (:import [java.time Instant LocalDateTime ZoneOffset]
            [java.time.format DateTimeFormatter]))
@@ -42,39 +43,10 @@
     {:anchor (first (transit-files (io/file dir "anchor")))
      :deltas (transit-files (io/file dir "deltas"))}))
 
-;;; Demo queries — run via (xt/q node [<query> & params]) against the `gleif`
+;;; Demo queries — run via (xt/q node (<query>-sqlvec {…})) against the `gleif`
 ;;; database the GleifPgIndexer populates over CDC.
 
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
-(def q-entity-as-of-system-time
-  "Entity state as XTDB knew it at a given system-time. Run at T1 (before a
-   correction) and again at a later T2 (after it landed): the same query at T1
-   still returns the original, proving the prior basis is immutable."
-  ;; params: [system-time-instant, lei]
-  "SELECT r._id, r.legal_name, r.entity_status, r._valid_from, r._valid_to
-   FROM lei FOR SYSTEM_TIME AS OF ? AS r
-   WHERE r._id = ?")
-
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
-(def q-entity-as-of-valid-time
-  "Corrected truth: the value effective at a real-world date, as XTDB knows it
-   now — even if the correction was recorded (system-time) later."
-  ;; params: [valid-date, lei]
-  "SELECT r._id, r.legal_name, r.entity_status, r._valid_from, r._valid_to
-   FROM lei FOR VALID_TIME AS OF ? AS r
-   WHERE r._id = ?")
-
-#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
-(def q-legal-name-history
-  "An entity's legal-name history as bitemporal state: every version the name has
-   held, with the valid-time span each was effective. The state-change events
-   wrote one version per change (valid-from the effective date), so XT's
-   _valid_from/_valid_to bracket the real-world intervals."
-  ;; params: [lei]
-  "SELECT n.legal_name, n._valid_from, n._valid_to
-   FROM lei_legal_name_changes FOR ALL VALID_TIME AS n
-   WHERE n._id = ?
-   ORDER BY n._valid_from")
+(hugsql/def-sqlvec-fns "xtdb/datasets/gleif.sql")
 
 (comment
   ;; ── GLEIF federation demo — end-to-end run-through ───────────────────────────
@@ -139,11 +111,11 @@
                          :user "postgres" :password "postgres"})]
     (gleif-pg/submit-gleif-pg! pg-conn (dataset "src/test/resources/data/gleif"))) ; ~227,922 lei rows
 
-  ;; 5. Query the bitemporal history against the `gleif` database. q-legal-name-history
-  ;;    et al. (above) show truth-as-of-then vs corrected-truth-now. Pick a real LEI
+  ;; 5. Query the bitemporal history against the `gleif` database. legal-name-history
+  ;;    et al. (in gleif.sql) show truth-as-of-then vs corrected-truth-now. Pick a real LEI
   ;;    off the loaded data first: (jdbc/execute! pg-conn ["SELECT lei FROM lei LIMIT 5"]).
   
   (with-open [conn (.build (-> (.createConnectionBuilder node) (.database "gleif")))]
-    (xt/q conn [q-legal-name-history "<lei>"]))
+    (xt/q conn (legal-name-history-sqlvec {:lei "<lei>"})))
 
   (.close node))

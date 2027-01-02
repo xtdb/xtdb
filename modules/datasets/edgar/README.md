@@ -46,8 +46,8 @@ The REPL snippets live in a `(comment …)` block at the bottom of the relevant 
    The Postgres-load step has its own rich comment — with `psql` verification queries and how to watch per-quarter progress — at the bottom of `xtdb.datasets.edgar.pg`.
 
 After the load, `SELECT count(*) FROM income_statement;` confirms the dataset and loader landed.
-Once the `edgar` database is attached, `q-income-restatement-history` (defined in `xtdb.datasets.edgar`) walks every vintage of a statement for one period — where a value changes between consecutive `filed` dates, a restatement occurred.
-`q-income-as-of-system-time` and `q-balance-as-of-valid-time` show truth-as-of-then versus corrected-truth-now — the point the federation makes.
+Once the `edgar` database is attached, `income-restatement-history` (defined in `xtdb/datasets/edgar.sql`) walks every vintage of a statement for one period — where a value changes between consecutive `filed` dates, a restatement occurred.
+`income-as-of-system-time` and `balance-as-of-valid-time` show truth-as-of-then versus corrected-truth-now — the point the federation makes.
 
 ## Replica identity — the EDGAR-specific gotcha
 

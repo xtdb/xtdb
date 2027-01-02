@@ -1,14 +1,16 @@
 (ns xtdb.api-test
-  (:require [clojure.test :as t :refer [deftest]]
+  (:require [clojure.string :as str]
+            [clojure.test :as t :refer [deftest]]
             [xtdb.api :as xt]
             [xtdb.basis :as basis]
             [xtdb.compactor :as c]
             [xtdb.serde :as serde]
-            [xtdb.test-util :as tu :refer [*conn*]]
+            [xtdb.test-util :as tu :refer [*conn* *node*]]
             [xtdb.time :as time]
             [xtdb.util :as util])
   (:import (java.lang AutoCloseable)
-           (java.time Duration LocalDate ZoneId)))
+           (java.time Duration LocalDate ZoneId)
+           (xtdb.api.error Incorrect)))
 
 (t/use-fixtures :each (tu/with-each-connectable (t/join-fixtures [tu/with-mock-clock tu/with-node])))
 
@@ -781,3 +783,54 @@ VALUES (2, DATE '2022-01-01', DATE '2021-01-01')"])
   (let [{:keys [latest-submitted-msg-ids latest-processed-msg-ids]} (xt/status *conn*)]
     (t/is (seq latest-submitted-msg-ids))
     (t/is (= latest-submitted-msg-ids latest-processed-msg-ids))))
+
+(t/deftest tx-op-names-stay-identifiers
+  (doseq [[schema table :as schema+table] [["other" "docs"]
+                                           ["my.schema" "my.docs"]]
+          :let [table-name (keyword schema table)
+                from (format "\"%s\".\"%s\"" schema table)]]
+    (t/testing (pr-str schema+table)
+      (xt/execute-tx *node* [[:put-docs table-name {:xt/id 0, :n "native"}]])
+      (xt/execute-tx *conn* [(into [:put-docs table-name] (for [id (range 1 5)] {:xt/id id, :n "put"}))
+                             [:patch-docs table-name {:xt/id 1, :n "patched"}]
+                             [:delete-docs table-name 0]
+                             [:erase-docs table-name 2]
+                             [:delete-docs {:from table-name, :valid-from #inst "2030"} 3]])
+
+      (t/is (= [{:xt/id 1, :n "patched"} {:xt/id 3, :n "put"} {:xt/id 4, :n "put"}]
+               (xt/q *node* (str "SELECT * FROM " from " ORDER BY _id"))))
+
+      (t/is (= [1 4]
+               (map :xt/id (xt/q *node* (str "SELECT _id FROM " from " FOR VALID_TIME AS OF DATE '2031-01-01' ORDER BY _id")))))
+
+      (t/is (= [{:table-schema schema, :table-name table}]
+               (xt/q *node* ["SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema = ? AND table_name = ?"
+                             schema table]))))))
+
+(t/deftest tx-op-names-cant-change-the-statement
+  (xt/execute-tx *node* [(into [:put-docs :docs] (for [id (range 1 5)] {:xt/id id, :n "original"}))])
+
+  (let [docs-history #(xt/q *node* "SELECT *, _valid_from, _valid_to FROM docs FOR ALL VALID_TIME ORDER BY _id, _valid_from")
+        before (docs-history)]
+    (doseq [table-name [(keyword "docs\" as \"x")
+                        (keyword "my\".\"schema" "docs\" as \"x")]
+            tx-op [[:put-docs table-name {:xt/id 1, :n "put"}]
+                   [:patch-docs table-name {:xt/id 1, :n "patched"}]
+                   [:delete-docs table-name 1]
+                   [:delete-docs {:from table-name, :valid-from #inst "2030"} 3]
+                   [:erase-docs table-name 2]]]
+      (try
+        (xt/execute-tx *conn* [tx-op])
+        ;; in-process, `:put-docs` and `:delete-docs` disagree on the name of a table holding a `"`
+        (catch Incorrect e
+          (when-not (str/includes? (ex-message e) "Table not found")
+            (throw e))))
+      (t/is (= before (docs-history))
+            (pr-str tx-op))))
+
+  (let [col (keyword "n\": 1, \"m")]
+    (xt/execute-tx *conn* [[:put-docs :cols {:xt/id 1, col "put"} {:xt/id 2, col "put"}]
+                           [:patch-docs :cols {:xt/id 1, col "patched"}]])
+    (t/is (= [#{1 "patched"} #{2 "put"}]
+             (map (comp set vals) (xt/q *node* "SELECT * FROM cols ORDER BY _id")))
+          "a hostile column name stays one column")))

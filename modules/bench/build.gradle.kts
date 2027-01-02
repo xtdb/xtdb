@@ -9,6 +9,7 @@ plugins {
 java.toolchain.languageVersion.set(JavaLanguageVersion.of(25))
 
 dependencies {
+    compileOnlyApi(files("src/main/resources"))
     api(project(":"))
     api(project(":xtdb-api"))
     api(project(":xtdb-core"))
