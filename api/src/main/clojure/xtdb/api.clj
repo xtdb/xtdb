@@ -8,6 +8,7 @@
   For a remote node, connect using the `xtdb.api/client` function."
 
   (:require [clojure.string :as str]
+            [hugsql.core :as hugsql]
             [next.jdbc :as jdbc]
             [xtdb.backtick :as backtick]
             [xtdb.basis :as basis]
@@ -58,17 +59,17 @@
           (map second)
           kvs)))
 
+(hugsql/def-sqlvec-fns "xtdb/api.sql")
+
 (defn- xtql->sql [xtql]
-  (format "XTQL ($$ %s $$ %s)"
-          (pr-str xtql)
-          (->> (repeat (or (when (seq? xtql)
-                             (let [[op params & _] xtql]
-                               (when (and (or (= 'fn op) (= 'fn* op))
-                                          (vector? params))
-                                 (count params))))
-                           0)
-                       ", ?")
-               (str/join ""))))
+  (let [param-count (or (when (seq? xtql)
+                          (let [[op params & _] xtql]
+                            (when (and (or (= 'fn op) (= 'fn* op))
+                                       (vector? params))
+                              (count params))))
+                        0)]
+    (first (xtql-query-sqlvec {:query (pr-str xtql)
+                               :placeholders (str/join (repeat param-count ", ?"))}))))
 
 (defn- ->jdbc-plan-q
   "A read-only reducible over an open JDBC connection. `open-conn!` returns `[conn close?]` so the
