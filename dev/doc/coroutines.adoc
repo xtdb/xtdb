@@ -1,30 +1,131 @@
 = Coroutines in XTDB
 
-:written: 2026-06-11
+:written: 2026-12-18
 
-Notes on coroutine patterns and gotchas specific to this codebase, supplementing the link:https://kotlinlang.org/docs/coroutines-overview.html[official Kotlin docs].
-We are on kotlinx-coroutines `1.10.2`; source links point there.
+How XTDB uses Kotlin coroutines, supplementing the link:https://kotlinlang.org/docs/coroutines-overview.html[official Kotlin docs].
+We are on kotlinx-coroutines `1.11.0`; source links point there.
+We're migrating the codebase to these idioms; new code should always follow them.
+
+== One job tree, shaped like the code
+
+The aim is a single job tree that follows the shape of the code: a coroutine is a child of the code that started it, and a scope returns only once its children have.
+With that shape, handling an exception in a coroutine is the same as handling one in ordinary code — it is thrown, propagates up the tree to whatever can decide what it means, and is caught there.
+
+So we build from structured concurrency's own pieces only: `coroutineScope`, `launch`, and `async`/`await`.
+Anything that detaches a coroutine from that tree, or stops its failure travelling up it, works against the aim — `SupervisorJob`/`supervisorScope`, `CoroutineExceptionHandler`, the `Job()`/`CoroutineScope()` constructors, `GlobalScope`.
+
+== Idioms
+
+=== A `suspend` function returns when its work is done; a `CoroutineScope` extension returns at once
+
+The signature tells a caller which it is getting, so a function is never both.
+
+=== Failures propagate
+
+A child that fails fails its parent, which cancels the child's siblings and rethrows.
+Catch an exception where something can decide what it means, as in ordinary code — not to keep it from reaching its parent.
+Isolation between siblings comes from a catch, not a supervisor: a child that catches its own failure doesn't fail its parent, all the way up to the root.
+
+=== A `CancellationException` means "this coroutine was cancelled"
+
+That is the only meaning a caught `CancellationException` (CE) should have, but Kotlin also delivers one when a coroutine that wasn't cancelled:
+
+* sends to or receives from a channel someone else cancelled;
+* awaits a cancelled `Deferred` — or a cancelled Java future, since on the JVM `CancellationException` *is* `java.util.concurrent.CancellationException` (link:https://github.com/Kotlin/kotlinx.coroutines/issues/3658[kotlinx.coroutines#3658]);
+* times out in `withTimeout`, or is interrupted inside `runInterruptible`;
+* calls external code we don't control — a client library, or an SPI implementation such as an `ExternalSource` — which may throw a CE for any of these reasons, or of its own accord.
+
+A coroutine that ends with a CE counts as cancelled, not failed, so it doesn't fail its parent (see link:https://kotlinlang.org/docs/exception-handling.html[Coroutine exceptions handling]): a stray CE ends its work without a trace.
+Wherever code decides something because it caught a CE, it checks first that the CE is its own:
+
+[source,kotlin]
+----
+catch (e: CancellationException) {
+    currentCoroutineContext().ensureActive()                   // ours: rethrown
+    throw Fault("… stopped …", "xtdb.<area>/stopped", cause = e) // someone else's: a failure
+}
+----
+
+=== A channel is cancelled only by its consumer or its owner
+
+A producer `close()`s a channel it has finished with; the consumer, or the component that owns it, `cancel()`s it once nothing is receiving.
+Nothing else cancels a channel a live coroutine may still be receiving from.
+
+=== Polling for cancellation makes it prompt, not safe
+
+Polling — `ensureActive()` at the top of a long loop, `yield()` in a CPU-bound stretch — makes a cancelled coroutine stop promptly.
+Don't count on a suspend call to poll for you: a `select`, `send` or `withLock` that can complete without suspending doesn't check for cancellation, so a loop built only from them may never notice it has been cancelled.
+A cancel can still land between any poll and the write after it, so a write that races a cancel has to be safe however the race falls — idempotent, or fenced.
 
 == Patterns
 
-=== Two-phase teardown
+=== Scoped resources: `withX { }`
 
-A long-running unit (a leader/follower indexer term, the compactor) owns standing resources — a child allocator, and for the leader its replica producer and ext source — that were acquired *before* its coroutines launched and must be freed *after* they stop.
+A resource whose coroutines live exactly as long as a block:
 
-The shape is symmetric with construction: resources owned from a unit's instantiation (created there, or handed to it) are freed at the unit's `close()`; resources a coroutine creates *during* the job are freed in that job's own `finally`/`use`.
-The unit's lifetime, not the job's, is what owns the standing resources — so we don't make the job's end the unit's end.
+[source,kotlin]
+----
+suspend fun <R> withThing(…, block: suspend (Thing) -> R): R =
+    Thing(…).use { thing ->
+        coroutineScope {
+            launch { thing.run() }
+            block(thing).also { coroutineContext.cancelChildren() }
+        }
+    }
+----
 
-We tear these down in two explicit phases:
+`use` closes the resource only once the scope, and so everything using it, has finished.
+`cancelChildren()` reaches only the resource's own coroutines: `block` is handed no scope to launch into, and anything it launches in a `coroutineScope` of its own has finished by the time it returns.
+
+=== Asking a component: the reply travels in the request
+
+To ask a component that runs its own loop and wait for the answer, send it a `CompletableDeferred` on its inbox, with the inbox's `onUndeliveredElement` cancelling any it never receives.
+The component completes the replies it has taken, and cancels them in a `finally` when it stops; the caller awaits its reply with the CE check above, turning a cancelled reply into a `Fault`.
+`Compactor.compactAll` is the shape.
+
+=== Freeing a resource once its coroutines have stopped
+
+A resource is freed only once every coroutine that uses it has stopped — and an Arrow allocator only after its children, which Arrow requires.
+There are three ways to get that ordering.
+
+In each, a unit is constructed and started in one step.
+Splitting the two invents a state, "constructed but not started", that nothing else needs; the tells are a `lateinit` scope, a "not yet running" variant bolted onto an otherwise-total state machine, and a `check` to keep callers out of it.
+
+==== By structure: `withX`
+
+The default.
+When a resource's coroutines live as long as a block, `withX` (above) gives the ordering lexically: `use` closes the resource only after `coroutineScope` has joined every coroutine that used it.
+
+==== A child whose end an event decides
+
+When something other than the code decides when a child ends — a leader term ends when leadership is lost, not when its code finishes — launch it and cancel it in the same scope, so the `Job` never leaves the function that started it:
+
+[source,kotlin]
+----
+coroutineScope {
+    val term = launch { runTerm() }
+    leadershipLost.await()
+    term.cancel()
+}
+----
+
+The scope still joins the child before it returns, so this composes with `withX` around it.
+
+==== Two-phase teardown, where code that isn't a coroutine stops the tree
+
+Something outside the tree has to stop it — a public `close()`, or a callback on a third-party thread.
+A unit's standing resources — a child allocator, say — are acquired before its coroutines launch, and freed after they stop.
+That `close()` stops the tree, then frees them, in two explicit phases:
 
 Phase 1 (stop)::
-Cancel-and-join the unit's Job.
-At the database level this is a single `job.cancelAndJoin()` over the whole tree (every term, the compactor and the source-log subscription run under that one `job`); at the role level it is a scoped cancel of just that role's Job (used on Kafka rebalance).
+Cancel-and-join the Job it holds for the tree it stops.
 
 Phase 2 (free)::
-Call a synchronous `AutoCloseable.close()` on each unit, freeing its standing resources in allocator-parentage order — children before parents, which Arrow requires.
+Call a synchronous `AutoCloseable.close()` on each unit, freeing its standing resources in allocator-parentage order — children before parents.
 
-The ordering contract is the whole point: Phase 2 runs *after* Phase 1 has joined, so it executes with no live coroutine touching those resources.
+Phase 2 runs *after* Phase 1 has joined, so it executes with no live coroutine touching those resources.
 Closing is then plain synchronous code — no `NonCancellable`, no cleanup welded onto a Job, no race against the parent's join.
+Resources owned from a unit's instantiation (created there, or handed to it) are freed at the unit's `close()`; resources a coroutine creates *during* the job are freed in that job's own `finally`/`use`.
 
 `Database.close()` is the canonical shape:
 
@@ -34,6 +135,7 @@ runBlocking { job?.cancelAndJoin() }                          // Phase 1: stop +
 (partitions.values + listOf(storage, allocator)).closeAll()  // Phase 2: free, children before db allocator
 ----
 
+Its `job` is the whole database's tree — every term, the compactor and the source-log subscription.
 Each `DatabasePartition.close()` in that `closeAll()` frees its term (`LogProcessor.close()` → the live term's processor) and compactor (`Compactor.ForDatabase.close()` → the driver) child allocators before the database allocator closes last.
 
 The same split is mirrored on the open-failure path: in `Database.open`, each coroutine-owning resource registers a `safelyOpening` closeable that cancel-joins its own scope and then frees it, so a mid-open throw tears each resource down two-phase — never freeing a child allocator while its loop is still live.
@@ -43,58 +145,20 @@ Implementation rules that keep this safe:
 
 * A unit's `close()` MUST be called only after its Job has been cancelled and joined.
   State this as a precondition on the method; it runs no cancellation itself.
-* `close()` MUST stay non-suspend, so a rebalance callback that closes a term mid-flight completes within the joined coroutine frame rather than suspending.
+* `close()` MUST stay non-suspend, so Phase 2 stays plain synchronous code that nothing can cancel halfway through.
 * Standing resources are acquired before the loop and freed by `close()`.
   Resources a coroutine acquires *itself* mid-flight still belong in `.use`/`try-finally` inside the body — they are not standing resources and are not Phase 2's concern.
-* A role is modelled as `(job, closeable)` (`LogProcessor.State`) so that a job-less or unfreeable role is unrepresentable.
-
-=== Who launches a unit's coroutines
-
-Two-phase teardown says a unit's `close()` runs after its Job is joined.
-It doesn't say who launched that Job, and the answer follows from whose lifetime the unit has.
-
-A unit whose lifetime is strictly *inside* its owner's exposes a `run`/`runTerm` suspend function that the owner launches, and the owner holds the Job::
-An indexer term is the case.
-Several come and go over one partition's life, and it is the transport, through the owner, that decides when one ends — at a moment the term itself doesn't choose.
-So the owner needs a handle in order to stop it, and that handle is what `LogProcessor.State` pairs with the processor to free.
-
-A unit whose lifetime *is* its owner's launches from its own initialiser, and takes the scope as a constructor parameter::
-`LogProcessor` is the case.
-One per partition, created and closed with the database, and stopped only by the database's job tree being cancelled.
-There is no moment at which the owner stops this one thing and keeps the rest, so a handle buys nothing — and the scope it would be launched on is the same scope its constructor is handed.
-
-Splitting construction from starting where the two lifetimes coincide invents a state, "constructed but not started", that nothing else needs.
-The tells are a `lateinit` scope, a "not yet running" variant bolted onto an otherwise-total state machine, and a `check` to keep callers out of it.
-
-Two arguments look like reasons to split and aren't:
-
-* *Proving the unit is ready.*
-  A constructor returning is exactly as strong a proof as a `launch` returning — in both cases nothing can hold the object before its work exists.
-  Reach for a start method because the owner needs a handle, never to make readiness provable.
-* *Keeping `this` out of the constructor.*
-  An initialiser only publishes a half-built object when the launched body needs `this` — a unit that is its own record processor, say.
-  Where the body touches only an already-constructed collaborator, a field initialiser is safe.
-
-A fresh `SupervisorJob` marks a boundary a failure must not cross, which is a separate question from who launched the unit and from how many coroutines it runs.
-That boundary is the database scope: its Job is a supervisor and its handler is `watchers.notifyError`, so a role's fault is reported without cancelling the source-log subscription beside it.
-Within a role, a plain `scope.launch` is what you want, because a role's coroutines are meant to fail together — the leader's replica-log reader is a child of the term's Job precisely so that a read that fails ends the term.
-
-=== Accepted behaviour: resources of a self-crashed unit are freed lazily
-
-Because freeing rides on the explicit teardown (rebalance or db close) rather than on Job completion, a unit that *crashes internally with no following rebalance* holds its resources until the next lifecycle event — a rebalance (which cancel-then-closes the old term) or database close.
-This is by design.
-A self-crashed term has already poisoned `watchers` via `notifyError`, so the node is in an error state headed for shutdown; the window is "until close", not a leak; and wiring crash → close would re-introduce the completion-driven free path this model deliberately removes (see the gotchas below for why that path is hazardous).
 
 == Gotchas — why cleanup no longer rides on Job completion
 
 These were the failure modes of welding resource cleanup onto a Job's completion (the now-removed `launchWithCleanup` helper, and `invokeOnCompletion`).
-Both vanish under two-phase teardown, because Phase 2 runs with no live coroutines — but the reasoning is worth keeping, since the temptation to free a resource "when the coroutine finishes" recurs.
+Both vanish when a resource is freed only once its coroutines have stopped — by `withX`'s `use`, or by two-phase teardown's Phase 2 — but the reasoning is worth keeping, since the temptation to free a resource "when the coroutine finishes" recurs.
 
 === A cancel before first dispatch skips the coroutine body entirely
 
 With `CoroutineStart.DEFAULT`, a coroutine cancelled before its first dispatch never executes its block — including any `try/finally` inside it.
 Cleanup hung on a `finally` therefore silently doesn't run if the scope is cancelled in the window between `launch` returning and the dispatcher first running the coroutine — leaking anything acquired before the launch (allocators, drivers) that the cleanup was meant to free.
-Phase 2 sidesteps this entirely: the free is unconditional sequential code keyed off the unit existing, not off its coroutine having run.
+Freeing outside the coroutine sidesteps this: `withX`'s `use` and two-phase teardown's `close()` run whether or not the coroutine ever did.
 
 === `invokeOnCompletion` is not a fence over `cancelAndJoin`
 
@@ -119,14 +183,18 @@ private tailrec fun tryWaitForChild(state: Finishing, child: ChildHandleNode, ..
 <2> Child already final — the parent skips it without registering a wait.
 
 So if your `invokeOnCompletion` handler does any non-trivial work — slow I/O, multiple `.close()` calls — that work can race the parent's `cancelAndJoin` returning and whatever happens next.
-Under two-phase teardown the free isn't a completion handler at all: the parent joins first (Phase 1), then frees synchronously (Phase 2), so there is nothing to race.
+Neither `withX` nor two-phase teardown frees in a completion handler: both join first, then free, so there is nothing to race.
 
 Background: this was the root cause of link:https://github.com/xtdb/xtdb/issues/5703[#5703].
 
+== Testing
+
+`runTest`'s `advanceUntilIdle()` can return without running work launched in `backgroundScope`; `runCurrent()` runs it — see the link:https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/-test-scope/background-scope.html[`TestScope.backgroundScope` KDoc].
+
 == Source pointers
 
-* link:https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/JobSupport.kt[`JobSupport.kt`] — `Job` state machine.
+* link:https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/JobSupport.kt[`JobSupport.kt`] — `Job` state machine.
   Functions worth knowing: `finalizeFinishingState`, `completeStateFinalization`, `tryWaitForChild`, `continueCompleting`, `notifyCompletion`, `cancelImpl`.
-* link:https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/kotlinx-coroutines-core/common/src/CompletionHandler.common.kt[`CompletionHandler.common.kt`] — `JobNode` hierarchy (`ChildHandleNode`, `ChildCompletion`, `ResumeOnCompletion`).
-* link:https://kotlinlang.org/docs/cancellation-and-timeouts.html[Kotlin: Cancellation and timeouts] — official guide.
+* link:https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/CompletionHandler.common.kt[`CompletionHandler.common.kt`] — `JobNode` hierarchy (`ChildHandleNode`, `ChildCompletion`, `ResumeOnCompletion`).
+* link:https://kotlinlang.org/docs/cancellation-and-timeouts.html[Kotlin: Cancellation and timeouts] and link:https://kotlinlang.org/docs/exception-handling.html[Coroutine exceptions handling] — official guides.
 * link:https://elizarov.medium.com/structured-concurrency-722d765aa952[Structured concurrency] (Elizarov) — design intent behind parent/child Job relationships.
