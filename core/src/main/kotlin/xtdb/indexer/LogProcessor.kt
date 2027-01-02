@@ -248,13 +248,15 @@ class LogProcessor(
                 // Claimed before reading anything, so a database nobody has led is writable without waiting out an election.
                 if (highestTermSeen == 0L) claimLeadership()
 
+                val records = ReplicaLogCursor(tail, electionDriver::electionTimeout)
+
                 while (true) {
-                    val records = tail.poll(electionDriver.electionTimeout())
+                    val record = records.next()
 
                     currentCoroutineContext().ensureActive()
                     if (state.job.isCompleted) reopenFollower()
 
-                    if (records.isEmpty()) claimLeadership() else records.forEach { handleRecord(it) }
+                    if (record == null) claimLeadership() else handleRecord(record)
                 }
             }
         } catch (e: Throwable) {
@@ -398,7 +400,7 @@ class LogProcessor(
     @Volatile
     private var state: State = openFollower()
 
-    /** A term that has ended stays in [state] until the reader's next poll, and leads nothing meanwhile. */
+    /** A term that has ended stays in [state] until the reader next reads, and leads nothing meanwhile. */
     val isLeader get() = state.let { it is Leading && !it.job.isCompleted }
 
     // Held here rather than on the term's cutter, because a Micrometer gauge keeps the state object it was
