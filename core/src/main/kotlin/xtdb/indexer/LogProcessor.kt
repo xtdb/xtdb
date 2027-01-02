@@ -204,31 +204,29 @@ class LogProcessor(
 
     // The role state machine — see allium/log-processor-lifecycle.allium.
     private sealed interface State : AutoCloseable {
-        val scope: CoroutineScope
-
-        val job get() = scope.coroutineContext.job
-
         suspend fun handleReplicaMessage(record: Log.Record<ReplicaMessage>)
     }
 
-    private class Following(val proc: FollowerLogProcessor, override val scope: CoroutineScope) : State {
+    private class Following(val proc: FollowerLogProcessor) : State {
         /** Set while a claim of ours is in flight, cleared when we read it back — see [adjudicateClaim]. */
         var claimMsgId: MessageId? = null
 
         override fun close() = proc.close()
 
         override suspend fun handleReplicaMessage(record: Log.Record<ReplicaMessage>) {
-            scope.async { proc.handleRecord(record) }.await()
+            proc.handleRecord(record)
         }
     }
 
     private class Leading(
         val proc: LeaderLogProcessor,
-        override val scope: CoroutineScope,
+        private val scope: CoroutineScope,
         private val replicaMsgs: SendChannel<ReplicaApply>,
         val awaitNoGarbage: suspend () -> Unit,
         val leaderTerm: Long,
     ) : State {
+        val job get() = scope.coroutineContext.job
+
         override fun close() = proc.close()
 
         override suspend fun handleReplicaMessage(record: Log.Record<ReplicaMessage>) {
@@ -236,11 +234,11 @@ class LogProcessor(
         }
     }
 
-    // A role's scope is the database's, with a job of its own so that stopping the role leaves the
+    // A term's scope is the database's, with a job of its own so that stopping the term leaves the
     // partition's tail running. Derived from `scope` rather than built from the job alone: a bare
     // `CoroutineScope(job)` carries no dispatcher, so every apply would land on Dispatchers.Default —
     // which under a simulation's virtual clock is a deadlock, the scheduler having nothing left to advance.
-    private fun roleScope(job: Job) = scope + job
+    private fun termScope(job: Job) = scope + job
 
     private suspend fun tailReplica() {
         try {
@@ -252,7 +250,7 @@ class LogProcessor(
                     val records = tail.poll(electionDriver.electionTimeout())
 
                     currentCoroutineContext().ensureActive()
-                    if (state.job.isCompleted) reopenFollower()
+                    state.let { if (it is Leading && it.job.isCompleted) reopenFollower(it) }
 
                     if (records.isEmpty()) claimLeadership() else records.forEach { handleRecord(it) }
                 }
@@ -263,15 +261,14 @@ class LogProcessor(
         }
     }
 
-    private fun reopenFollower() {
-        val role = state
+    private fun reopenFollower(ended: Leading) {
         LOG.info("[$dbName] role ended — re-opening follower")
 
-        // Read after the role's job has completed, which is the edge that publishes it: a term applies until then, and one of those applies may be the adopt that closes this block.
+        // Read after the term's job has completed, which is the edge that publishes it: a term applies until then, and one of those applies may be the adopt that closes this block.
         // See [BlockCutter.pendingBlock] for what dropping the handover costs.
-        val pendingBlock = (role as? Leading)?.proc?.pendingBlock
+        val pendingBlock = ended.proc.pendingBlock
 
-        role.close()
+        ended.close()
         state = openFollower(pendingBlock)
     }
 
@@ -318,14 +315,14 @@ class LogProcessor(
                 if (role is Leading) {
                     LOG.info("[$dbName] term $msgTerm voided — resigning")
                     role.job.cancelAndJoin()
-                    reopenFollower()
+                    reopenFollower(role)
                 }
 
                 // Rather than waiting for an empty read: a voided term confirms nothing further, so there is no incumbent to wait out.
                 claimLeadership()
             }
 
-            // A role ending cancels the handle mid-record, so the record is re-offered to whatever replaces that role.
+            // A term ending cancels the handle mid-record, so the record is re-offered to the follower that replaces it.
             Verdict.APPLY ->
                 while (true) {
                     currentCoroutineContext().ensureActive()
@@ -336,16 +333,18 @@ class LogProcessor(
                         if (role is Leading && msgTerm > role.leaderTerm) {
                             LOG.info("[$dbName] superseded by term $msgTerm — resigning")
                             role.job.cancelAndJoin()
-                            reopenFollower()
+                            reopenFollower(role)
                             continue
                         }
 
                         role.handleReplicaMessage(record)
                         break
-                    } catch (_: CancellationException) {
-                        // The cancel came from that role ending, so join before replacing it, or `openFollower` would race the teardown it is seeded from.
+                    } catch (e: CancellationException) {
+                        if (role !is Leading) throw e
+
+                        // The cancel came from that term ending, so join before replacing it, or `openFollower` would race the teardown it is seeded from.
                         role.job.join()
-                        reopenFollower()
+                        reopenFollower(role)
                     } catch (e: Throwable) {
                         LOG.error(
                             e,
@@ -356,7 +355,7 @@ class LogProcessor(
                 }
         }
 
-        // Below the apply: a role ending mid-record leaves the position short, which is what re-offers the record.
+        // Below the apply: a term ending mid-record leaves the position short, which is what re-offers the record.
         // A record the tail fenced or the role held advances it all the same.
         latestReplicaMsgId = record.msgId
 
@@ -391,7 +390,7 @@ class LogProcessor(
             meterRegistry = base.meterRegistry,
         )
 
-        return Following(proc, roleScope(Job(scope.coroutineContext.job)))
+        return Following(proc)
     }
 
     // Volatile: the replica reader is the sole writer, but the `xtdb.log.leader` gauge reads it from the metrics thread.
@@ -435,15 +434,8 @@ class LogProcessor(
 
         // Reaching the catch below *is* "the follower was stopped", so every exit re-opens one — no flag guards it.
         try {
-            // Arrow won't close a parent allocator while a child buffer is live, so a cancellation inside the join would leave the follower's allocator unclosable.
-            // Bounded: these only unwind.
-            withContext(NonCancellable) {
-                following.job.cancelAndJoin()
-                following.proc.close()
-
-                // After the join: until then the follower may still apply the upload that closes this block, and taking it meanwhile finishes the same block twice.
-                pendingBlock = following.proc.pendingBlock
-            }
+            following.close()
+            pendingBlock = following.proc.pendingBlock
 
             val replicaAppender = ReplicaLogAppender(logsDriver, termId, electionDriver)
 
@@ -491,7 +483,7 @@ class LogProcessor(
                 }
             }
 
-            state = Leading(proc, roleScope(termJob), replicaMsgs, awaitNoGarbage = proc.gc::awaitNoGarbage, termId)
+            state = Leading(proc, termScope(termJob), replicaMsgs, awaitNoGarbage = proc.gc::awaitNoGarbage, termId)
 
             LOG.info("[$dbName] leader startup complete, resuming after $resumeAfterMsgId")
         } catch (e: Throwable) {

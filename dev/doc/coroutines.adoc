@@ -9,7 +9,7 @@ We are on kotlinx-coroutines `1.10.2`; source links point there.
 
 === Two-phase teardown
 
-A long-running unit (a leader/follower indexer term, the compactor) owns standing resources — a child allocator, and for the leader its replica producer and ext source — that were acquired *before* its coroutines launched and must be freed *after* they stop.
+A long-running unit (a leader term, the compactor) owns standing resources — a child allocator, and for the leader its replica producer and ext source — that were acquired *before* its coroutines launched and must be freed *after* they stop.
 
 The shape is symmetric with construction: resources owned from a unit's instantiation (created there, or handed to it) are freed at the unit's `close()`; resources a coroutine creates *during* the job are freed in that job's own `finally`/`use`.
 The unit's lifetime, not the job's, is what owns the standing resources — so we don't make the job's end the unit's end.
@@ -18,7 +18,7 @@ We tear these down in two explicit phases:
 
 Phase 1 (stop)::
 Cancel-and-join the unit's Job.
-At the database level this is a single `job.cancelAndJoin()` over the whole tree (every term, the compactor and the source-log subscription run under that one `job`); at the role level it is a scoped cancel of just that role's Job (used on Kafka rebalance).
+At the database level this is a single `job.cancelAndJoin()` over the whole tree (every term, the compactor and the source-log subscription run under that one `job`); at the term level it is a scoped cancel of just that leader term's Job (when a higher term supersedes it, or a gap in its records voids it).
 
 Phase 2 (free)::
 Call a synchronous `AutoCloseable.close()` on each unit, freeing its standing resources in allocator-parentage order — children before parents, which Arrow requires.
@@ -46,7 +46,8 @@ Implementation rules that keep this safe:
 * `close()` MUST stay non-suspend, so a rebalance callback that closes a term mid-flight completes within the joined coroutine frame rather than suspending.
 * Standing resources are acquired before the loop and freed by `close()`.
   Resources a coroutine acquires *itself* mid-flight still belong in `.use`/`try-finally` inside the body — they are not standing resources and are not Phase 2's concern.
-* A role is modelled as `(job, closeable)` (`LogProcessor.State`) so that a job-less or unfreeable role is unrepresentable.
+* A leader term is modelled as `(job, closeable)` (`LogProcessor.Leading`) so that a job-less or unfreeable term is unrepresentable.
+  A follower (`LogProcessor.Following`) launches nothing and applies each record as a call on the replica-log reader, so it has only the closeable.
 
 === Who launches a unit's coroutines
 
@@ -54,9 +55,9 @@ Two-phase teardown says a unit's `close()` runs after its Job is joined.
 It doesn't say who launched that Job, and the answer follows from whose lifetime the unit has.
 
 A unit whose lifetime is strictly *inside* its owner's exposes a `run`/`runTerm` suspend function that the owner launches, and the owner holds the Job::
-An indexer term is the case.
+A leader term is the case.
 Several come and go over one partition's life, and it is the transport, through the owner, that decides when one ends — at a moment the term itself doesn't choose.
-So the owner needs a handle in order to stop it, and that handle is what `LogProcessor.State` pairs with the processor to free.
+So the owner needs a handle in order to stop it, and that handle is what `LogProcessor.Leading` pairs with the processor to free.
 
 A unit whose lifetime *is* its owner's launches from its own initialiser, and takes the scope as a constructor parameter::
 `LogProcessor` is the case.
@@ -77,7 +78,7 @@ Two arguments look like reasons to split and aren't:
 
 A fresh `SupervisorJob` marks a boundary a failure must not cross, which is a separate question from who launched the unit and from how many coroutines it runs.
 That boundary is the database scope: its Job is a supervisor and its handler is `watchers.notifyError`, so a role's fault is reported without cancelling the source-log subscription beside it.
-Within a role, a plain `scope.launch` is what you want, because a role's coroutines are meant to fail together — the leader's replica-log reader is a child of the term's Job precisely so that a read that fails ends the term.
+Within a leader term, a plain `scope.launch` is what you want, because a term's coroutines are meant to fail together — its replica-log appender is a child of the term's Job precisely so that an append that throws ends the term.
 
 === Accepted behaviour: resources of a self-crashed unit are freed lazily
 

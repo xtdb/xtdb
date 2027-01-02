@@ -61,6 +61,7 @@ class LogProcessorTest {
         // The 5-10x election range comes off this, as in production.
         electionDriver: ElectionDriver = RealElectionDriver(assertInterval = 25.milliseconds),
         val bufferPool: MemoryStorage = MemoryStorage(allocator, epoch = 0),
+        val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
         logsDriver: (LogProcessor.LogsDriver) -> LogProcessor.LogsDriver = { it },
     ) : AutoCloseable {
         private val partition = TestPartition(
@@ -76,7 +77,6 @@ class LogProcessorTest {
 
         val partitionState get() = partition.state
         val watchers = Watchers(latestTxId = -1, latestSourceMsgId = -1)
-        val scope = CoroutineScope(SupervisorJob())
 
         val logProc = LogProcessor(
             allocator, nodeBase, mockk(relaxed = true),
@@ -266,6 +266,30 @@ class LogProcessorTest {
                 assertEquals(1L, node.watchers.latestTxId, "the superseded leader's tx was never applied")
                 assertEquals(2L, node.logProc.highestTermSeen)
                 assertTrue(leader.msgId < superseded.msgId)
+            }
+        }
+    }
+
+    @Test
+    fun `a record that will not apply stops a following node's reader and its database`() = runTest {
+        withFreshLogs { sourceLog, replicaLog ->
+            val readerFailure = CompletableDeferred<Throwable>()
+            val scope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e -> readerFailure.complete(e) })
+
+            TestNode(sourceLog, replicaLog, readOnly = true, scope = scope).use { node ->
+                val unloadable = replicaLog.appendMessage(
+                    ReplicaMessage.ResolvedTx(
+                        1, Instant.now(), true, null, mapOf("public/docs" to ByteString.copyFrom(byteArrayOf(1, 2, 3))),
+                        srcMsgId = 1, termId = 1
+                    )
+                )
+
+                withContext(Dispatchers.Default) {
+                    withTimeout(5_000) { readerFailure.await() }
+                }
+
+                assertEquals(unloadable.msgId, node.watchers.exception?.msgId)
+                assertTrue(node.logProc.latestReplicaMsgId < unloadable.msgId, "the reader never got past the record")
             }
         }
     }
