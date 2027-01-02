@@ -46,7 +46,7 @@
           (f))))))
 
 (defn- net-income-as-of-system-time [t]
-  (-> (xt/q *node* [edgar/q-income-as-of-system-time t aapl-cik q1-end])
+  (-> (xt/q *node* (edgar/income-as-of-system-time-sqlvec {:system-time t, :cik aapl-cik, :period-end q1-end}))
       first :net-income-loss))
 
 (t/deftest test-income-loads-via-transit
@@ -57,11 +57,11 @@
 (t/deftest test-income-restatement-history
   ;; a single filing → one vintage on the restatement trail.
   (t/is (= [{:net-income-loss 33916000000M :form "10-Q" :filed #xt/date "2024-02-02"}]
-           (->> (xt/q *node* [edgar/q-income-restatement-history aapl-cik q1-end])
+           (->> (xt/q *node* (edgar/income-restatement-history-sqlvec {:cik aapl-cik, :period-end q1-end}))
                 (mapv #(select-keys % [:net-income-loss :form :filed]))))))
 
 (defn- assets-as-of-valid-time [d]
-  (-> (xt/q *node* [edgar/q-balance-as-of-valid-time d aapl-cik])
+  (-> (xt/q *node* (edgar/balance-as-of-valid-time-sqlvec {:valid-time d, :cik aapl-cik}))
       first :assets))
 
 (t/deftest test-balance-valid-time
@@ -72,7 +72,7 @@
 
 (t/deftest test-issuer
   (t/is (= [{:cik aapl-cik :entity-name "APPLE INC"}]
-           (xt/q *node* [edgar/q-issuer aapl-cik]))))
+           (xt/q *node* (edgar/issuer-sqlvec {:cik aapl-cik})))))
 
 (t/deftest test-parse-statement-shape
   (with-open [in (-> (io/input-stream (io/file "target/edgar-test-mirror/transit/2025q4.transit.json.gz"))

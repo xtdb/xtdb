@@ -2,8 +2,10 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [next.jdbc :as jdbc]
             [xtdb.api :as xt]
+            [xtdb.hugsql :as xt-hugsql]
             [xtdb.util :as util])
   (:import clojure.lang.MapEntry
            (io.airlift.tpch TpchColumn TpchColumnType$Base TpchEntity TpchTable)
@@ -157,14 +159,14 @@
 
   (log/info "Transacted TPC-H tables..."))
 
+(hugsql/def-sqlvec-fns "xtdb/datasets/tpch.sql" xt-hugsql/quoted-identifiers)
+
 (defn- tpch-table->dml [^TpchTable table]
-  (format "INSERT INTO %s (%s) VALUES (%s)"
-          (.getTableName table)
-          (->> (cons "_id" (for [^TpchColumn col (.getColumns table)]
-                             (.getColumnName col)))
-               (str/join ", "))
-          (->> (repeat (inc (count (.getColumns table))) "?")
-               (str/join ", "))))
+  (let [cols (cons "_id" (for [^TpchColumn col (.getColumns table)]
+                           (.getColumnName col)))]
+    (first (insert-rows-sqlvec {:table (.getTableName table)
+                                :cols cols
+                                :placeholders (str/join ", " (repeat (count cols) "?"))}))))
 
 (defn- tpch-table->dml-params [^TpchTable table, scale-factor]
   (let [table-name (.getTableName table)

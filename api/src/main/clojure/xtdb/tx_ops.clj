@@ -1,6 +1,8 @@
 (ns xtdb.tx-ops
   (:require [clojure.string :as str]
+            [hugsql.core :as hugsql]
             [xtdb.error :as err]
+            [xtdb.hugsql :as xt-hugsql]
             [xtdb.time :as time])
   (:import xtdb.util.NormalForm))
 
@@ -147,3 +149,33 @@
                           (str/join ["tx-fns are no longer supported, as of 2.0.0-beta7. "
                                      "Please use ASSERTs and SQL DML statements instead - "
                                      "see the release notes for more information."]))))
+
+(hugsql/def-sqlvec-fns "xtdb/tx_ops.sql" xt-hugsql/quoted-identifiers)
+
+(defn- sql-params [{:keys [table-name valid-from valid-to]}]
+  {:schema (namespace table-name)
+   :table (name table-name)
+   :for-valid-time (when (or valid-from valid-to)
+                     (for-valid-time))})
+
+(defn put-docs-sql ^String [tx-op]
+  (first (put-docs-sqlvec (sql-params tx-op))))
+
+(defn patch-docs-sql ^String [tx-op]
+  (first (patch-docs-sqlvec (sql-params tx-op))))
+
+(defn delete-docs-sql ^String [tx-op]
+  (first (delete-docs-sqlvec (sql-params tx-op))))
+
+(defn erase-docs-sql ^String [tx-op]
+  (first (erase-docs-sqlvec (sql-params tx-op))))
+
+(defn- record-params [tx-op cols]
+  (assoc (sql-params tx-op)
+         :fields [(str/join ", " (map #(first (record-field {:col %})) cols))]))
+
+(defn insert-records-sql ^String [tx-op cols]
+  (first (insert-records-sqlvec (record-params tx-op cols))))
+
+(defn patch-records-sql ^String [tx-op cols]
+  (first (patch-records-sqlvec (record-params tx-op cols))))

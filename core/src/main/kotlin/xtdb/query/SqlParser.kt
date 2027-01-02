@@ -79,16 +79,22 @@ fun String.parseStatementAst() = singleQueryCache[this]
 
 fun String.parseMultiStatement() = multiQueryCache[this]
 
-// RegularIdentifier folds to normal form (lower-case, dashes→underscores); a DELIMITED_IDENTIFIER keeps its
-// case, quotes stripped — mirrors xtdb.sql/identifier-sym.
+/** The name [ctx] denotes: its enclosing quotes stripped, and each doubled quote within read as one. Case is preserved. */
+fun delimitedIdentifierName(ctx: Sql.DelimitedIdentifierContext): String {
+    val text = ctx.text
+    val quote = text.take(1)
+    return text.substring(1, text.length - 1).replace(quote + quote, quote)
+}
+
+// RegularIdentifier folds to normal form (lower-case, dashes→underscores) — mirrors xtdb.sql/identifier-sym.
 private fun identStr(ctx: Sql.IdentifierContext): String = when (ctx) {
-    is Sql.DelimitedIdentifierContext -> ctx.text.let { it.substring(1, it.length - 1) }
+    is Sql.DelimitedIdentifierContext -> delimitedIdentifierName(ctx)
     else -> normalForm(ctx.text)
 }
 
 // session parameter / variable names are lower-cased rather than normal-formed — mirrors pgwire's session-param-name.
 private fun sessionParamName(ctx: Sql.IdentifierContext): String = when (ctx) {
-    is Sql.DelimitedIdentifierContext -> ctx.text.substring(1, ctx.text.length - 1)
+    is Sql.DelimitedIdentifierContext -> delimitedIdentifierName(ctx)
     else -> ctx.text
 }.lowercase()
 

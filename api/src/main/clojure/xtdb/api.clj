@@ -8,6 +8,7 @@
   For a remote node, connect using the `xtdb.api/client` function."
 
   (:require [clojure.string :as str]
+            [hugsql.core :as hugsql]
             [next.jdbc :as jdbc]
             [xtdb.backtick :as backtick]
             [xtdb.basis :as basis]
@@ -46,29 +47,31 @@
 (defn- parse-tx-ops [ops]
   (mapv tx-ops/parse-tx-op ops))
 
+(hugsql/def-sqlvec-fns "xtdb/api.sql")
+
+(defn- join-options [options]
+  (into [(str/join ", " (map first options))]
+        (mapcat rest)
+        options))
+
 (defn- begin-ro-sql [{:keys [default-tz await-token snapshot-token snapshot-time current-time]}]
-  (let [kvs (->> [["TIMEZONE = ?" (some-> default-tz str)]
-                  ["SNAPSHOT_TOKEN = ?" snapshot-token]
-                  ["SNAPSHOT_TIME = ?" snapshot-time]
-                  ["CLOCK_TIME = ?" current-time]
-                  ["AWAIT_TOKEN = ?" await-token]]
-                 (into [] (filter (comp some? second))))]
-    (into [(format "BEGIN READ ONLY WITH (%s)"
-                   (str/join ", " (map first kvs)))]
-          (map second)
-          kvs)))
+  (begin-read-only-sqlvec
+   {:options (join-options (cond-> []
+                             (some? default-tz) (conj (timezone-option {:tz (str default-tz)}))
+                             (some? snapshot-token) (conj (snapshot-token-option {:snapshot-token snapshot-token}))
+                             (some? snapshot-time) (conj (snapshot-time-option {:snapshot-time snapshot-time}))
+                             (some? current-time) (conj (clock-time-option {:current-time current-time}))
+                             (some? await-token) (conj (await-token-option {:await-token await-token}))))}))
 
 (defn- xtql->sql [xtql]
-  (format "XTQL ($$ %s $$ %s)"
-          (pr-str xtql)
-          (->> (repeat (or (when (seq? xtql)
-                             (let [[op params & _] xtql]
-                               (when (and (or (= 'fn op) (= 'fn* op))
-                                          (vector? params))
-                                 (count params))))
-                           0)
-                       ", ?")
-               (str/join ""))))
+  (let [param-count (or (when (seq? xtql)
+                          (let [[op params & _] xtql]
+                            (when (and (or (= 'fn op) (= 'fn* op))
+                                       (vector? params))
+                              (count params))))
+                        0)]
+    (first (xtql-query-sqlvec {:query (pr-str xtql)
+                               :placeholders (str/join (repeat param-count ", ?"))}))))
 
 (defn- ->jdbc-plan-q
   "A read-only reducible over an open JDBC connection. `open-conn!` returns `[conn close?]` so the
@@ -164,55 +167,41 @@
    (into [] (plan-q node query opts))))
 
 (defn- begin-rw-sql [{:keys [system-time default-tz async? metadata]}]
-  (let [kvs (->> [["TIMEZONE = ?" (some-> default-tz str)]
-                  ["SYSTEM_TIME = ?" system-time]
-                  ["METADATA = ?" metadata]]
-                 (into [] (filter (comp some? second))))]
-    (into [(format "BEGIN READ WRITE WITH (%s, ASYNC = %s)"
-                   (str/join ", " (map first kvs))
-                   (boolean async?))]
-          (map second)
-          kvs)))
+  (begin-read-write-sqlvec
+   {:options (join-options (cond-> []
+                             (some? default-tz) (conj (timezone-option {:tz (str default-tz)}))
+                             (some? system-time) (conj (system-time-option {:system-time system-time}))
+                             (some? metadata) (conj (metadata-option {:metadata metadata}))))
+    :async (str (boolean async?))}))
 
-(defn- for-valid-time-sql [valid-from valid-to]
-  (if (or valid-from valid-to)
-    "FOR VALID_TIME FROM ? TO ?"
-    ""))
-
-(defn- put-docs! [{:keys [table-name docs valid-from valid-to]} conn]
+(defn- put-docs! [{:keys [docs valid-from valid-to] :as tx-op} conn]
   (let [docs (cond->> docs
                (or valid-from valid-to)
                (map (partial into (->> {:xt/valid-from valid-from, :xt/valid-to valid-to}
                                        (into {} (remove (comp nil? val)))))))
-        copy-in (xt-jdbc/copy-in conn (format "COPY \"%s\".\"%s\" FROM STDIN WITH (FORMAT 'transit-json')"
-                                              (namespace table-name) (name table-name)))
+        copy-in (xt-jdbc/copy-in conn (tx-ops/put-docs-sql tx-op))
         bytes (serde/write-transit-seq docs :json)]
     (.writeToCopy copy-in bytes 0 (alength bytes))
     (.endCopy copy-in)))
 
-(defn- patch-docs! [{:keys [table-name docs valid-from valid-to]} conn]
-  (with-open [stmt (jdbc/prepare conn [(format "PATCH INTO \"%s\".\"%s\" %s RECORDS ?"
-                                               (namespace table-name) (name table-name)
-                                               (for-valid-time-sql valid-from valid-to))])]
+(defn- patch-docs! [{:keys [docs valid-from valid-to] :as tx-op} conn]
+  (with-open [stmt (jdbc/prepare conn [(tx-ops/patch-docs-sql tx-op)])]
     (jdbc/execute-batch! stmt (mapv (fn [doc]
                                       (if (or valid-from valid-to)
                                         [valid-from valid-to doc]
                                         [doc]))
                                     docs))))
 
-(defn- delete-docs! [{:keys [table-name doc-ids valid-from valid-to]} conn]
-  (with-open [stmt (jdbc/prepare conn [(format "DELETE FROM \"%s\".\"%s\" %s WHERE _id = ?"
-                                               (namespace table-name) (name table-name)
-                                               (for-valid-time-sql valid-from valid-to))])]
+(defn- delete-docs! [{:keys [doc-ids valid-from valid-to] :as tx-op} conn]
+  (with-open [stmt (jdbc/prepare conn [(tx-ops/delete-docs-sql tx-op)])]
     (jdbc/execute-batch! stmt (mapv (fn [doc-id]
                                       (if (or valid-from valid-to)
                                         [valid-from valid-to doc-id]
                                         [doc-id]))
                                     doc-ids))))
 
-(defn- erase-docs! [{:keys [table-name doc-ids]} conn]
-  (with-open [stmt (jdbc/prepare conn [(format "ERASE FROM \"%s\".\"%s\" WHERE _id = ?"
-                                               (namespace table-name) (name table-name))])]
+(defn- erase-docs! [{:keys [doc-ids] :as tx-op} conn]
+  (with-open [stmt (jdbc/prepare conn [(tx-ops/erase-docs-sql tx-op)])]
     (jdbc/execute-batch! stmt (mapv vector doc-ids))))
 
 (defn- sql! [{:keys [sql arg-rows]} conn]

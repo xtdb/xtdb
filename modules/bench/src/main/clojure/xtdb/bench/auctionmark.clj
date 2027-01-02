@@ -2,13 +2,17 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [xtdb.api :as xt]
             [xtdb.bench :as b]
+            [xtdb.hugsql :as xt-hugsql]
             [xtdb.time :as time])
   (:import (java.time Duration)
            (java.util Map UUID)
            [java.util.concurrent ConcurrentHashMap]
            [java.util.concurrent.atomic AtomicLong]))
+
+(hugsql/def-sqlvec-fns "xtdb/bench/auctionmark.sql" xt-hugsql/quoted-identifiers)
 
 (defn random-price [worker] (.nextDouble (b/rng worker)))
 
@@ -71,11 +75,7 @@
          res []]
     (if (and gag-id gav-id)
       (let [{:keys [gag-name gav-name]}
-            (first (xt/q node
-                         ["SELECT gag.name gag_name, gav.name gav_name
-                           FROM gag, gav
-                           WHERE gav._id = ? AND gag._id = ? AND gav.gag_id = gag._id"
-                          gav-id gag-id]))]
+            (first (xt/q node (attribute-names-sqlvec {:gav-id gav-id, :gag-id gag-id})))]
         (recur gag-ids gav-ids (into res [gag-name gav-name])))
       (str (b/random-str worker) " " (str/join " " res)))))
 
@@ -224,14 +224,8 @@
   (let [now (b/current-timestamp worker)
         now-minus-60s (.minusSeconds now 60)]
     (proc-post-auction worker
-                       (vec (for [{:keys [item-id] :as due-item} (xt/q node ["SELECT _id AS item_id FROM item WHERE (start_date BETWEEN ? AND ?) AND status = ? ORDER BY _id ASC LIMIT 100"
-                                                                             now-minus-60s now :open])]
-                              (if-let [{:keys [buyer-id]} (first
-                                                           (xt/q node ["SELECT ib.bidder_id AS buyer_id
-                                                                   FROM item_max_bid AS imb
-                                                                     JOIN item_bid AS ib ON (ib._id = imb.max_bid_id)
-                                                                   WHERE imb._id = ?"
-                                                                       item-id]))]
+                       (vec (for [{:keys [item-id] :as due-item} (xt/q node (items-due-sqlvec {:from now-minus-60s, :to now, :status :open}))]
+                              (if-let [{:keys [buyer-id]} (first (xt/q node (winning-bidder-sqlvec {:item-id item-id})))]
                                 (assoc due-item :buyer-id buyer-id)
                                 due-item))))))
 
@@ -241,11 +235,7 @@
                 item-id])))
 
 (defn get-user-info [node user-id {:keys [seller-items? buyer-items? feedback?]}]
-  [(xt/q node ["SELECT u._id user_id, rating, created, balance,
-                       sattr0, sattr1, sattr2, sattr3, sattr4, r.name AS region
-                FROM user u JOIN region r ON (u.region_id = r._id)
-                WHERE u._id = ?"
-               user-id])
+  [(xt/q node (user-info-sqlvec {:user-id user-id}))
 
    #_
    (cond
@@ -392,9 +382,9 @@
   (xt/execute-tx node
                  (for [[table cols] tables
                        :let [t (str/replace (name table) \- \_)]]
-                   [:sql (if (seq cols)
-                           (format "CREATE TABLE %s (%s)" t (str/join ", " (map name cols)))
-                           (str "CREATE TABLE " t))])))
+                   [:sql (first (if (seq cols)
+                                  (create-table-with-cols-sqlvec {:table t, :cols (map name cols)})
+                                  (create-table-sqlvec {:table t})))])))
 
 (defn load-phase-submit-tasks [sf]
   [{:t :call, :f (fn [{:keys [node]}] (create-tables! node))}

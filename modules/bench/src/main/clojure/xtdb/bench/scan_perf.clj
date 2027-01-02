@@ -1,12 +1,14 @@
 (ns xtdb.bench.scan-perf
   (:require [clojure.string :as str]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [taoensso.tufte :as tufte :refer [p]]
             [xtdb.api :as xt]
             [xtdb.bench :as b]
             [xtdb.compactor :as c]
             [xtdb.datasets.scan-items :as scan-items]
             [xtdb.error :as err]
+            [xtdb.hugsql :as xt-hugsql]
             [xtdb.test-util :as tu]
             [xtdb.util :as util])
   (:import (java.time Duration)))
@@ -14,11 +16,18 @@
 (defn- get-conn ^java.sql.Connection [^xtdb.api.DataSource node]
   (.build (.createConnectionBuilder node)))
 
-(defn- ?s [n]
-  (str "(" (str/join ", " (repeat n "?")) ")"))
+(hugsql/def-sqlvec-fns "xtdb/bench/scan_perf.sql" xt-hugsql/quoted-identifiers)
 
-(defn- or-clause [col n]
-  (str/join " OR " (repeat n (str col " = ?"))))
+(defn- in-query [col vals]
+  (item-ids-in-sqlvec {:col col, :vals vals}))
+
+(defn- or-query [col n vals]
+  (into (item-ids-or-sqlvec {:predicate [(str/join " OR " (repeat n (first (col-equals {:col col}))))]}) vals))
+
+(defn- query-fn
+  "Takes the query already rendered, so that the rendering stays out of the measurement."
+  [query]
+  #(xt/q % query))
 
 (defn get-distributed-items
   "Fetch 1000 spread and 1000 clustered items for scan benchmarking."
@@ -28,24 +37,11 @@
         step (max (quot cnt n) 1)
         mid (quot cnt 2)
 
-        cols "_id, item$content_key, item$lang, item$length, item$published_at, item$author_name"
+        cols ["_id" "item$content_key" "item$lang" "item$length" "item$published_at" "item$author_name"]
 
-        spread-1000 (vec (xt/q conn
-                               [(str "SELECT " cols " FROM ("
-                                     "  SELECT " cols ", row_number() OVER (ORDER BY _id) as rn"
-                                     "  FROM items"
-                                     ") AS numbered WHERE (rn - 1) % ? = 0"
-                                     "  ORDER BY rn"
-                                     "  LIMIT ?")
-                                step n]))
+        spread-1000 (vec (xt/q conn (conj (spread-items-sqlvec {:cols cols}) step n)))
 
-        clustered-1000 (vec (xt/q conn
-                                  [(str "SELECT " cols " FROM ("
-                                        "  SELECT " cols ", row_number() OVER (ORDER BY _id) as rn"
-                                        "  FROM items"
-                                        ") AS numbered WHERE rn BETWEEN ? AND ?"
-                                        "  ORDER BY rn")
-                                   mid (+ mid n -1)]))]
+        clustered-1000 (vec (xt/q conn (conj (clustered-items-sqlvec {:cols cols}) mid (+ mid n -1))))]
     {:spread-10 (vec (take-nth 100 spread-1000))
      :spread-100 (vec (take-nth 10 spread-1000))
      :spread-1000 spread-1000
@@ -67,30 +63,30 @@
   (let [ids #(mapv :xt/id %)]
     [{:id :scan-spread-in-10
       :expected-rows (count spread-10)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE _id IN " (?s 10))] (ids spread-10)))}
+      :f (query-fn (in-query "_id" (ids spread-10)))}
      {:id :scan-clustered-in-10
       :expected-rows (count clustered-10)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE _id IN " (?s 10))] (ids clustered-10)))}
+      :f (query-fn (in-query "_id" (ids clustered-10)))}
      {:id :scan-spread-or-10
       :expected-rows (count spread-10)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE " (or-clause "_id" 10))] (ids spread-10)))}
+      :f (query-fn (or-query "_id" 10 (ids spread-10)))}
      {:id :scan-clustered-or-10
       :expected-rows (count clustered-10)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE " (or-clause "_id" 10))] (ids clustered-10)))}
+      :f (query-fn (or-query "_id" 10 (ids clustered-10)))}
 
      {:id :scan-spread-in-100
       :expected-rows (count spread-100)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE _id IN " (?s 100))] (ids spread-100)))}
+      :f (query-fn (in-query "_id" (ids spread-100)))}
      {:id :scan-clustered-in-100
       :expected-rows (count clustered-100)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE _id IN " (?s 100))] (ids clustered-100)))}
+      :f (query-fn (in-query "_id" (ids clustered-100)))}
 
      {:id :scan-spread-in-1000
       :expected-rows (count spread-1000)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE _id IN " (?s 1000))] (ids spread-1000)))}
+      :f (query-fn (in-query "_id" (ids spread-1000)))}
      {:id :scan-clustered-in-1000
       :expected-rows (count clustered-1000)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE _id IN " (?s 1000))] (ids clustered-1000)))}]))
+      :f (query-fn (in-query "_id" (ids clustered-1000)))}]))
 
 (defn scan-items-by-content-key-queries
   [{:keys [spread-10 spread-100 spread-1000 clustered-10 clustered-100 clustered-1000]}]
@@ -98,30 +94,30 @@
     ;; content_key is a random uuid per item, so an IN over n of them matches n rows just as an _id IN does
     [{:id :content-key-spread-in-10
       :expected-rows (count spread-10)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE item$content_key IN " (?s 10))] (ckeys spread-10)))}
+      :f (query-fn (in-query "item$content_key" (ckeys spread-10)))}
      {:id :content-key-clustered-in-10
       :expected-rows (count clustered-10)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE item$content_key IN " (?s 10))] (ckeys clustered-10)))}
+      :f (query-fn (in-query "item$content_key" (ckeys clustered-10)))}
      {:id :content-key-spread-or-10
       :expected-rows (count spread-10)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE " (or-clause "item$content_key" 10))] (ckeys spread-10)))}
+      :f (query-fn (or-query "item$content_key" 10 (ckeys spread-10)))}
      {:id :content-key-clustered-or-10
       :expected-rows (count clustered-10)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE " (or-clause "item$content_key" 10))] (ckeys clustered-10)))}
+      :f (query-fn (or-query "item$content_key" 10 (ckeys clustered-10)))}
 
      {:id :content-key-spread-in-100
       :expected-rows (count spread-100)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE item$content_key IN " (?s 100))] (ckeys spread-100)))}
+      :f (query-fn (in-query "item$content_key" (ckeys spread-100)))}
      {:id :content-key-clustered-in-100
       :expected-rows (count clustered-100)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE item$content_key IN " (?s 100))] (ckeys clustered-100)))}
+      :f (query-fn (in-query "item$content_key" (ckeys clustered-100)))}
 
      {:id :content-key-spread-in-1000
       :expected-rows (count spread-1000)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE item$content_key IN " (?s 1000))] (ckeys spread-1000)))}
+      :f (query-fn (in-query "item$content_key" (ckeys spread-1000)))}
      {:id :content-key-clustered-in-1000
       :expected-rows (count clustered-1000)
-      :f #(xt/q % (into [(str "SELECT _id FROM items WHERE item$content_key IN " (?s 1000))] (ckeys clustered-1000)))}]))
+      :f (query-fn (in-query "item$content_key" (ckeys clustered-1000)))}]))
 
 (defn scan-items-filter-queries
   "Selective filter queries across different types and selectivities.

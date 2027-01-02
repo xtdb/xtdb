@@ -25,10 +25,12 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [xtdb.api :as xt]
             [xtdb.bench :as b]
             [xtdb.bench.util :as bu]
             [xtdb.error :as err]
+            [xtdb.hugsql :as xt-hugsql]
             [xtdb.util :as util]
             [xtdb.vector.writer :as vw])
   (:import (clojure.lang IReduceInit)
@@ -164,14 +166,16 @@
       (.rollbackTx conn)
       (throw t))))
 
+(hugsql/def-sqlvec-fns "xtdb/bench/food_prices.sql" xt-hugsql/quoted-identifiers)
+
 (defn- create-tables!
   "Declares the tables up front. XTDB infers schema from writes, so the first partition would
   otherwise ask after a `food_prices` that doesn't exist yet and get a planning error — the same
   hole the library plugs, from the other side, by registering its table configs before it ingests."
   [conn]
-  (execute! conn (format "CREATE TABLE %s (%s)" prices-table (str/join ", " (cons "_id" price-columns))))
+  (execute! conn (first (create-prices-table-sqlvec {:table prices-table, :cols (cons "_id" price-columns)})))
   (doseq [{:keys [table]} dimensions]
-    (execute! conn (format "CREATE TABLE %s (_id, id, name)" table))))
+    (execute! conn (first (create-dimension-table-sqlvec {:table table})))))
 
 (defn- bulk-ingest!
   "The library's `adbc_ingest` — Arrow straight into the table, chunked as it chunks."
@@ -205,10 +209,7 @@
   "The rows the batch is about to restate, as XTDB holds them at `basis`."
   [conn ids ^Instant basis]
   (held-by-id conn
-              (format "SELECT t._id, t.price, t.price_usd
-                       FROM %s FOR VALID_TIME AS OF ? FOR SYSTEM_TIME AS OF ? AS t
-                       WHERE t._id IN (SELECT k.x FROM UNNEST(?) AS k(x))"
-                      prices-table)
+              (first (prices-by-id-sqlvec {:table prices-table}))
               ids basis))
 
 (defn- changed
@@ -234,9 +235,7 @@
     (when (seq rows)
       (let [held (timed timers :dim-resolve
                         (held-by-id conn
-                                    (format "SELECT t._id FROM %s AS t
-                                             WHERE t._id IN (SELECT k.x FROM UNNEST(?) AS k(x))"
-                                            table)
+                                    (first (dimension-ids-sqlvec {:table table}))
                                     (map #(get % "id") rows) nil))
             missing (remove #(held (get % "id")) rows)]
         (when (seq missing)
@@ -251,9 +250,7 @@
   ;; the id list can't be chunked here as it can for the reads — a NOT IN over one chunk would close
   ;; out rows the next chunk mentions
   (execute! conn
-            (format "DELETE FROM %s FOR PORTION OF VALID_TIME FROM ? TO NULL AS t
-                     WHERE t._id NOT IN (SELECT k.x FROM UNNEST(?) AS k(x))"
-                    prices-table)
+            (first (close-out-missing-sqlvec {:table prices-table}))
             [basis (vec ids)]))
 
 (defn- ->basis
@@ -329,19 +326,14 @@
         (with-open [conn (xt/open-adbc-conn node)]
           (case interval
             ;; the latest price for every product in every region
-            :latest (xt/q conn (format "SELECT p.place_id, p.product_id, AVG(p.price) AS avg_price
-                                        FROM %s AS p GROUP BY p.place_id, p.product_id" prices-table))
+            :latest (xt/q conn (latest-prices-sqlvec {:table prices-table}))
 
             ;; the same question a few years of valid time ago — the read the library's `asof` hint serves
-            :as-of (xt/q conn [(format "SELECT p.place_id, p.product_id, AVG(p.price) AS avg_price
-                                        FROM %s FOR VALID_TIME AS OF ? AS p
-                                        GROUP BY p.place_id, p.product_id" prices-table)
-                               (.toInstant (.atStartOfDay (LocalDate/parse "2017-01-01") ZoneOffset/UTC))])
+            :as-of (xt/q conn (prices-as-of-sqlvec {:table prices-table
+                                                    :as-of (.toInstant (.atStartOfDay (LocalDate/parse "2017-01-01") ZoneOffset/UTC))}))
 
             ;; the whole restatement history, which is what the bitemporality is being paid for
-            :history (xt/q conn (format "SELECT p.product_id, COUNT(*) AS versions
-                                         FROM %s FOR ALL VALID_TIME AS p
-                                         GROUP BY p.product_id" prices-table)))))})
+            :history (xt/q conn (price-history-sqlvec {:table prices-table})))))})
 
 (defmethod b/cli-flags :food-prices [_]
   [[nil "--size SIZE" "dataset size"

@@ -15,6 +15,7 @@ plugins {
 java.toolchain.languageVersion.set(JavaLanguageVersion.of(25))
 
 dependencies {
+    compileOnlyApi(files("src/main/resources"))
     api(project(":"))
     api(project(":xtdb-api"))
     api(project(":xtdb-core"))
@@ -22,6 +23,7 @@ dependencies {
     api(libs.tpch)
     api(libs.clojure.data.csv)   // EDGAR mirror parses the quarterly TSVs
     api(libs.jsonista)
+    api(libs.hugsql.core)
     api(libs.next.jdbc)
 
     api(libs.aws.s3)

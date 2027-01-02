@@ -1,15 +1,19 @@
 (ns xtdb.bench.ingest-tx-overhead
   (:require [clojure.string :as s]
             [clojure.tools.logging :as log]
+            [hugsql.core :as hugsql]
             [next.jdbc :as jdbc]
             [xtdb.api :as xt]
             [xtdb.bench :as b]
+            [xtdb.hugsql :as xt-hugsql]
             [xtdb.node :as xtn]
             [xtdb.test-util :as tu]
             [xtdb.util :as util])
   (:import [java.lang AutoCloseable]
            [java.sql Connection]
            [xtdb.api Xtdb Xtdb$Connection]))
+
+(hugsql/def-sqlvec-fns "xtdb/bench/ingest_tx_overhead.sql" xt-hugsql/quoted-identifiers)
 
 (defprotocol DoIngest
   "Ingest `doc-count` documents into `table`, in transactions of `per-batch`, by whichever route
@@ -24,7 +28,7 @@
 
   Connection
   (do-ingest [conn table doc-count per-batch]
-    (with-open [ps (jdbc/prepare conn [(format "INSERT INTO %s (_id) VALUES (?)" (name table))])]
+    (with-open [ps (jdbc/prepare conn (insert-id-sqlvec {:table (name table)}))]
       (doseq [batch (partition-all per-batch (range doc-count))]
         (when (zero? (mod (first batch) 1000))
           (log/trace :done (first batch)))
@@ -34,7 +38,7 @@
         (jdbc/with-transaction [_ conn]
           (jdbc/execute-batch! ps (mapv vector batch)))))
 
-    (let [{actual :doc_count} (jdbc/execute-one! conn [(format "SELECT COUNT(*) doc_count FROM %s" (name table))])]
+    (let [{actual :doc_count} (jdbc/execute-one! conn (count-docs-sqlvec {:table (name table)}))]
       (assert (= actual doc-count)
               (format "failed for %s: expected: %d, got: %d" (name table) doc-count actual))))
 
@@ -51,7 +55,7 @@
     ;; nothing above awaits, so without this the stage would time only the submits
     (xt/execute-tx conn [])
 
-    (let [[{actual :doc-count}] (xt/q conn (format "SELECT COUNT(*) doc_count FROM %s" (name table)))]
+    (let [[{actual :doc-count}] (xt/q conn (count-docs-sqlvec {:table (name table)}))]
       (assert (= actual doc-count)
               (format "failed for %s: expected: %d, got: %d" (name table) doc-count actual)))))
 

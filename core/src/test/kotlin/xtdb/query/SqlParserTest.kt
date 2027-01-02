@@ -155,6 +155,29 @@ class SqlParserTest {
     }
 
     @Test
+    fun `a doubled quote within a delimited identifier reads as one`() {
+        for ((sql, name) in listOf(
+            "\"a\"\"b\"" to "a\"b",
+            "\"\"\"A b\"\"\"" to "\"A b\"",
+            "\"\"\"\"\"\"" to "\"\"",
+            "`a``b`" to "a`b",
+            "\"a``b\"" to "a``b",
+            "`a\"\"b`" to "a\"\"b",
+        )) {
+            val grant = one("GRANT $sql TO $sql") as Dml.GrantRole
+            assertEquals(name, grant.role, sql)
+            assertEquals(name, grant.user, sql)
+
+            val createTable = one("CREATE TABLE $sql.$sql ($sql)") as Dml.CreateTable
+            assertEquals(name, createTable.schema, sql)
+            assertEquals(name, createTable.table, sql)
+            assertEquals(listOf(name), createTable.colNames, sql)
+
+            assertEquals(name.lowercase(), (one("SHOW $sql") as ShowVariable).variable, sql)
+        }
+    }
+
+    @Test
     fun `originalSql is the per-statement source slice`() {
         val stmts = parseStatements("SELECT 1; INSERT INTO foo (a) VALUES (1)")
         assertEquals(2, stmts.size)

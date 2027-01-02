@@ -1,10 +1,11 @@
 (ns xtdb.api-test
-  (:require [clojure.test :as t :refer [deftest]]
+  (:require [clojure.string :as str]
+            [clojure.test :as t :refer [deftest]]
             [xtdb.api :as xt]
             [xtdb.basis :as basis]
             [xtdb.compactor :as c]
             [xtdb.serde :as serde]
-            [xtdb.test-util :as tu :refer [*conn*]]
+            [xtdb.test-util :as tu :refer [*conn* *node*]]
             [xtdb.time :as time]
             [xtdb.util :as util])
   (:import (java.lang AutoCloseable)
@@ -781,3 +782,38 @@ VALUES (2, DATE '2022-01-01', DATE '2021-01-01')"])
   (let [{:keys [latest-submitted-msg-ids latest-processed-msg-ids]} (xt/status *conn*)]
     (t/is (seq latest-submitted-msg-ids))
     (t/is (= latest-submitted-msg-ids latest-processed-msg-ids))))
+
+(t/deftest tx-op-names-stay-identifiers
+  (xt/execute-tx *node* [(into [:put-docs :docs] (for [id (range 1 5)] {:xt/id id, :n "original"}))])
+
+  (let [aliasing "docs\" as \"x"
+        col (keyword "n\": 1, \"m")
+        quoted #(str \" (str/replace % "\"" "\"\"") \")
+        docs-history #(xt/q *node* "SELECT *, _valid_from, _valid_to FROM docs FOR ALL VALID_TIME ORDER BY _id, _valid_from")
+        before (docs-history)]
+    (doseq [[schema table :as schema+table] [["public" aliasing]
+                                             ["other" "docs"]
+                                             ["my.schema" "my.docs"]
+                                             ["my\".\"schema" aliasing]]
+            :let [table-name (keyword schema table)
+                  from (str (quoted schema) "." (quoted table))]]
+      (t/testing (pr-str schema+table)
+        (xt/execute-tx *node* [[:put-docs table-name {:xt/id 0, col "native"}]])
+        (xt/execute-tx *conn* [(into [:put-docs table-name] (for [id (range 1 5)] {:xt/id id, col "put"}))
+                               [:patch-docs table-name {:xt/id 1, col "patched"}]
+                               [:delete-docs table-name 0]
+                               [:erase-docs table-name 2]
+                               [:delete-docs {:from table-name, :valid-from #inst "2030"} 3]])
+
+        (t/is (= [{:xt/id 1, col "patched"} {:xt/id 3, col "put"} {:xt/id 4, col "put"}]
+                 (xt/q *node* (str "SELECT * FROM " from " ORDER BY _id"))))
+
+        (t/is (= [1 4]
+                 (map :xt/id (xt/q *node* (str "SELECT _id FROM " from " FOR VALID_TIME AS OF DATE '2031-01-01' ORDER BY _id")))))
+
+        (t/is (= [{:table-schema schema, :table-name table}]
+                 (xt/q *node* ["SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema = ? AND table_name = ?"
+                               schema table])))
+
+        (t/is (= before (docs-history))
+              "the table that the hostile names mention is untouched")))))

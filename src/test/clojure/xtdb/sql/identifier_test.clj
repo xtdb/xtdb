@@ -140,3 +140,23 @@
 
   (t/is (thrown? Exception (xt/q tu/*node* "SELECT 1 default"))
         "DEFAULT is a column alias only after an explicit AS, as in Postgres"))
+
+(t/deftest doubled-quotes-in-delimited-identifiers-read-as-one
+  (let [table (keyword "ta\"ble")
+        col (keyword "co\"l")]
+    (xt/execute-tx tu/*node* [[:put-docs table {:xt/id 1, col "native"}]])
+    (xt/execute-tx tu/*node* ["INSERT INTO \"ta\"\"ble\" (_id, \"co\"\"l\") VALUES (2, 'sql')"])
+    (xt/execute-tx tu/*node* ["INSERT INTO `ta\"ble` RECORDS {_id: 3, \"co\"\"l\": 'record'}"])
+
+    (t/is (= [{:xt/id 1, col "native"} {:xt/id 2, col "sql"} {:xt/id 3, col "record"}]
+             (xt/q tu/*node* "SELECT _id, \"co\"\"l\" FROM \"ta\"\"ble\" ORDER BY _id")))
+
+    (t/is (= [{(keyword "x`y") "sql"}]
+             (xt/q tu/*node* "SELECT `t``t`.\"co\"\"l\" AS `x``y` FROM \"ta\"\"ble\" AS \"t`t\" WHERE `t``t`._id = 2")))
+
+    (xt/execute-tx tu/*node* ["UPDATE \"ta\"\"ble\" SET \"co\"\"l\" = 'updated' WHERE _id = 1"])
+    (xt/execute-tx tu/*node* ["DELETE FROM \"ta\"\"ble\" WHERE \"co\"\"l\" = 'sql'"])
+    (xt/execute-tx tu/*node* ["ERASE FROM \"ta\"\"ble\" WHERE _id = 3"])
+
+    (t/is (= [{:xt/id 1, col "updated"}]
+             (xt/q tu/*node* "SELECT * FROM \"ta\"\"ble\"")))))
