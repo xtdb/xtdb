@@ -47,19 +47,21 @@
 (defn- parse-tx-ops [ops]
   (mapv tx-ops/parse-tx-op ops))
 
-(defn- begin-ro-sql [{:keys [default-tz await-token snapshot-token snapshot-time current-time]}]
-  (let [kvs (->> [["TIMEZONE = ?" (some-> default-tz str)]
-                  ["SNAPSHOT_TOKEN = ?" snapshot-token]
-                  ["SNAPSHOT_TIME = ?" snapshot-time]
-                  ["CLOCK_TIME = ?" current-time]
-                  ["AWAIT_TOKEN = ?" await-token]]
-                 (into [] (filter (comp some? second))))]
-    (into [(format "BEGIN READ ONLY WITH (%s)"
-                   (str/join ", " (map first kvs)))]
-          (map second)
-          kvs)))
-
 (hugsql/def-sqlvec-fns "xtdb/api.sql")
+
+(defn- join-options [options]
+  (into [(str/join ", " (map first options))]
+        (mapcat rest)
+        options))
+
+(defn- begin-ro-sql [{:keys [default-tz await-token snapshot-token snapshot-time current-time]}]
+  (begin-read-only-sqlvec
+   {:options (join-options (cond-> []
+                             (some? default-tz) (conj (timezone-option {:tz (str default-tz)}))
+                             (some? snapshot-token) (conj (snapshot-token-option {:snapshot-token snapshot-token}))
+                             (some? snapshot-time) (conj (snapshot-time-option {:snapshot-time snapshot-time}))
+                             (some? current-time) (conj (clock-time-option {:current-time current-time}))
+                             (some? await-token) (conj (await-token-option {:await-token await-token}))))}))
 
 (defn- xtql->sql [xtql]
   (let [param-count (or (when (seq? xtql)
@@ -165,15 +167,12 @@
    (into [] (plan-q node query opts))))
 
 (defn- begin-rw-sql [{:keys [system-time default-tz async? metadata]}]
-  (let [kvs (->> [["TIMEZONE = ?" (some-> default-tz str)]
-                  ["SYSTEM_TIME = ?" system-time]
-                  ["METADATA = ?" metadata]]
-                 (into [] (filter (comp some? second))))]
-    (into [(format "BEGIN READ WRITE WITH (%s, ASYNC = %s)"
-                   (str/join ", " (map first kvs))
-                   (boolean async?))]
-          (map second)
-          kvs)))
+  (begin-read-write-sqlvec
+   {:options (join-options (cond-> []
+                             (some? default-tz) (conj (timezone-option {:tz (str default-tz)}))
+                             (some? system-time) (conj (system-time-option {:system-time system-time}))
+                             (some? metadata) (conj (metadata-option {:metadata metadata}))))
+    :async (str (boolean async?))}))
 
 (defn- put-docs! [{:keys [docs valid-from valid-to] :as tx-op} conn]
   (let [docs (cond->> docs
